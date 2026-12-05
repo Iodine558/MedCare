@@ -18,6 +18,13 @@ MedCare is an Android application built with **Jetpack Compose** and **Material 
 - **Accessibility:** Always provide explicit, localized `contentDescription` for interactive icons and controls.
 - **Interactivity:** Use `Surface` or `IconButton` for clickable icon containers to ensure proper touch target bounds and ripple effects.
 
+## Git & GitHub Workflow
+- Before making changes, inspect the repository, current branch, and worktree status. Preserve existing work and never edit directly on the default or a protected branch.
+- Use a task-specific branch with a lowercase type and clear descriptive scope, such as `feature/login`, `fix/booking-crash`, or `docs/git-branching-workflow`. Do not put ticket or issue IDs in branch names (for example, avoid `feature/kan-12-login`); keep IDs in the related issue or pull request instead.
+- Stage only files relevant to the task, inspect the staged diff, run relevant checks, and create a descriptive commit for the change. Never include unrelated existing changes or amend/rewrite commits unless explicitly requested.
+- For GitHub actions, verify the repository and target branch before publishing. Push branches or open/update pull requests only when requested or clearly required by the task.
+- If a safe task branch or isolated commit cannot be created, stop and explain the blocker rather than committing unrelated work.
+
 ---
 *Add custom agent instructions and constructions below:*
 
