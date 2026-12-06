@@ -20,6 +20,7 @@ MedCare is an Android application built with **Jetpack Compose** and **Material 
 
 ## Git & GitHub Workflow
 - Before making changes, inspect the repository, current branch, and worktree status. Preserve existing work and never edit directly on the default or a protected branch.
+- Before starting work, verify that the current branch is the intended branch; if it is not, ask the user for confirmation before proceeding. After completing the requested change, commit and push it.
 - Use a task-specific branch with a lowercase type and clear descriptive scope, such as `feature/login`, `fix/booking-crash`, or `docs/git-branching-workflow`. Do not put ticket or issue IDs in branch names (for example, avoid `feature/kan-12-login`); keep IDs in the related issue or pull request instead.
 - Stage only files relevant to the task, inspect the staged diff, run relevant checks, and create a descriptive commit for the change. Never include unrelated existing changes or amend/rewrite commits unless explicitly requested.
 - For GitHub actions, verify the repository and target branch before publishing. Push branches or open/update pull requests only when requested or clearly required by the task.
