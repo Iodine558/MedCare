@@ -4,6 +4,39 @@ import android.database.Cursor
 
 class MedCareRepository(private val database: MedCareDatabase) {
 
+    fun getRoleCode(accountId: Long): String? {
+        val db = database.readableDatabase
+        db.rawQuery(
+            """
+            SELECT r.code
+            FROM accounts a
+            JOIN roles r ON r.id = a.role_id
+            WHERE a.id = ? AND a.active = 1
+            """.trimIndent(),
+            arrayOf(accountId.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    fun hasPermission(accountId: Long, permission: Permission): Boolean {
+        val roleCode = getRoleCode(accountId) ?: return false
+        val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: return false
+        val permissions = when (role) {
+            UserRole.PATIENT -> setOf(Permission.VIEW_OWN_PATIENT_DATA)
+            UserRole.DOCTOR -> setOf(
+                Permission.VIEW_PATIENT_RECORDS,
+                Permission.MANAGE_APPOINTMENTS,
+                Permission.MANAGE_PRESCRIPTIONS
+            )
+            UserRole.RECEPTIONIST -> setOf(Permission.MANAGE_APPOINTMENTS)
+            UserRole.PHARMACY -> setOf(Permission.MANAGE_PRESCRIPTIONS)
+            UserRole.CASHIER -> setOf(Permission.MANAGE_CHARGES)
+            UserRole.ADMIN -> Permission.entries.toSet()
+        }
+        return permission in permissions
+    }
+
     fun authenticate(identifier: String, password: String, roleCode: String): Long? {
         val normalizedIdentifier = identifier.trim()
         val db = database.readableDatabase
@@ -31,6 +64,7 @@ class MedCareRepository(private val database: MedCareDatabase) {
     }
 
     fun getPatientByAccountId(accountId: Long): Patient? {
+        if (!hasPermission(accountId, Permission.VIEW_OWN_PATIENT_DATA)) return null
         val db = database.readableDatabase
         db.rawQuery(
             """
@@ -40,6 +74,34 @@ class MedCareRepository(private val database: MedCareDatabase) {
             WHERE account_id = ?
             """.trimIndent(),
             arrayOf(accountId.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.toPatient() else null
+        }
+    }
+
+    fun getPatientForRequest(requestingAccountId: Long, patientId: Long): Patient? {
+        val roleCode = getRoleCode(requestingAccountId) ?: return null
+        val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: return null
+
+        val allowed = when (role) {
+            UserRole.PATIENT -> {
+                val ownedPatientId = getPatientByAccountId(requestingAccountId)?.id
+                ownedPatientId == patientId
+            }
+            UserRole.DOCTOR, UserRole.ADMIN -> true
+            else -> false
+        }
+        if (!allowed) return null
+
+        val db = database.readableDatabase
+        db.rawQuery(
+            """
+            SELECT id, account_id, medical_record_code, full_name,
+                   date_of_birth, gender, phone, address
+            FROM patients
+            WHERE id = ?
+            """.trimIndent(),
+            arrayOf(patientId.toString())
         ).use { cursor ->
             return if (cursor.moveToFirst()) cursor.toPatient() else null
         }
@@ -80,6 +142,19 @@ class MedCareRepository(private val database: MedCareDatabase) {
             """.trimIndent(),
             arrayOf(patientId.toString())
         ) { it.toLabResult() }
+
+    fun getResultsForPatient(patientId: Long, requestingAccountId: Long): List<LabResult> {
+        val roleCode = getRoleCode(requestingAccountId) ?: return emptyList()
+        val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: return emptyList()
+        val allowed = when (role) {
+            UserRole.PATIENT ->
+                getPatientByAccountId(requestingAccountId)?.id == patientId
+            UserRole.DOCTOR, UserRole.ADMIN ->
+                hasPermission(requestingAccountId, Permission.VIEW_PATIENT_RECORDS)
+            else -> false
+        }
+        return if (allowed) getResultsForPatient(patientId) else emptyList()
+    }
 
     fun countActiveSeedPatients(): Int {
         database.readableDatabase.rawQuery(
