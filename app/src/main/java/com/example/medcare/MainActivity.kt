@@ -10,10 +10,12 @@ import com.example.medcare.ui.doctor.DoctorApp
 import com.example.medcare.ui.login.LoginScreen
 import com.example.medcare.ui.patient.PatientApp
 import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.data.MedCareDatabase
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MedCareDatabase.getInstance(applicationContext).writableDatabase
         enableEdgeToEdge()
         setContent {
             MedCareTheme {
