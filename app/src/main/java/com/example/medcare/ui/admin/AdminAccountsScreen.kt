@@ -24,7 +24,7 @@ fun AdminAccountsScreen(
     onProfileClick: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(0) } // 0: Tất cả, 1: Bác sĩ, 2: Dược sĩ, ...
+    var selectedFilter by remember { mutableStateOf(0) } // 0: Tất cả, 1: Bác sĩ, 2: Bệnh nhân
 
     val scrollState = rememberScrollState()
 
@@ -226,9 +226,9 @@ fun AdminAccountsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AdminRoleChip(title = "Tất cả (142)", selected = selectedFilter == 0, onClick = { selectedFilter = 0 })
-                AdminRoleChip(title = "Bác sĩ (48)", selected = selectedFilter == 1, onClick = { selectedFilter = 1 })
-                AdminRoleChip(title = "Dược sĩ (16)", selected = selectedFilter == 2, onClick = { selectedFilter = 2 })
+                AdminRoleChip(title = "Tất cả (3)", selected = selectedFilter == 0, onClick = { selectedFilter = 0 })
+                AdminRoleChip(title = "Bác sĩ (1)", selected = selectedFilter == 1, onClick = { selectedFilter = 1 })
+                AdminRoleChip(title = "Bệnh nhân (2)", selected = selectedFilter == 2, onClick = { selectedFilter = 2 })
             }
 
             // User Card 1: BS. CKI Nguyễn Văn Quang
@@ -242,27 +242,14 @@ fun AdminAccountsScreen(
                 isOnline = true
             )
 
-            // User Card 2: DS. Phạm Văn Dũng
+            // User Card 2: Patient demo
             AdminUserCard(
-                name = "DS. Phạm Văn Dũng",
-                department = "Khoa Dược Bệnh viện • NV-PHA-0045",
-                roleBadge = "PHARMACY_MANAGER",
-                authBadge = "2FA Bật",
-                permissions = "Phạm vi tác vụ: Duyệt xuất kho, xem đơn thuốc ngoại/nội trú",
-                extraWarning = "* Không có quyền can thiệp hay sửa chẩn đoán bệnh án lâm sàng.",
+                name = "Nguyễn Minh An",
+                department = "Bệnh nhân • BN-DEMO-001",
+                roleBadge = "PATIENT",
+                authBadge = "2FA Không áp dụng",
+                permissions = "Chỉ xem hồ sơ, lịch khám và kết quả của chính mình",
                 isOnline = true
-            )
-
-            // User Card 3: NV. Lê Thị Nga
-            AdminUserCard(
-                name = "NV. Lê Thị Nga",
-                department = "Tiếp đón & BHYT • NV-REC-0089",
-                roleBadge = "RECEPTIONIST",
-                authBadge = "2FA Đang cấu hình",
-                authAlert = true,
-                permissions = "Tiếp nhận BN, Tạo PID, Quét CCCD/BHYT, Gộp hồ sơ trùng",
-                extraWarning = "* Nghiêm cấm xem dữ liệu xét nghiệm và chi tiết bệnh án lâm sàng.",
-                isOnline = false
             )
 
             // Least Privilege Principle Box
@@ -309,7 +296,7 @@ fun AdminAccountsScreen(
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Hồ sơ BHYT & Viện phí", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                                Text("Kế toán & Tiếp đón chỉ thao tác mã thanh toán, hoàn toàn bị ẩn lịch sử hội chẩn.", fontSize = 11.sp, color = Color(0xFF3F4850))
+                                Text("Chỉ tài khoản Bệnh nhân, Bác sĩ và Quản trị được phép truy cập hệ thống.", fontSize = 11.sp, color = Color(0xFF3F4850))
                             }
                         }
                     }

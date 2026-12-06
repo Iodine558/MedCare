@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
@@ -20,15 +22,33 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.medcare.data.AuthenticatedAccount
+import com.example.medcare.data.LoginResult
+import com.example.medcare.data.UserRole
 import com.example.medcare.ui.theme.MedCareTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val DEMO_OTP = "123456"
+private const val MAX_OTP_ATTEMPTS = 5
 
 @Composable
-fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
-    var selectedRole by remember { mutableStateOf(0) } // 0: Patient, 1: Doctor, 2: Admin
+fun LoginScreen(
+    onLogin: (String, String, UserRole) -> LoginResult = { _, _, _ ->
+        LoginResult.Failure("Đăng nhập demo chưa được kích hoạt")
+    },
+    onLoginSuccess: (AuthenticatedAccount) -> Unit = {}
+) {
+    var selectedRole by remember { mutableStateOf(UserRole.PATIENT) }
     var idNumber by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by remember { mutableStateOf(false) }
+    var loginError by remember { mutableStateOf<String?>(null) }
+    var otpCode by remember { mutableStateOf("") }
+    var otpAttempts by remember { mutableIntStateOf(0) }
+    var pendingOtpAccount by remember { mutableStateOf<AuthenticatedAccount?>(null) }
 
     val scrollState = rememberScrollState()
 
@@ -146,14 +166,25 @@ fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    RoleTab(title = "Bệnh nhân", icon = Icons.Default.Person, selected = selectedRole == 0, onClick = { selectedRole = 0 }, modifier = Modifier.weight(1f))
-                    RoleTab(title = "Bác sĩ", icon = Icons.Default.LocalHospital, selected = selectedRole == 1, onClick = { selectedRole = 1 }, modifier = Modifier.weight(1f))
-                    RoleTab(title = "Quản trị", icon = Icons.Default.AdminPanelSettings, selected = selectedRole == 2, onClick = { selectedRole = 2 }, modifier = Modifier.weight(1f))
-                }
+                    LazyRow(
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(UserRole.entries.toList()) { role ->
+                            val icon = when (role) {
+                                UserRole.PATIENT -> Icons.Default.Person
+                                UserRole.DOCTOR -> Icons.Default.LocalHospital
+                                UserRole.ADMIN -> Icons.Default.AdminPanelSettings
+                            }
+                            RoleTab(
+                                title = role.label,
+                                icon = icon,
+                                selected = selectedRole == role,
+                                onClick = { selectedRole = role },
+                                modifier = Modifier.width(112.dp)
+                            )
+                        }
+                    }
             }
 
             // Main Authentication Form Card
@@ -243,9 +274,33 @@ fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
                         Text("Ghi nhớ đăng nhập", fontSize = 13.sp, color = Color(0xFF3F4850))
                     }
 
+                    loginError?.let { error ->
+                        Text(
+                            text = error,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     // Login Button
                     Button(
-                        onClick = { onLoginSuccess(selectedRole) },
+                        onClick = {
+                            loginError = null
+                            when (val result = onLogin(idNumber, password, selectedRole)) {
+                                is LoginResult.Success -> onLoginSuccess(result.account)
+                                is LoginResult.OtpRequired -> {
+                                    pendingOtpAccount = result.account
+                                    otpCode = ""
+                                }
+                                is LoginResult.Failure -> loginError = result.message
+                                is LoginResult.Locked -> {
+                                    val time = SimpleDateFormat("HH:mm", Locale("vi", "VN"))
+                                        .format(Date(result.lockedUntilMillis))
+                                    loginError = "Tài khoản tạm khóa đến $time do nhập sai quá nhiều lần."
+                                }
+                            }
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -259,7 +314,9 @@ fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
 
                     // Biometric Login Button
                     Button(
-                        onClick = { onLoginSuccess(selectedRole) },
+                        onClick = {
+                            loginError = "Đăng nhập sinh trắc học chưa được kích hoạt."
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -288,7 +345,9 @@ fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = { onLoginSuccess(selectedRole) },
+                            onClick = {
+                                loginError = "Đăng nhập VNeID chưa được kích hoạt."
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF2F3FF)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -300,7 +359,9 @@ fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
                             Text("VNeID", color = Color(0xFF131B2E), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         }
                         Button(
-                            onClick = { onLoginSuccess(selectedRole) },
+                            onClick = {
+                                loginError = "Đăng nhập BHYT chưa được kích hoạt."
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF2F3FF)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -327,6 +388,52 @@ fun LoginScreen(onLoginSuccess: (Int) -> Unit = {}) {
                             Text("Hướng dẫn đăng ký", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
                         }
                     }
+                }
+
+                pendingOtpAccount?.let { account ->
+                    AlertDialog(
+                        onDismissRequest = { pendingOtpAccount = null },
+                        title = { Text("Xác thực hai lớp") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Nhân viên bắt buộc xác thực mã OTP.")
+                                OutlinedTextField(
+                                    value = otpCode,
+                                    onValueChange = { otpCode = it.filter { character -> character.isDigit() }.take(6) },
+                                    label = { Text("Mã OTP") },
+                                    singleLine = true
+                                )
+                                loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    if (otpCode == DEMO_OTP) {
+                                        pendingOtpAccount = null
+                                        loginError = null
+                                        otpAttempts = 0
+                                        onLoginSuccess(account)
+                                    } else {
+                                        otpAttempts++
+                                        loginError = if (otpAttempts >= MAX_OTP_ATTEMPTS) {
+                                            pendingOtpAccount = null
+                                            "Đã khóa thử mã OTP tạm thời do nhập sai quá nhiều lần."
+                                        } else {
+                                            "Mã OTP không chính xác. Còn ${MAX_OTP_ATTEMPTS - otpAttempts} lần thử."
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Xác nhận")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingOtpAccount = null }) {
+                                Text("Hủy")
+                            }
+                        }
+                    )
                 }
             }
 
