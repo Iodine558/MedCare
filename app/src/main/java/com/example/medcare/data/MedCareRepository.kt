@@ -29,9 +29,6 @@ class MedCareRepository(private val database: MedCareDatabase) {
                 Permission.MANAGE_APPOINTMENTS,
                 Permission.MANAGE_PRESCRIPTIONS
             )
-            UserRole.RECEPTIONIST -> setOf(Permission.MANAGE_APPOINTMENTS)
-            UserRole.PHARMACY -> setOf(Permission.MANAGE_PRESCRIPTIONS)
-            UserRole.CASHIER -> setOf(Permission.MANAGE_CHARGES)
             UserRole.ADMIN -> Permission.entries.toSet()
         }
         return permission in permissions

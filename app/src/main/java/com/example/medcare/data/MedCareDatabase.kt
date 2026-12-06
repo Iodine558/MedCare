@@ -279,9 +279,6 @@ class MedCareDatabase private constructor(
     private fun seedDatabase(db: SQLiteDatabase) {
             val patientRole = insertRole(db, "PATIENT", "Bệnh nhân")
             val doctorRole = insertRole(db, "DOCTOR", "Bác sĩ")
-            val receptionistRole = insertRole(db, "RECEPTIONIST", "Tiếp đón")
-            val pharmacyRole = insertRole(db, "PHARMACY", "Dược")
-            val cashierRole = insertRole(db, "CASHIER", "Thu ngân")
             val adminRole = insertRole(db, "ADMIN", "Quản trị")
 
             val patientOneAccount = insertAccount(
@@ -292,15 +289,6 @@ class MedCareDatabase private constructor(
             )
             val doctorAccount = insertAccount(
                 db, doctorRole, "doctor.demo", "BS-DEMO-001", "medcare123"
-            )
-            val receptionistAccount = insertAccount(
-                db, receptionistRole, "reception.demo", "TD-DEMO-001", "medcare123"
-            )
-            val pharmacyAccount = insertAccount(
-                db, pharmacyRole, "pharmacy.demo", "DUOC-DEMO-001", "medcare123"
-            )
-            val cashierAccount = insertAccount(
-                db, cashierRole, "cashier.demo", "TN-DEMO-001", "medcare123"
             )
             val adminAccount = insertAccount(
                 db, adminRole, "admin.demo", "QT-DEMO-001", "medcare123"
@@ -630,7 +618,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
         @Volatile
         private var instance: MedCareDatabase? = null

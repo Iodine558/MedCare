@@ -35,21 +35,15 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
-    fun databaseContainsSeedAccountsForSixRoles() {
+    fun databaseContainsSeedAccountsForThreeRoles() {
         assertEquals(2, repository.countActiveSeedPatients())
 
         val patientAccount = repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT")
         val doctorAccount = repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR")
-        val receptionistAccount = repository.authenticate("TD-DEMO-001", "medcare123", "RECEPTIONIST")
-        val pharmacyAccount = repository.authenticate("DUOC-DEMO-001", "medcare123", "PHARMACY")
-        val cashierAccount = repository.authenticate("TN-DEMO-001", "medcare123", "CASHIER")
         val adminAccount = repository.authenticate("QT-DEMO-001", "medcare123", "ADMIN")
 
         assertNotNull(patientAccount)
         assertNotNull(doctorAccount)
-        assertNotNull(receptionistAccount)
-        assertNotNull(pharmacyAccount)
-        assertNotNull(cashierAccount)
         assertNotNull(adminAccount)
     }
 

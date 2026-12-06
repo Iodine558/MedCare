@@ -10,7 +10,6 @@ import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.LoginResult
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
-import com.example.medcare.ui.StaffApp
 import com.example.medcare.ui.admin.AdminApp
 import com.example.medcare.ui.doctor.DoctorApp
 import com.example.medcare.ui.login.LoginScreen
@@ -92,10 +91,6 @@ class MainActivity : ComponentActivity() {
                         UserRole.DOCTOR -> DoctorApp(onLogout = logout)
                         UserRole.ADMIN -> AdminApp(onLogout = logout)
                         UserRole.PATIENT -> PatientApp(onLogout = logout)
-                        UserRole.RECEPTIONIST,
-                        UserRole.PHARMACY,
-                        UserRole.CASHIER ->
-                            StaffApp(authenticatedAccount!!.role, onLogout = logout)
                     }
                 }
             }

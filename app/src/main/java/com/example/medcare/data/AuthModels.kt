@@ -3,9 +3,6 @@ package com.example.medcare.data
 enum class UserRole(val code: String, val label: String) {
     PATIENT("PATIENT", "Bệnh nhân"),
     DOCTOR("DOCTOR", "Bác sĩ"),
-    RECEPTIONIST("RECEPTIONIST", "Tiếp đón"),
-    PHARMACY("PHARMACY", "Dược"),
-    CASHIER("CASHIER", "Thu ngân"),
     ADMIN("ADMIN", "Quản trị")
 }
 

@@ -174,9 +174,6 @@ fun LoginScreen(
                             val icon = when (role) {
                                 UserRole.PATIENT -> Icons.Default.Person
                                 UserRole.DOCTOR -> Icons.Default.LocalHospital
-                                UserRole.RECEPTIONIST -> Icons.Default.Badge
-                                UserRole.PHARMACY -> Icons.Default.MedicalServices
-                                UserRole.CASHIER -> Icons.Default.Payments
                                 UserRole.ADMIN -> Icons.Default.AdminPanelSettings
                             }
                             RoleTab(
