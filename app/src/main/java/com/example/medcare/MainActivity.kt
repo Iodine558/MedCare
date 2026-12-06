@@ -15,7 +15,7 @@ import com.example.medcare.data.MedCareDatabase
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MedCareDatabase.getInstance(applicationContext)
+        MedCareDatabase.getInstance(applicationContext).writableDatabase
         enableEdgeToEdge()
         setContent {
             MedCareTheme {
