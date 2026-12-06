@@ -115,6 +115,30 @@ Run instrumented tests on a connected device or emulator with:
 ./gradlew connectedAndroidTest
 ```
 
+## MedCare database
+
+The app initializes a local SQLite database named `medcare.db` on first launch. The schema
+stores roles and accounts, patients and allergies, doctors, appointments, encounters,
+prescriptions, orders/results, charges, and audit logs. Foreign keys and unique codes prevent
+orphaned records and duplicate identifiers.
+
+To recreate the database from scratch during development:
+
+```kotlin
+MedCareDatabase.getInstance(context).resetSampleData()
+```
+
+The database is recreated automatically if the app data or database file is cleared.
+All fixture accounts use password `medcare123` and intentionally fictional identifiers:
+
+- Patient: `BN-DEMO-001`
+- Patient 2: `BN-DEMO-002`
+- Doctor: `BS-DEMO-001`
+- Admin: `QT-DEMO-001`
+
+Patient-facing repository methods require a `patientId`, so appointments, encounters and
+results for one patient cannot be returned by another patient's query.
+
 ## License
 
 MedCare is distributed under the [MIT License](LICENSE).
