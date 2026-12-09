@@ -81,6 +81,20 @@ class MedCareRepository(private val database: MedCareDatabase) {
             arrayOf(patientId.toString())
         ) { it.toLabResult() }
 
+    fun getVitalSignsForPatient(patientId: Long): List<VitalSigns> =
+        queryList(
+            """
+            SELECT v.id, v.encounter_id, v.measured_at, v.systolic_mm_hg,
+                   v.diastolic_mm_hg, v.heart_rate_bpm, v.temperature_celsius,
+                   v.respiratory_rate_bpm, v.oxygen_saturation_percent, v.weight_kg
+            FROM vital_signs v
+            JOIN encounters e ON e.id = v.encounter_id
+            WHERE e.patient_id = ?
+            ORDER BY v.measured_at DESC
+            """.trimIndent(),
+            arrayOf(patientId.toString())
+        ) { it.toVitalSigns() }
+
     fun countActiveSeedPatients(): Int {
         database.readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM patients",
@@ -149,6 +163,19 @@ class MedCareRepository(private val database: MedCareDatabase) {
         time = getNullableString("result_time")
     )
 
+    private fun Cursor.toVitalSigns() = VitalSigns(
+        id = getLong(getColumnIndexOrThrow("id")),
+        encounterId = getLong(getColumnIndexOrThrow("encounter_id")),
+        measuredAt = getString(getColumnIndexOrThrow("measured_at")),
+        systolicMmHg = getNullableInt("systolic_mm_hg"),
+        diastolicMmHg = getNullableInt("diastolic_mm_hg"),
+        heartRateBpm = getNullableInt("heart_rate_bpm"),
+        temperatureCelsius = getNullableDouble("temperature_celsius"),
+        respiratoryRateBpm = getNullableInt("respiratory_rate_bpm"),
+        oxygenSaturationPercent = getNullableDouble("oxygen_saturation_percent"),
+        weightKg = getNullableDouble("weight_kg")
+    )
+
     private fun Cursor.getNullableString(columnName: String): String? {
         val index = getColumnIndexOrThrow(columnName)
         return if (isNull(index)) null else getString(index)
@@ -157,5 +184,15 @@ class MedCareRepository(private val database: MedCareDatabase) {
     private fun Cursor.getNullableLong(columnName: String): Long? {
         val index = getColumnIndexOrThrow(columnName)
         return if (isNull(index)) null else getLong(index)
+    }
+
+    private fun Cursor.getNullableInt(columnName: String): Int? {
+        val index = getColumnIndexOrThrow(columnName)
+        return if (isNull(index)) null else getInt(index)
+    }
+
+    private fun Cursor.getNullableDouble(columnName: String): Double? {
+        val index = getColumnIndexOrThrow(columnName)
+        return if (isNull(index)) null else getDouble(index)
     }
 }

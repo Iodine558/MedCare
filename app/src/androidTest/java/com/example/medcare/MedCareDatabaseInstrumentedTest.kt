@@ -59,6 +59,45 @@ class MedCareDatabaseInstrumentedTest {
         assertTrue(patientOneResults.all { it.patientId == requireNotNull(patientOne).id })
         assertTrue(patientTwoResults.all { it.patientId == requireNotNull(patientTwo).id })
         assertTrue(patientOneResults.single().code != patientTwoResults.single().code)
+
+        val patientOneVitals = repository.getVitalSignsForPatient(requireNotNull(patientOne).id)
+        val patientTwoVitals = repository.getVitalSignsForPatient(requireNotNull(patientTwo).id)
+
+        assertEquals(1, patientOneVitals.size)
+        assertEquals(1, patientTwoVitals.size)
+        assertTrue(patientOneVitals.single().encounterId != patientTwoVitals.single().encounterId)
+        assertEquals(118, patientOneVitals.single().systolicMmHg)
+        assertEquals(122, patientTwoVitals.single().systolicMmHg)
+    }
+
+    @Test
+    fun upgradeAddsVitalSignsWithoutDroppingExistingData() {
+        context.deleteDatabase(UPGRADE_TEST_DATABASE)
+        val oldDatabase = context.openOrCreateDatabase(UPGRADE_TEST_DATABASE, 0, null)
+        oldDatabase.execSQL("CREATE TABLE legacy_data(value TEXT NOT NULL)")
+        oldDatabase.execSQL("INSERT INTO legacy_data(value) VALUES('preserve me')")
+        oldDatabase.version = 1
+        oldDatabase.close()
+
+        val upgradedDatabase = MedCareDatabase.forTesting(context, UPGRADE_TEST_DATABASE)
+        try {
+            upgradedDatabase.readableDatabase.rawQuery(
+                "SELECT value FROM legacy_data",
+                null
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("preserve me", cursor.getString(0))
+            }
+            upgradedDatabase.readableDatabase.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'vital_signs'",
+                null
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+            }
+        } finally {
+            upgradedDatabase.close()
+            context.deleteDatabase(UPGRADE_TEST_DATABASE)
+        }
     }
 
     @Test
@@ -75,5 +114,6 @@ class MedCareDatabaseInstrumentedTest {
 
     companion object {
         private const val TEST_DATABASE = "medcare-test.db"
+        private const val UPGRADE_TEST_DATABASE = "medcare-upgrade-test.db"
     }
 }

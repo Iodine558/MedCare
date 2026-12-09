@@ -43,3 +43,16 @@ data class LabResult(
     val status: String,
     val time: String?
 )
+
+data class VitalSigns(
+    val id: Long,
+    val encounterId: Long,
+    val measuredAt: String,
+    val systolicMmHg: Int?,
+    val diastolicMmHg: Int?,
+    val heartRateBpm: Int?,
+    val temperatureCelsius: Double?,
+    val respiratoryRateBpm: Int?,
+    val oxygenSaturationPercent: Double?,
+    val weightKg: Double?
+)

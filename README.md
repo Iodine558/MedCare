@@ -119,8 +119,8 @@ Run instrumented tests on a connected device or emulator with:
 
 The app initializes a local SQLite database named `medcare.db` on first launch. The schema
 stores roles and accounts, patients and allergies, doctors, appointments, encounters,
-prescriptions, orders/results, charges, and audit logs. Foreign keys and unique codes prevent
-orphaned records and duplicate identifiers.
+vital-sign measurements, prescriptions, orders/results, charges, and audit logs. Foreign keys
+and unique codes prevent orphaned records and duplicate identifiers.
 
 To recreate the database from scratch during development:
 

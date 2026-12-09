@@ -118,6 +118,7 @@ class MedCareDatabase private constructor(
             )
             """.trimIndent()
         )
+        createVitalSignsTable(db)
         db.execSQL(
             """
             CREATE TABLE prescriptions (
@@ -223,19 +224,34 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS audit_logs")
-        db.execSQL("DROP TABLE IF EXISTS charges")
-        db.execSQL("DROP TABLE IF EXISTS results")
-        db.execSQL("DROP TABLE IF EXISTS orders")
-        db.execSQL("DROP TABLE IF EXISTS prescriptions")
-        db.execSQL("DROP TABLE IF EXISTS encounters")
-        db.execSQL("DROP TABLE IF EXISTS appointments")
-        db.execSQL("DROP TABLE IF EXISTS doctors")
-        db.execSQL("DROP TABLE IF EXISTS allergies")
-        db.execSQL("DROP TABLE IF EXISTS patients")
-        db.execSQL("DROP TABLE IF EXISTS accounts")
-        db.execSQL("DROP TABLE IF EXISTS roles")
-        onCreate(db)
+        if (oldVersion < 2 && newVersion >= 2) {
+            createVitalSignsTable(db)
+            db.execSQL(
+                "CREATE INDEX idx_vital_signs_encounter_time " +
+                    "ON vital_signs(encounter_id, measured_at DESC)"
+            )
+        }
+    }
+
+    private fun createVitalSignsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE vital_signs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                encounter_id INTEGER NOT NULL,
+                measured_at TEXT NOT NULL,
+                systolic_mm_hg INTEGER CHECK(systolic_mm_hg BETWEEN 0 AND 300),
+                diastolic_mm_hg INTEGER CHECK(diastolic_mm_hg BETWEEN 0 AND 300),
+                heart_rate_bpm INTEGER CHECK(heart_rate_bpm BETWEEN 0 AND 300),
+                temperature_celsius REAL CHECK(temperature_celsius BETWEEN 20 AND 50),
+                respiratory_rate_bpm INTEGER CHECK(respiratory_rate_bpm BETWEEN 0 AND 100),
+                oxygen_saturation_percent REAL CHECK(oxygen_saturation_percent BETWEEN 0 AND 100),
+                weight_kg REAL CHECK(weight_kg > 0),
+                FOREIGN KEY(encounter_id) REFERENCES encounters(id)
+                    ON UPDATE CASCADE ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
@@ -251,6 +267,10 @@ class MedCareDatabase private constructor(
         db.execSQL("CREATE INDEX idx_results_patient ON results(patient_id)")
         db.execSQL("CREATE INDEX idx_charges_patient ON charges(patient_id)")
         db.execSQL("CREATE INDEX idx_audit_account ON audit_logs(account_id)")
+        db.execSQL(
+            "CREATE INDEX idx_vital_signs_encounter_time " +
+                "ON vital_signs(encounter_id, measured_at DESC)"
+        )
     }
 
     fun resetSampleData() {
@@ -327,6 +347,15 @@ class MedCareDatabase private constructor(
                 db, "ENC-DEMO-002", appointmentTwo, patientTwo, doctor,
                 "2026-12-09T10:45:00", "Theo dõi triệu chứng hô hấp",
                 "Kết quả khám mẫu; không dùng dữ liệu thật."
+            )
+
+            insertVitalSigns(
+                db, encounterOne, "2026-12-08T09:15:00",
+                118, 76, 72, 36.7, 16, 98.0, 64.5
+            )
+            insertVitalSigns(
+                db, encounterTwo, "2026-12-09T10:45:00",
+                122, 80, 84, 37.1, 18, 97.0, 71.2
             )
 
             insertPrescription(
@@ -501,6 +530,33 @@ class MedCareDatabase private constructor(
         }
     )
 
+    private fun insertVitalSigns(
+        db: SQLiteDatabase,
+        encounterId: Long,
+        measuredAt: String,
+        systolicMmHg: Int,
+        diastolicMmHg: Int,
+        heartRateBpm: Int,
+        temperatureCelsius: Double,
+        respiratoryRateBpm: Int,
+        oxygenSaturationPercent: Double,
+        weightKg: Double
+    ): Long = db.insertOrThrow(
+        "vital_signs",
+        null,
+        ContentValues().apply {
+            put("encounter_id", encounterId)
+            put("measured_at", measuredAt)
+            put("systolic_mm_hg", systolicMmHg)
+            put("diastolic_mm_hg", diastolicMmHg)
+            put("heart_rate_bpm", heartRateBpm)
+            put("temperature_celsius", temperatureCelsius)
+            put("respiratory_rate_bpm", respiratoryRateBpm)
+            put("oxygen_saturation_percent", oxygenSaturationPercent)
+            put("weight_kg", weightKg)
+        }
+    )
+
     private fun insertPrescription(
         db: SQLiteDatabase,
         code: String,
@@ -618,7 +674,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
         @Volatile
         private var instance: MedCareDatabase? = null
