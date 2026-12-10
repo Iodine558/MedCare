@@ -13,13 +13,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.medcare.data.Patient
 
 import com.example.medcare.ui.theme.MedCareTheme
 
 @Composable
 fun PatientApp(
+    patient: Patient?,
     onLogout: () -> Unit = {}
 ) {
+    if (patient == null) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("Không tìm thấy hồ sơ bệnh nhân cho tài khoản này.")
+            Button(onClick = onLogout, modifier = Modifier.padding(top = 16.dp)) {
+                Text("Đăng xuất")
+            }
+        }
+        return
+    }
+
     var selectedTab by remember { mutableStateOf(0) } // 0: Home, 1: Lab, 2: Booking, 3: Profile
 
     Scaffold(
@@ -94,10 +110,22 @@ fun PatientApp(
         ) {
             val navigateToProfile = { selectedTab = 3 }
             when (selectedTab) {
-                0 -> PatientHomeScreen(onProfileClick = navigateToProfile)
+                0 -> PatientHomeScreen(
+                    patientName = patient.fullName,
+                    medicalRecordCode = patient.medicalRecordCode,
+                    onProfileClick = navigateToProfile
+                )
                 1 -> LabResultsScreen(onProfileClick = navigateToProfile)
-                2 -> BookingScreen(onProfileClick = navigateToProfile)
-                3 -> PatientProfileScreen(onProfileClick = navigateToProfile, onLogout = onLogout)
+                2 -> BookingScreen(
+                    patientName = patient.fullName,
+                    onProfileClick = navigateToProfile
+                )
+                3 -> PatientProfileScreen(
+                    patientName = patient.fullName,
+                    medicalRecordCode = patient.medicalRecordCode,
+                    onProfileClick = navigateToProfile,
+                    onLogout = onLogout
+                )
             }
 
             // Floating AI Chatbox — always visible above all tabs
@@ -114,7 +142,18 @@ fun PatientApp(
 @Composable
 fun PatientAppPreview() {
     MedCareTheme {
-        PatientApp()
+        PatientApp(
+            patient = Patient(
+                id = 1,
+                accountId = 1,
+                medicalRecordCode = "MR-DEMO-001",
+                fullName = "Nguyễn Minh An",
+                dateOfBirth = "1995-04-18",
+                gender = "Nữ",
+                phone = "0900000001",
+                address = "123 Hư cấu, Quận 1, TP.HCM"
+            )
+        )
     }
 }
 

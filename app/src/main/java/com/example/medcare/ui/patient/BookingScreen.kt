@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun BookingScreen(
+    patientName: String,
     onProfileClick: () -> Unit = {}
 ) {
     var selectedExamType by remember { mutableStateOf(0) } // 0: Theo Bác sĩ, 1: Chuyên khoa, 2: BHYT
@@ -32,6 +33,15 @@ fun BookingScreen(
     var symptoms by remember { mutableStateOf("") }
 
     val scrollState = rememberScrollState()
+    val patientInitials = patientName.trim().split(Regex("\\s+"))
+        .filter(String::isNotBlank)
+        .let { words ->
+            if (words.isEmpty()) {
+                ""
+            } else {
+                "${words.first().first()}${words.last().first()}"
+            }
+        }
 
     Column(
         modifier = Modifier
@@ -316,10 +326,10 @@ fun BookingScreen(
                                     .background(Color(0xFFEAEDFF)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("TA", color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(patientInitials, color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                             Column {
-                                Text("Trần Văn An", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                                Text(patientName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
                                 Text("Bản thân • Đã liên kết BHYT (DN401...)", fontSize = 11.sp, color = Color(0xFF006A61))
                             }
                         }
@@ -652,7 +662,7 @@ fun SymptomTag(title: String) {
 @Preview(showBackground = true)
 @Composable
 fun BookingScreenPreview() {
-    BookingScreen()
+    BookingScreen(patientName = "Nguyễn Minh An")
 }
 
 @Preview(showBackground = true)

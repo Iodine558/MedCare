@@ -23,6 +23,8 @@ import com.example.medcare.ui.theme.MedCareTheme
 
 @Composable
 fun PatientProfileScreen(
+    patientName: String,
+    medicalRecordCode: String,
     onProfileClick: () -> Unit = {},
     onLogout: () -> Unit = {},
     onHelpClick: (() -> Unit)? = null
@@ -141,8 +143,8 @@ fun PatientProfileScreen(
                             Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color(0xFF006194))
                         }
                         Column {
-                            Text("Trần Văn An", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                            Text("Mã BN: BN-2024-0891", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
+                            Text(patientName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                            Text("Mã BN: $medicalRecordCode", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
                         }
                     }
 
@@ -185,8 +187,8 @@ fun PatientProfileScreen(
                         }
 
                         Column {
-                            Text("Trần Văn An", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                            Text("BN-2024-0891", color = Color(0xFFCCE5FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(patientName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text(medicalRecordCode, color = Color(0xFFCCE5FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
 
                         Button(
@@ -365,7 +367,10 @@ fun ProfileMenuItem(
 @Composable
 fun PatientProfileScreenPreview() {
     MedCareTheme {
-        PatientProfileScreen()
+        PatientProfileScreen(
+            patientName = "Nguyễn Minh An",
+            medicalRecordCode = "MR-DEMO-001"
+        )
     }
 }
 

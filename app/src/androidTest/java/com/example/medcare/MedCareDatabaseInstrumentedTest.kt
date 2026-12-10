@@ -60,6 +60,8 @@ class MedCareDatabaseInstrumentedTest {
 
         assertNotNull(patientOne)
         assertNotNull(patientTwo)
+        assertEquals("Nguyễn Minh An", requireNotNull(patientOne).fullName)
+        assertEquals("Trần Gia Bảo", requireNotNull(patientTwo).fullName)
 
         val patientOneResults = repository.getResultsForPatient(requireNotNull(patientOne).id)
         val patientTwoResults = repository.getResultsForPatient(requireNotNull(patientTwo).id)

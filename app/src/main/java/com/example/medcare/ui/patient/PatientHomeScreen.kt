@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun PatientHomeScreen(
+    patientName: String,
+    medicalRecordCode: String,
     onProfileClick: () -> Unit = {}
 ) {
     var med1Checked by remember { mutableStateOf(false) }
@@ -137,8 +139,8 @@ fun PatientHomeScreen(
                         }
                         Column {
                             Text("Xin chào,", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                            Text("Trần Văn An", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                            Text("Mã BN: BN-2024-0891", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
+                            Text(patientName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                            Text("Mã BN: $medicalRecordCode", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
                         }
                     }
                     Button(
@@ -474,6 +476,9 @@ fun AdviceCard(category: String, title: String, meta: String, categoryColor: Col
 @Preview(showBackground = true)
 @Composable
 fun PatientHomeScreenPreview() {
-    PatientHomeScreen()
+    PatientHomeScreen(
+        patientName = "Nguyễn Minh An",
+        medicalRecordCode = "MR-DEMO-001"
+    )
 }
 
