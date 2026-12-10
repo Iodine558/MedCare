@@ -1,28 +1,90 @@
 package com.example.medcare.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Creates Material 3 Typography scaled according to screen size scale factor.
+ * Creates Material 3 Typography for MedCare with gentle screen-width scaling.
+ * System accessibility fontScale is automatically applied by Compose via sp units.
  */
 fun createResponsiveTypography(scaleFactor: Float): Typography {
-    val baseTypography = Typography()
     return Typography(
-        displayLarge = baseTypography.displayLarge.copy(fontSize = (57 * scaleFactor).sp),
-        displayMedium = baseTypography.displayMedium.copy(fontSize = (45 * scaleFactor).sp),
-        displaySmall = baseTypography.displaySmall.copy(fontSize = (36 * scaleFactor).sp),
-        headlineLarge = baseTypography.headlineLarge.copy(fontSize = (32 * scaleFactor).sp),
-        headlineMedium = baseTypography.headlineMedium.copy(fontSize = (28 * scaleFactor).sp),
-        headlineSmall = baseTypography.headlineSmall.copy(fontSize = (24 * scaleFactor).sp),
-        titleLarge = baseTypography.titleLarge.copy(fontSize = (22 * scaleFactor).sp),
-        titleMedium = baseTypography.titleMedium.copy(fontSize = (16 * scaleFactor).sp),
-        titleSmall = baseTypography.titleSmall.copy(fontSize = (14 * scaleFactor).sp),
-        bodyLarge = baseTypography.bodyLarge.copy(fontSize = (16 * scaleFactor).sp),
-        bodyMedium = baseTypography.bodyMedium.copy(fontSize = (14 * scaleFactor).sp),
-        bodySmall = baseTypography.bodySmall.copy(fontSize = (12 * scaleFactor).sp),
-        labelLarge = baseTypography.labelLarge.copy(fontSize = (14 * scaleFactor).sp),
-        labelMedium = baseTypography.labelMedium.copy(fontSize = (12 * scaleFactor).sp),
-        labelSmall = baseTypography.labelSmall.copy(fontSize = (11 * scaleFactor).sp),
+        displayLarge = TextStyle(
+            fontSize = (40 * scaleFactor).sp,
+            lineHeight = (48 * scaleFactor).sp,
+            fontWeight = FontWeight.Bold
+        ),
+        displayMedium = TextStyle(
+            fontSize = (34 * scaleFactor).sp,
+            lineHeight = (42 * scaleFactor).sp,
+            fontWeight = FontWeight.Bold
+        ),
+        displaySmall = TextStyle(
+            fontSize = (28 * scaleFactor).sp,
+            lineHeight = (36 * scaleFactor).sp,
+            fontWeight = FontWeight.Bold
+        ),
+        headlineLarge = TextStyle(
+            fontSize = (26 * scaleFactor).sp,
+            lineHeight = (34 * scaleFactor).sp,
+            fontWeight = FontWeight.Bold
+        ),
+        headlineMedium = TextStyle(
+            fontSize = (22 * scaleFactor).sp,
+            lineHeight = (28 * scaleFactor).sp,
+            fontWeight = FontWeight.Bold
+        ),
+        headlineSmall = TextStyle(
+            fontSize = (20 * scaleFactor).sp,
+            lineHeight = (26 * scaleFactor).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        titleLarge = TextStyle(
+            fontSize = (18 * scaleFactor).sp,
+            lineHeight = (24 * scaleFactor).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        titleMedium = TextStyle(
+            fontSize = (16 * scaleFactor).sp,
+            lineHeight = (22 * scaleFactor).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        titleSmall = TextStyle(
+            fontSize = (14 * scaleFactor).sp,
+            lineHeight = (20 * scaleFactor).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        bodyLarge = TextStyle(
+            fontSize = (16 * scaleFactor).sp,
+            lineHeight = (24 * scaleFactor).sp,
+            fontWeight = FontWeight.Normal
+        ),
+        bodyMedium = TextStyle(
+            fontSize = (14 * scaleFactor).sp,
+            lineHeight = (20 * scaleFactor).sp,
+            fontWeight = FontWeight.Normal
+        ),
+        bodySmall = TextStyle(
+            fontSize = (12 * scaleFactor).sp,
+            lineHeight = (16 * scaleFactor).sp,
+            fontWeight = FontWeight.Normal
+        ),
+        labelLarge = TextStyle(
+            fontSize = (14 * scaleFactor).sp,
+            lineHeight = (20 * scaleFactor).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        labelMedium = TextStyle(
+            fontSize = (12 * scaleFactor).sp,
+            lineHeight = (16 * scaleFactor).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        labelSmall = TextStyle(
+            fontSize = (11 * scaleFactor).sp,
+            lineHeight = (14 * scaleFactor).sp,
+            fontWeight = FontWeight.Bold
+        )
     )
 }

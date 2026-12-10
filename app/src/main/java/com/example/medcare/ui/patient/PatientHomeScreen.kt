@@ -1,96 +1,152 @@
 package com.example.medcare.ui.patient
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.VideoCall
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.medcare.data.AppointmentDetails
+import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.Patient
+import com.example.medcare.data.Prescription
+import com.example.medcare.ui.components.MedCareCard
+import com.example.medcare.ui.components.MedCareEmptyState
+import com.example.medcare.ui.components.MedCarePrimaryButton
+import com.example.medcare.ui.components.MedCareSectionHeader
+import com.example.medcare.ui.components.MedCareStateContent
+import com.example.medcare.ui.components.MedCareStatusBadge
+import com.example.medcare.ui.components.MedCareTonalButton
+import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.ui.theme.medCareColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+data class PatientHomeData(
+    val patient: Patient,
+    val nextAppointment: AppointmentDetails?,
+    val prescriptions: List<Prescription>
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PatientHomeScreen(
-    onProfileClick: () -> Unit = {}
+    accountId: Long = -1L,
+    repository: MedCareRepository? = null,
+    isOnline: Boolean = true,
+    onProfileClick: () -> Unit = {},
+    onNavigateToBooking: () -> Unit = {},
+    onNavigateToLabResults: () -> Unit = {},
+    onOpenTelehealthChat: () -> Unit = {}
 ) {
-    var med1Checked by remember { mutableStateOf(false) }
-    var med2Checked by remember { mutableStateOf(false) }
+    var uiState by remember(accountId) { mutableStateOf<UiState<PatientHomeData>>(UiState.Loading) }
+    var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var showPrescriptionsDialog by remember(accountId) { mutableStateOf(false) }
+    var showCardQrDialog by remember(accountId) { mutableStateOf(false) }
+    var notificationMessage by remember(accountId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountId, reloadKey) {
+        if (repository == null || accountId < 0L) {
+            uiState = UiState.Success(previewPatientHomeData())
+            return@LaunchedEffect
+        }
+        uiState = UiState.Loading
+        uiState = withContext(Dispatchers.IO) {
+            runCatching {
+                val patient = repository.getPatientByAccountId(accountId)
+                if (patient == null) {
+                    UiState.Empty(
+                        title = "Chưa có hồ sơ bệnh nhân",
+                        message = "Tài khoản này chưa được liên kết hồ sơ bệnh án.",
+                        actionLabel = "Tải lại"
+                    )
+                } else {
+                    val appointments = repository.getAppointmentDetailsForPatient(patient.id, accountId)
+                    val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                    UiState.Success(
+                        PatientHomeData(
+                            patient = patient,
+                            nextAppointment = appointments.firstOrNull(),
+                            prescriptions = prescriptions
+                        )
+                    )
+                }
+            }.getOrElse {
+                UiState.Error(
+                    title = "Không thể tải trang chủ",
+                    message = "Đã xảy ra lỗi khi đọc dữ liệu hồ sơ bệnh nhân.",
+                    isOffline = !isOnline
+                )
+            }
+        }
+    }
 
     val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(scrollState)
-            .padding(bottom = 24.dp)
+            .padding(bottom = 84.dp)
     ) {
-        // Top App Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF006194)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.LocalHospital, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-                Column {
-                    Text("MedCare", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Color(0xFF006194))
-                    Text("BỆNH NHÂN", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF3F4850))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { }) {
-                    Box {
-                        Icon(Icons.Default.Notifications, contentDescription = "Thông báo", tint = Color(0xFF3F4850))
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFBA1A1A))
-                                .align(Alignment.TopEnd)
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onProfileClick,
-                    shape = CircleShape,
-                    color = Color(0xFF006194),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Hồ sơ cá nhân",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        MedCareTopBar(
+            roleSubtitle = "BỆNH NHÂN",
+            onNotificationClick = {
+                notificationMessage = "Bạn có lịch nhắc tái khám và kết quả xét nghiệm mới."
+            },
+            onProfileClick = onProfileClick
+        )
 
         Column(
             modifier = Modifier
@@ -98,382 +154,613 @@ fun PatientHomeScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Patient Welcome Card
-            Card(
-                onClick = onProfileClick,
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(56.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFE2E2EC)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color(0xFF006194))
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF006A61))
-                                    .align(Alignment.BottomEnd)
-                            )
-                        }
-                        Column {
-                            Text("Xin chào,", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                            Text("Trần Văn An", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                            Text("Mã BN: BN-2024-0891", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
-                        }
-                    }
-                    Button(
-                        onClick = { },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.QrCode, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Thẻ KCB", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                    }
-                }
-            }
+            MedCareStateContent(
+                state = uiState,
+                loadingMessage = "Đang tải thông tin bệnh nhân...",
+                onRetry = { reloadKey++ }
+            ) { homeData ->
+                val patient = homeData.patient
 
-            // Upcoming Appointment Banner
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF006194)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                // Patient Welcome Card
+                MedCareCard(onClick = onProfileClick) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(Color.White.copy(alpha = 0.15f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF89F5E7))
-                            )
-                            Text("Hôm nay • 14:30", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        }
-                        Text("Phòng khám 204", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-
-                    Column {
-                        Text("Tái khám Hô hấp", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("BS. CKI Nguyễn Văn Quang • Tầng 2, Nhà B", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.Directions, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Chỉ đường đến phòng", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Box(modifier = Modifier.size(56.dp)) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(30.dp),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.medCareColors.success)
+                                        .align(Alignment.BottomEnd)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Xin chào,",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = patient.fullName,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Mã HS: ${patient.medicalRecordCode}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.2f)),
-                            shape = RoundedCornerShape(12.dp)
+                        MedCareTonalButton(
+                            text = "Thẻ KCB",
+                            icon = Icons.Default.QrCode,
+                            onClick = { showCardQrDialog = true }
+                        )
+                    }
+                }
+
+                // Upcoming Appointment Banner
+                if (homeData.nextAppointment != null) {
+                    val appt = homeData.nextAppointment
+                    MedCareCard(containerColor = MaterialTheme.colorScheme.primary) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Chi tiết", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
+                                    shape = MaterialTheme.shapes.extraLarge
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.medCareColors.bannerDarkAccent)
+                                        )
+                                        Text(
+                                            text = appt.appointment.time.replace("T", " • ").take(18),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = appt.appointment.code,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = appt.appointment.reason ?: "Lịch khám sắp tới",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${appt.doctorName} • ${appt.doctorSpecialty ?: "Đa khoa"}",
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MedCareTonalButton(
+                                    text = "Đặt lịch mới",
+                                    icon = Icons.Default.Directions,
+                                    containerColor = MaterialTheme.colorScheme.onPrimary,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    onClick = onNavigateToBooking,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MedCareTonalButton(
+                                    text = "Xem kết quả",
+                                    containerColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    onClick = onNavigateToLabResults
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    MedCareEmptyState(
+                        title = "Chưa có lịch hẹn sắp tới",
+                        message = "Bạn có thể chủ động đặt lịch khám trực tuyến với bác sĩ chuyên khoa.",
+                        icon = Icons.Default.Event,
+                        actionLabel = "Đặt lịch ngay",
+                        onAction = onNavigateToBooking
+                    )
+                }
+
+                // Quick Utilities (wraps nicely on small screens & large text)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MedCareSectionHeader(title = "Tiện ích nhanh")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        maxItemsInEachRow = 4
+                    ) {
+                        QuickUtilityItem(
+                            icon = Icons.Default.Event,
+                            label = "Đặt lịch khám",
+                            color = MaterialTheme.colorScheme.primary,
+                            bg = MaterialTheme.colorScheme.primaryContainer,
+                            onClick = onNavigateToBooking,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickUtilityItem(
+                            icon = Icons.Default.Assignment,
+                            label = "Kết quả CLS",
+                            color = MaterialTheme.medCareColors.success,
+                            bg = MaterialTheme.medCareColors.successContainer,
+                            onClick = onNavigateToLabResults,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickUtilityItem(
+                            icon = Icons.Default.Medication,
+                            label = "Đơn thuốc",
+                            color = MaterialTheme.colorScheme.primary,
+                            bg = MaterialTheme.colorScheme.primaryContainer,
+                            onClick = { showPrescriptionsDialog = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickUtilityItem(
+                            icon = Icons.Default.VideoCall,
+                            label = "Tư vấn AI",
+                            color = MaterialTheme.medCareColors.warning,
+                            bg = MaterialTheme.medCareColors.warningContainer,
+                            onClick = onOpenTelehealthChat,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Today's Medication Schedule from Repository
+                MedCareCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Medication,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Đơn thuốc hiện tại",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            MedCareStatusBadge(
+                                text = "${homeData.prescriptions.size} thuốc",
+                                containerColor = MaterialTheme.medCareColors.successContainer,
+                                contentColor = MaterialTheme.medCareColors.onSuccessContainer
+                            )
+                        }
+
+                        if (homeData.prescriptions.isEmpty()) {
+                            Text(
+                                text = "Chưa có đơn thuốc nào được kê cho hồ sơ này.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            homeData.prescriptions.forEach { rx ->
+                                var checked by remember(rx.id) { mutableStateOf(false) }
+                                Surface(
+                                    color = MaterialTheme.medCareColors.surfaceSubtle,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${rx.medicine} (${rx.dosage ?: ""})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = rx.instructions ?: "Theo hướng dẫn bác sĩ",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (!rx.doctorName.isNullOrBlank()) {
+                                                Text(
+                                                    text = "Kê bởi ${rx.doctorName}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { checked = it },
+                                            modifier = Modifier.semantics {
+                                                contentDescription = "Đánh dấu đã uống ${rx.medicine}"
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            // Quick Utilities
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Tiện ích nhanh", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    QuickUtilityItem(icon = Icons.Default.Event, label = "Đặt lịch khám", color = Color(0xFF006194), bg = Color(0xFFEAEDFF))
-                    QuickUtilityItem(icon = Icons.Default.Assignment, label = "Kết quả xét nghiệm", color = Color(0xFF006A61), bg = Color(0xFFE0F8F4))
-                    QuickUtilityItem(icon = Icons.Default.Medication, label = "Đơn thuốc điện tử", color = Color(0xFF006194), bg = Color(0xFFEAEDFF))
-                    QuickUtilityItem(icon = Icons.Default.VideoCall, label = "Tư vấn từ xa", color = Color(0xFF825100), bg = Color(0xFFFFF2D6))
-                }
-            }
-
-            // Today's Medication Schedule
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                // Vital Signs Grid
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Medication, contentDescription = null, tint = Color(0xFF006194))
-                            Text("Uống thuốc hôm nay", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color(0xFF131B2E))
-                        }
-                        Surface(
-                            color = Color(0xFFE0F8F4),
-                            shape = RoundedCornerShape(99.dp)
-                        ) {
-                            Text(
-                                "2 cử còn lại",
-                                color = Color(0xFF006A61),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = "Chỉ số sinh hiệu",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Ghi nhận gần nhất",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Text("Kê bởi BS. CKI Nguyễn Văn Quang", fontSize = 12.sp, color = Color(0xFF3F4850))
 
-                    // Med 1
-                    Surface(
-                        color = Color(0xFFF2F3FF),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text("13:00", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF006194))
-                                        Text("Trưa", fontSize = 10.sp, color = Color(0xFF3F4850))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        VitalCard(
+                            title = "Huyết áp",
+                            value = "125/80",
+                            unit = "mmHg",
+                            status = "Ổn định",
+                            statusColor = MaterialTheme.medCareColors.success,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VitalCard(
+                            title = "Đường huyết đói",
+                            value = "5.4",
+                            unit = "mmol/L",
+                            status = "Bình thường",
+                            statusColor = MaterialTheme.medCareColors.success,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        VitalCard(
+                            title = "Nhịp tim",
+                            value = "76",
+                            unit = "bpm",
+                            status = "Ổn định",
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VitalCard(
+                            title = "Nhiệt độ",
+                            value = "36.7",
+                            unit = "°C",
+                            status = "Bình thường",
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Doctor Advice
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MedCareSectionHeader(title = "Lời khuyên từ Bác sĩ")
+                    AdviceCard(
+                        category = "HÔ HẤP & MIỄN DỊCH",
+                        title = "Phòng ngừa các bệnh hô hấp cấp tính thời điểm giao mùa",
+                        meta = "BS. Lê Thu Hà • 4 phút đọc",
+                        categoryColor = MaterialTheme.colorScheme.primary
+                    )
+                    AdviceCard(
+                        category = "TIM MẠCH & DINH DƯỠNG",
+                        title = "Chế độ ăn giảm muối và duy trì huyết áp an toàn tại nhà",
+                        meta = "Khoa Dinh Dưỡng Lâm Sàng • 6 phút đọc",
+                        categoryColor = MaterialTheme.medCareColors.warning
+                    )
+                }
+
+                if (showPrescriptionsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showPrescriptionsDialog = false },
+                        title = { Text("Đơn thuốc điện tử (${patient.fullName})") },
+                        text = {
+                            if (homeData.prescriptions.isEmpty()) {
+                                Text("Hiện chưa có đơn thuốc nào.")
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    homeData.prescriptions.forEach { rx ->
+                                        Text(
+                                            text = "• ${rx.medicine} (${rx.dosage ?: "-"}): ${rx.instructions ?: ""}",
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
                                     }
                                 }
-                                Column {
-                                    Text("Azithromycin 500mg", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF131B2E))
-                                    Text("1 viên • Uống sau khi ăn 30 phút", fontSize = 12.sp, color = Color(0xFF3F4850))
-                                }
                             }
-                            Checkbox(checked = med1Checked, onCheckedChange = { med1Checked = it })
-                        }
-                    }
-
-                    // Med 2
-                    Surface(
-                        color = Color(0xFFF2F3FF),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text("18:00", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF006194))
-                                        Text("Tối", fontSize = 10.sp, color = Color(0xFF3F4850))
-                                    }
-                                }
-                                Column {
-                                    Text("Acetylcysteine 200mg", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color(0xFF131B2E))
-                                    Text("1 gói • Hoà tan trong 100ml nước ấm", fontSize = 12.sp, color = Color(0xFF3F4850))
-                                }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = { showPrescriptionsDialog = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Đóng")
                             }
-                            Checkbox(checked = med2Checked, onCheckedChange = { med2Checked = it })
                         }
-                    }
-                }
-            }
-
-            // Vital Signs Grid
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Chỉ số sinh hiệu", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                    Text("Cập nhật sáng nay", fontSize = 12.sp, color = Color(0xFF3F4850))
+                    )
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    VitalCard(title = "Huyết áp", value = "135/85", unit = "mmHg", status = "Hơi cao nhẹ", statusColor = Color(0xFFBA1A1A), modifier = Modifier.weight(1f))
-                    VitalCard(title = "Đường huyết đói", value = "5.4", unit = "mmol/L", status = "Bình thường", statusColor = Color(0xFF006A61), modifier = Modifier.weight(1f))
+                if (showCardQrDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showCardQrDialog = false },
+                        title = { Text("Thẻ Khám Chữa Bệnh") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Họ tên: ${patient.fullName}", fontWeight = FontWeight.Bold)
+                                Text("Mã hồ sơ: ${patient.medicalRecordCode}")
+                                Text("Ngày sinh: ${patient.dateOfBirth ?: "Chưa cập nhật"}")
+                                Text("Giới tính: ${patient.gender ?: "Chưa cập nhật"}")
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = { showCardQrDialog = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Đóng")
+                            }
+                        }
+                    )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    VitalCard(title = "Nhịp tim", value = "78", unit = "bpm", status = "Ổn định", statusColor = Color(0xFF3F4850), modifier = Modifier.weight(1f))
-                    VitalCard(title = "Cân nặng", value = "68.0", unit = "kg", status = "BMI 22.1", statusColor = Color(0xFF3F4850), modifier = Modifier.weight(1f))
-                }
-            }
-
-            // Doctor Advice
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Lời khuyên từ Bác sĩ", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                    Text("Xem tất cả", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF006194))
-                }
-
-                AdviceCard(
-                    category = "HÔ HẤP & MIỄN DỊCH",
-                    title = "Phòng ngừa các bệnh hô hấp cấp tính thời điểm giao mùa",
-                    meta = "BS. CKI Nguyễn Văn Quang • 4 phút đọc",
-                    categoryColor = Color(0xFF006194)
-                )
-                AdviceCard(
-                    category = "TIM MẠCH & DINH DƯỠNG",
-                    title = "Chế độ ăn giảm muối và duy trì huyết áp an toàn tại nhà",
-                    meta = "Khoa Dinh Dưỡng Lâm Sàng • 6 phút đọc",
-                    categoryColor = Color(0xFF825100)
-                )
             }
         }
+    }
+
+    notificationMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { notificationMessage = null },
+            title = { Text("Thông báo sức khỏe") },
+            text = { Text(msg) },
+            confirmButton = {
+                MedCarePrimaryButton(
+                    text = "Đã hiểu",
+                    onClick = { notificationMessage = null }
+                )
+            }
+        )
     }
 }
 
 @Composable
-fun QuickUtilityItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, color: Color, bg: Color) {
+fun QuickUtilityItem(
+    icon: ImageVector,
+    label: String,
+    color: Color,
+    bg: Color,
+    onClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(80.dp)
+        modifier = modifier.widthIn(min = 68.dp)
     ) {
         Surface(
+            onClick = onClick,
             color = bg,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.size(56.dp)
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .size(56.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(24.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(24.dp)
+                )
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, color = Color(0xFF131B2E), maxLines = 2, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
 @Composable
-fun VitalCard(title: String, value: String, unit: String, status: String, statusColor: Color, modifier: Modifier = Modifier) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFF2F3FF)),
+fun VitalCard(
+    title: String,
+    value: String,
+    unit: String,
+    status: String,
+    statusColor: Color,
+    modifier: Modifier = Modifier
+) {
+    MedCareCard(
+        containerColor = MaterialTheme.medCareColors.surfaceSubtle,
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(12.dp)
+                .semantics(mergeDescendants = true) {},
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                Text(unit, fontSize = 11.sp, color = Color(0xFF3F4850), modifier = Modifier.padding(bottom = 3.dp))
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = unit,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
             }
-            Text(status, fontSize = 11.sp, color = statusColor, fontWeight = FontWeight.Medium)
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor
+            )
         }
     }
 }
 
 @Composable
-fun AdviceCard(category: String, title: String, meta: String, categoryColor: Color) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+fun AdviceCard(
+    category: String,
+    title: String,
+    meta: String,
+    categoryColor: Color
+) {
+    MedCareCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
+                .padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(80.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFE2E2EC)),
-                contentAlignment = Alignment.Center
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.size(72.dp)
             ) {
-                Icon(Icons.Default.Article, contentDescription = null, tint = Color(0xFF006194))
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Article,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(category, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = categoryColor)
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E), maxLines = 2)
-                Text(meta, fontSize = 11.sp, color = Color(0xFF3F4850))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = category,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = categoryColor
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2
+                )
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 }
+
+private fun previewPatientHomeData() = PatientHomeData(
+    patient = Patient(
+        id = 1L,
+        accountId = 1L,
+        medicalRecordCode = "MR-DEMO-001",
+        fullName = "Nguyễn Minh An",
+        dateOfBirth = "1995-04-18",
+        gender = "Nữ",
+        phone = "0900000001",
+        address = "123 Hư cấu, Quận 1, TP.HCM"
+    ),
+    nextAppointment = null,
+    prescriptions = emptyList()
+)
 
 @Preview(showBackground = true)
 @Composable
 fun PatientHomeScreenPreview() {
-    PatientHomeScreen()
+    MedCareTheme {
+        PatientHomeScreen()
+    }
 }
-

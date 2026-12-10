@@ -2,85 +2,119 @@ package com.example.medcare.ui.admin
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.medcare.data.AuditLogEntry
+import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.UserRole
+import com.example.medcare.ui.components.MedCareAlertBanner
+import com.example.medcare.ui.components.MedCareCard
+import com.example.medcare.ui.components.MedCareEmptyState
+import com.example.medcare.ui.components.MedCareFilterChip
+import com.example.medcare.ui.components.MedCareSearchField
+import com.example.medcare.ui.components.MedCareSectionHeader
+import com.example.medcare.ui.components.MedCareStateContent
+import com.example.medcare.ui.components.MedCareStatusBadge
+import com.example.medcare.ui.components.MedCareTonalButton
+import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.ui.components.brandIcon
+import com.example.medcare.ui.components.displayBadge
+import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.ui.theme.medCareColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminAuditLogScreen(
+    accountId: Long = -1L,
+    repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {}
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    val scrollState = rememberScrollState()
+    var searchQuery by remember(accountId) { mutableStateOf("") }
+    var selectedCategory by remember(accountId) { mutableIntStateOf(0) } // 0: Tất cả, 1: Tài khoản/Bảo mật, 2: Lâm sàng
+    var uiState by remember(accountId) { mutableStateOf<UiState<List<AuditLogEntry>>>(UiState.Loading) }
+    var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var statusNotice by remember(accountId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountId, reloadKey) {
+        if (repository == null || accountId < 0L) {
+            uiState = UiState.Success(previewAuditLogs())
+            return@LaunchedEffect
+        }
+        uiState = UiState.Loading
+        uiState = withContext(Dispatchers.IO) {
+            runCatching {
+                val logs = repository.getAuditLogsForAdmin(accountId)
+                if (logs.isEmpty()) {
+                    UiState.Empty(
+                        title = "Chưa có nhật ký kiểm toán",
+                        message = "Các thao tác đặt khám, kê đơn, khóa/mở tài khoản sẽ được ghi nhận tự động tại đây."
+                    )
+                } else {
+                    UiState.Success(logs)
+                }
+            }.getOrElse {
+                UiState.Error(
+                    title = "Không thể tải Audit Log",
+                    message = "Đã xảy ra lỗi khi đọc nhật ký từ cơ sở dữ liệu."
+                )
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
-            .verticalScroll(scrollState)
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
-        // Top App Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF006194)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color.White)
-                }
-                Column {
-                    Text("MedCare", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF006194))
-                    Text("Quản Trị / Super Admin", fontWeight = FontWeight.Medium, fontSize = 11.sp, color = Color(0xFF3F4850))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.Notifications, contentDescription = "Thông báo", tint = Color(0xFFBA1A1A))
-                }
-                Surface(
-                    onClick = onProfileClick,
-                    shape = CircleShape,
-                    color = Color(0xFF006194),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Hồ sơ cá nhân",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        MedCareTopBar(
+            roleSubtitle = "Quản Trị / Super Admin",
+            brandIcon = UserRole.ADMIN.brandIcon(),
+            roleBadge = UserRole.ADMIN.displayBadge(),
+            roleBadgeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            roleBadgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            onNotificationClick = {
+                statusNotice = "Nhật ký kiểm toán được lưu cục bộ không thể chỉnh sửa từ giao diện người dùng."
+            },
+            onProfileClick = onProfileClick
+        )
 
         Column(
             modifier = Modifier
@@ -88,182 +122,255 @@ fun AdminAuditLogScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Ambient Banner Header
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("GIÁM SÁT NHẬT KÝ HỆ THỐNG & EMR AUDIT LOG", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                    Surface(
-                        color = Color(0xFF86F2E4),
-                        shape = RoundedCornerShape(99.dp)
-                    ) {
-                        Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF006A61)))
-                            Text("Live Stream 100%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006F66))
-                        }
-                    }
+                    MedCareStatusBadge(
+                        text = "GIÁM SÁT EMR AUDIT LOG",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    MedCareStatusBadge(
+                        text = "Immutable Trail",
+                        containerColor = MaterialTheme.medCareColors.successContainer,
+                        contentColor = MaterialTheme.medCareColors.onSuccessContainer
+                    )
                 }
-                Text("Truy vết Pháp lý & An toàn Bệnh án", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
+                Text(
+                    text = "Truy vết Pháp lý & An toàn Bệnh án",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
+                )
             }
 
-            // Compliance Banner: Immutable WORM Audit
             Surface(
-                color = Color(0xFFF2F3FF),
-                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.medCareColors.surfaceSubtle,
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .padding(14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFCCE5FF)),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Quy chuẩn HIPAA & Bộ Y Tế", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                            Surface(
-                                color = Color(0xFFE2E7FF),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text("Immutable Log", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                            }
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                        Text("Hệ thống tự động ghi vết bất biến (Immutable Audit Trail) toàn bộ thao tác xem, sửa, in, xuất dữ liệu hồ sơ bệnh án theo tiêu chuẩn HIPAA & Bộ Y Tế. Dữ liệu được ký số chống chối bỏ.", fontSize = 13.sp, color = Color(0xFF3F4850))
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Quy chuẩn HIPAA & Bộ Y Tế",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Ghi vết các thao tác thay đổi tài khoản, đặt lịch, chẩn đoán và kê đơn nhằm đảm bảo minh bạch và chống truy cập trái phép.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            // Quick Stats Metrics
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AuditMetricCard(title = "1,842", label = "Đọc EMR", trend = "↑ +12% hôm nay", modifier = Modifier.weight(1f))
-                AuditMetricCard(title = "428", label = "Cập nhật tiến trình", trend = "Đã ký số", modifier = Modifier.weight(1f))
-                AuditMetricCard(title = "0", label = "Xâm nhập lạ", trend = "Tuyệt đối an toàn", isSecure = true, modifier = Modifier.weight(1f))
+            if (statusNotice != null) {
+                MedCareAlertBanner(
+                    icon = Icons.Default.Verified,
+                    title = "Thông tin xuất kiểm toán",
+                    message = statusNotice.orEmpty(),
+                    containerColor = MaterialTheme.medCareColors.infoContainer,
+                    contentColor = MaterialTheme.medCareColors.onInfoContainer,
+                    accentColor = MaterialTheme.colorScheme.primary
+                )
             }
 
-            // Export Audit Log File Button
-            Button(
-                onClick = { },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E7FF)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.FileDownload, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Xuất file kiểm toán ký số (PDF / CSV)", color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            MedCareStateContent(
+                state = uiState,
+                loadingMessage = "Đang tải nhật ký kiểm toán...",
+                onRetry = { reloadKey++ }
+            ) { logs ->
+                val securityCount = logs.count {
+                    it.entityType.equals("ACCOUNT", ignoreCase = true) ||
+                        it.action.contains("LOCK", ignoreCase = true)
+                }
+                val clinicalCount = logs.size - securityCount
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AuditMetricTile(
+                        label = "Tổng bản ghi",
+                        value = logs.size.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    AuditMetricTile(
+                        label = "Lâm sàng",
+                        value = clinicalCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    AuditMetricTile(
+                        label = "Bảo mật / TK",
+                        value = securityCount.toString(),
+                        isHighlight = securityCount > 0,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MedCareTonalButton(
+                        text = "Làm mới nhật ký",
+                        icon = Icons.Default.Refresh,
+                        onClick = { reloadKey++ }
+                    )
+                    MedCareTonalButton(
+                        text = "Xuất báo cáo (KAN-25)",
+                        icon = Icons.Default.FileDownload,
+                        onClick = {
+                            statusNotice = "Tính năng xuất PDF/CSV ký số đang được theo dõi mở rộng ở KAN-25. Hiện có ${logs.size} bản ghi hợp lệ."
+                        }
+                    )
+                }
+
+                MedCareSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Tìm theo hành động, người thực hiện, chi tiết..."
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MedCareFilterChip(
+                        title = "Tất cả",
+                        count = logs.size,
+                        selected = selectedCategory == 0,
+                        onClick = { selectedCategory = 0 }
+                    )
+                    MedCareFilterChip(
+                        title = "Tài khoản & Bảo mật",
+                        count = securityCount,
+                        selected = selectedCategory == 1,
+                        onClick = { selectedCategory = 1 }
+                    )
+                    MedCareFilterChip(
+                        title = "Lâm sàng",
+                        count = clinicalCount,
+                        selected = selectedCategory == 2,
+                        onClick = { selectedCategory = 2 }
+                    )
+                }
+
+                val filtered = logs.filter { entry ->
+                    val isSecurity = entry.entityType.equals("ACCOUNT", ignoreCase = true) ||
+                        entry.action.contains("LOCK", ignoreCase = true)
+                    val matchesCategory = when (selectedCategory) {
+                        1 -> isSecurity
+                        2 -> !isSecurity
+                        else -> true
+                    }
+                    val query = searchQuery.trim()
+                    val matchesQuery = query.isEmpty() ||
+                        entry.action.contains(query, ignoreCase = true) ||
+                        (entry.actorName?.contains(query, ignoreCase = true) == true) ||
+                        (entry.details?.contains(query, ignoreCase = true) == true) ||
+                        (entry.entityId?.contains(query, ignoreCase = true) == true)
+                    matchesCategory && matchesQuery
+                }
+
+                MedCareSectionHeader(
+                    title = "Nhật ký thời gian thực (${filtered.size})"
+                )
+
+                if (filtered.isEmpty()) {
+                    MedCareEmptyState(
+                        title = "Không có bản ghi phù hợp",
+                        message = "Hãy thử xóa từ khóa tìm kiếm hoặc chọn bộ lọc khác.",
+                        actionLabel = "Xóa bộ lọc",
+                        onAction = {
+                            searchQuery = ""
+                            selectedCategory = 0
+                        }
+                    )
+                } else {
+                    filtered.forEach { entry ->
+                        AuditLogEntryCard(entry = entry)
+                    }
+                }
             }
-
-            // Search Bar & Realtime Timeline
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Tìm theo Mã BN, IP, Tên cán bộ y tế...", fontSize = 14.sp, color = Color(0xFF707881)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF707881)) },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = Color.White,
-                    focusedContainerColor = Color.White,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedBorderColor = Color(0xFF006194)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Nhật Ký Thời Gian Thực", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                Text("5 bản ghi mới nhất", fontSize = 11.sp, color = Color(0xFF3F4850))
-            }
-
-            // Audit Log Items
-            AuditLogCard(
-                action = "XEM BỆNH ÁN EMR",
-                time = "09:34:12",
-                user = "BS. Nguyễn Văn Quang (NV-DOC-0102)",
-                details = "Truy cập hồ sơ bệnh án BN Trần Văn An (Mã: BN-2024-089). Thao tác: Mở xem lịch sử khám và kết quả phim X-quang lồng ngực kỹ thuật số.",
-                ipInfo = "IP: 192.168.1.104 (Máy trạm Phòng 204)",
-                hash = "#SHA256-8a7f9c"
-            )
-
-            AuditLogCard(
-                action = "KÊ ĐƠN THUỐC",
-                time = "09:28:45",
-                user = "BS. Nguyễn Văn Quang (NV-DOC-0102)",
-                details = "Đã hoàn tất ký số đơn thuốc điện tử #DT-2024-88942 cho BN Trần Văn An.",
-                warning = "Cảnh báo tương tác Amoxicillin: Đã được bác sĩ ghi nhận và xác nhận xử lý thay thế sang nhóm Macrolide an toàn.",
-                signature = "Ký số SmartCA v4: Hợp lệ • Chữ ký #E889-12"
-            )
-
-            AuditLogCard(
-                action = "CẢNH BÁO BẢO MẬT",
-                time = "08:42:19",
-                user = "Tài khoản Kế toán (NV-ACC-0034)",
-                details = "Phát hiện 2 lần nhập sai mã OTP 2FA liên tiếp từ tài khoản Viện phí. Địa chỉ IP: 14.161.42.18 (Phát hiện ngoài dải VPN bệnh viện).",
-                alertNote = "Biện pháp ngăn chặn tự động: Khóa đăng nhập tạm 15 phút, Push notification khẩn và SMS cảnh báo đã được gửi tới Super Admin.",
-                isCritical = true
-            )
         }
     }
 }
 
 @Composable
-fun AuditMetricCard(title: String, label: String, trend: String, isSecure: Boolean = false, modifier: Modifier = Modifier) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = modifier
-    ) {
+private fun AuditMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    isHighlight: Boolean = false
+) {
+    MedCareCard(modifier = modifier) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$label: $value"
+                },
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(label, fontSize = 11.sp, color = Color(0xFF3F4850))
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (isSecure) Color(0xFF006A61) else Color(0xFF006194))
-            Text(trend, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isSecure) Color(0xFF006A61) else Color(0xFF006194))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isHighlight) MaterialTheme.medCareColors.warning else MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
 
 @Composable
-fun AuditLogCard(
-    action: String,
-    time: String,
-    user: String,
-    details: String,
-    ipInfo: String? = null,
-    hash: String? = null,
-    warning: String? = null,
-    signature: String? = null,
-    alertNote: String? = null,
-    isCritical: Boolean = false
-) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = if (isCritical) BorderStroke(1.dp, Color(0xFFBA1A1A)) else null,
-        modifier = Modifier.fillMaxWidth()
+private fun AuditLogEntryCard(entry: AuditLogEntry) {
+    val isCritical = entry.action.contains("LOCK", ignoreCase = true) &&
+        !entry.action.contains("UNLOCK", ignoreCase = true)
+
+    MedCareCard(
+        border = if (isCritical) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -271,58 +378,85 @@ fun AuditLogCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = if (isCritical) Color(0xFFFFDAD6) else Color(0xFFE2E7FF),
-                    shape = RoundedCornerShape(4.dp)
-                ) {
-                    Text(action, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isCritical) Color(0xFFBA1A1A) else Color(0xFF006194), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                }
-                Text(time, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
+                MedCareStatusBadge(
+                    text = entry.action,
+                    containerColor = if (isCritical) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    },
+                    contentColor = if (isCritical) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                )
+                Text(
+                    text = entry.createdAt.replace("T", " "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            Text(user, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-            Text(details, fontSize = 13.sp, color = Color(0xFF3F4850))
+            Text(
+                text = entry.actorName ?: "Hệ thống MedCare",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-            if (warning != null) {
-                Surface(
-                    color = Color(0xFFFFE0B2),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(warning, fontSize = 12.sp, color = Color(0xFF825100), fontWeight = FontWeight.Medium, modifier = Modifier.padding(8.dp))
-                }
-            }
+            Text(
+                text = entry.details ?: "Thao tác trên ${entry.entityType}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-            if (alertNote != null) {
-                Surface(
-                    color = Color(0xFFFFDAD6),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(alertNote, fontSize = 12.sp, color = Color(0xFF93000A), fontWeight = FontWeight.Medium, modifier = Modifier.padding(8.dp))
-                }
-            }
-
-            if (ipInfo != null && hash != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(ipInfo, fontSize = 11.sp, color = Color(0xFF707881))
-                    Text(hash, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                }
-            }
-
-            if (signature != null) {
-                Text(signature, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006A61))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Đối tượng: ${entry.entityType}${entry.entityId?.let { " #$it" } ?: ""}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Log #${entry.id}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 }
 
+private fun previewAuditLogs() = listOf(
+    AuditLogEntry(
+        id = 1L,
+        accountId = 3L,
+        actorName = "BS. Lê Thu Hà",
+        action = "CREATE_PRESCRIPTION",
+        entityType = "PRESCRIPTION",
+        entityId = "RX-1024",
+        details = "Kê đơn Cetirizine 10mg cho BN #1",
+        createdAt = "2026-04-12T09:15:00"
+    ),
+    AuditLogEntry(
+        id = 2L,
+        accountId = 4L,
+        actorName = "Quản trị viên hệ thống",
+        action = "LOCK_ACCOUNT",
+        entityType = "ACCOUNT",
+        entityId = "2",
+        details = "Khóa tạm thời tài khoản #2 để rà soát bảo mật",
+        createdAt = "2026-04-12T08:40:00"
+    )
+)
+
 @Preview(showBackground = true)
 @Composable
 fun AdminAuditLogScreenPreview() {
-    AdminAuditLogScreen()
+    MedCareTheme {
+        AdminAuditLogScreen()
+    }
 }
-
