@@ -60,6 +60,44 @@ data class AppointmentDetails(
     val doctorSpecialty: String?
 )
 
+data class Facility(
+    val id: Long,
+    val code: String,
+    val name: String,
+    val address: String,
+    val phone: String,
+    val active: Boolean = true
+)
+
+data class Department(
+    val id: Long,
+    val facilityId: Long,
+    val code: String,
+    val name: String,
+    val description: String? = null
+)
+
+data class DoctorSchedule(
+    val id: Long,
+    val doctorId: Long,
+    val facilityId: Long,
+    val departmentId: Long,
+    val workDate: String,
+    val shiftType: String, // "SANG", "CHIEU", "CA_NGAY"
+    val maxPatients: Int = 20,
+    val status: String = "HOAT_DONG"
+)
+
+data class Vitals(
+    val bpSystolic: Int? = null,
+    val bpDiastolic: Int? = null,
+    val pulse: Int? = null,
+    val temperature: Double? = null,
+    val weight: Double? = null,
+    val height: Double? = null,
+    val spo2: Int? = null
+)
+
 data class Encounter(
     val id: Long,
     val code: String,
@@ -68,7 +106,53 @@ data class Encounter(
     val doctorId: Long,
     val time: String,
     val diagnosis: String?,
-    val notes: String?
+    val notes: String?,
+    val vitals: Vitals? = null
+)
+
+data class RelativeProfile(
+    val id: Long,
+    val patientId: Long,
+    val fullName: String,
+    val relationship: String, // "BO", "ME", "CON", "VON_CHONG", "KHAC"
+    val phone: String?,
+    val dateOfBirth: String?,
+    val gender: String?,
+    val identityCard: String? = null
+)
+
+data class HealthArticle(
+    val id: Long,
+    val title: String,
+    val category: String,
+    val summary: String,
+    val content: String,
+    val author: String,
+    val publishedDate: String
+)
+
+data class PrescriptionItem(
+    val medicineId: Long,
+    val medicineName: String,
+    val dosageForm: String?,
+    val strength: String?,
+    val quantity: Int,
+    val dosePerIntake: String,
+    val timesPerDay: Int,
+    val days: Int,
+    val usageTime: String, // "Truoc an", "Sau an", "Khi sot", v.v.
+    val notes: String? = null
+)
+
+data class PrescriptionDetails(
+    val prescription: Prescription,
+    val patient: Patient,
+    val doctor: Doctor,
+    val diagnosis: String,
+    val ageInMonths: Int? = null,
+    val childWeight: Double? = null,
+    val accompanyingPerson: String? = null,
+    val items: List<PrescriptionItem>
 )
 
 data class Prescription(

@@ -384,12 +384,43 @@ fun DoctorExamScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Thao tác lâm sàng",
+                            text = "Thao tác lâm sàng & Hàng đợi",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MedCareTonalButton(
+                                text = "Gọi BN tiếp theo",
+                                icon = Icons.Default.Person,
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            repository?.updateAppointmentStatus(accountId, patient.id, "DANG_KHAM")
+                                        }
+                                        reloadKey++
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            MedCareTonalButton(
+                                text = "Hoàn thành khám",
+                                icon = Icons.Default.EditNote,
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            repository?.updateAppointmentStatus(accountId, patient.id, "HOAN_THANH")
+                                        }
+                                        reloadKey++
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         MedCareTonalButton(
-                            text = "+ Cập nhật ghi chú & chẩn đoán",
+                            text = "+ Cập nhật ghi chú & chẩn đoán đợt khám",
                             icon = Icons.Default.EditNote,
                             onClick = { showAddNoteDialog = true },
                             modifier = Modifier.fillMaxWidth()

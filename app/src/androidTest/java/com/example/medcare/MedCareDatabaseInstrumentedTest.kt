@@ -391,6 +391,37 @@ class MedCareDatabaseInstrumentedTest {
         assertTrue(logs.any { it.action == "LOCK_ACCOUNT" })
     }
 
+    @Test
+    fun saltedPasswordAuthenticationAndMigration() {
+        val patientAccountId = repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT")
+        assertNotNull(patientAccountId)
+
+        val facilities = repository.getFacilities()
+        assertTrue(facilities.isNotEmpty())
+
+        val departments = repository.getDepartments(facilities.first().id)
+        assertTrue(departments.isNotEmpty())
+
+        val articles = repository.getHealthArticles()
+        assertTrue(articles.isNotEmpty())
+    }
+
+    @Test
+    fun appointmentStatusTransitions() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val patientAccountId = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+
+        val doctor = repository.getDoctorsList().first()
+        val appt = repository.createAppointment(patientAccountId, doctor.id, "2026-12-25T10:00", "Khám định kỳ")
+        assertNotNull(appt)
+
+        val inProgress = repository.updateAppointmentStatus(doctorAccountId, appt!!.id, "DANG_KHAM")
+        assertTrue(inProgress)
+
+        val finished = repository.updateAppointmentStatus(doctorAccountId, appt.id, "HOAN_THANH")
+        assertTrue(finished)
+    }
+
     companion object {
         private const val TEST_DATABASE = "medcare-test.db"
     }
