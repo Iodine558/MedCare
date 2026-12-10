@@ -90,7 +90,13 @@ class MainActivity : ComponentActivity() {
                     when (authenticatedAccount!!.role) {
                         UserRole.DOCTOR -> DoctorApp(onLogout = logout)
                         UserRole.ADMIN -> AdminApp(onLogout = logout)
-                        UserRole.PATIENT -> PatientApp(onLogout = logout)
+                        UserRole.PATIENT -> {
+                            val accountId = authenticatedAccount!!.accountId
+                            val patient = remember(accountId) {
+                                repository.getPatientByAccountId(accountId)
+                            }
+                            PatientApp(patient = patient, onLogout = logout)
+                        }
                     }
                 }
             }
