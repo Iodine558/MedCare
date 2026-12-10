@@ -255,21 +255,24 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS audit_logs")
-        db.execSQL("DROP TABLE IF EXISTS charges")
-        db.execSQL("DROP TABLE IF EXISTS results")
-        db.execSQL("DROP TABLE IF EXISTS orders")
-        db.execSQL("DROP TABLE IF EXISTS prescriptions")
-        db.execSQL("DROP TABLE IF EXISTS encounters")
-        db.execSQL("DROP TABLE IF EXISTS appointments")
-        db.execSQL("DROP TABLE IF EXISTS doctors")
-        db.execSQL("DROP TABLE IF EXISTS allergies")
-        db.execSQL("DROP TABLE IF EXISTS services")
-        db.execSQL("DROP TABLE IF EXISTS medicines")
-        db.execSQL("DROP TABLE IF EXISTS patients")
-        db.execSQL("DROP TABLE IF EXISTS accounts")
-        db.execSQL("DROP TABLE IF EXISTS roles")
-        onCreate(db)
+        if (oldVersion < 3) {
+            if (!hasColumn(db, "patients", "identity_card")) {
+                db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+            }
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
+            )
+        }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean {
+        db.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIndex) == columnName) return true
+            }
+        }
+        return false
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
@@ -763,7 +766,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         @Volatile
         private var instance: MedCareDatabase? = null
