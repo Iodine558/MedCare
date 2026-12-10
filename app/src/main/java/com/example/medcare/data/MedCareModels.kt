@@ -5,11 +5,27 @@ data class Patient(
     val accountId: Long?,
     val medicalRecordCode: String,
     val fullName: String,
+    val identityCard: String? = null,
     val dateOfBirth: String?,
     val gender: String?,
     val phone: String?,
     val address: String?
 )
+
+data class DuplicatePatientGroup(
+    val reason: String,
+    val patients: List<Patient>
+)
+
+sealed interface PatientOperationResult {
+    data class Success(val patient: Patient) : PatientOperationResult
+    data class Error(val message: String) : PatientOperationResult
+}
+
+sealed interface MergePatientResult {
+    data class Success(val primaryPatientId: Long, val duplicatePatientId: Long) : MergePatientResult
+    data class Error(val message: String) : MergePatientResult
+}
 
 data class Appointment(
     val id: Long,
