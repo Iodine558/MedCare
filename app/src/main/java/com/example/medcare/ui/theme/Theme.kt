@@ -1,11 +1,13 @@
 package com.example.medcare.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 
 /**
  * Screen size categories based on Material 3 Window Size Classes.
@@ -28,15 +30,23 @@ val LocalResponsiveTextScale = staticCompositionLocalOf { 1.0f }
 val LocalMedCareWindowSizeClass = staticCompositionLocalOf { MedCareWindowSizeClass.COMPACT_NORMAL }
 
 /**
- * Calculates the responsive scale factor based on screen width.
+ * Convenience accessor for semantic extended MedCare colors.
+ */
+val MaterialTheme.medCareColors: MedCareExtendedColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalMedCareColors.current
+
+/**
+ * Calculates a gentle width-based scale factor without interfering with system fontScale.
  * Baseline screen width is 360dp (scale 1.0f).
  */
 fun calculateResponsiveTextScale(screenWidthDp: Int): Float {
     return when {
-        screenWidthDp < 360 -> (screenWidthDp / 360f).coerceIn(0.85f, 0.98f)
-        screenWidthDp in 360..599 -> 1.0f + ((screenWidthDp - 360) / 2400f)
-        screenWidthDp in 600..839 -> 1.18f + ((screenWidthDp - 600) / 1600f)
-        else -> (1.35f + ((screenWidthDp - 840) / 3000f)).coerceAtMost(1.5f)
+        screenWidthDp < 360 -> (screenWidthDp / 360f).coerceIn(0.90f, 0.98f)
+        screenWidthDp in 360..599 -> 1.0f
+        screenWidthDp in 600..839 -> 1.08f
+        else -> 1.15f
     }
 }
 
@@ -68,27 +78,21 @@ fun MedCareTheme(
         getMedCareWindowSizeClass(screenWidthDp)
     }
 
-    val currentDensity = LocalDensity.current
-    val responsiveDensity = remember(currentDensity, textScaleFactor) {
-        Density(
-            density = currentDensity.density,
-            fontScale = currentDensity.fontScale * textScaleFactor,
-        )
-    }
-
-    val colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
+    val colorScheme = if (darkTheme) MedCareDarkColorScheme else MedCareLightColorScheme
+    val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
     val responsiveTypography = remember(textScaleFactor) {
         createResponsiveTypography(textScaleFactor)
     }
 
     CompositionLocalProvider(
-        LocalDensity provides responsiveDensity,
+        LocalMedCareColors provides extendedColors,
         LocalResponsiveTextScale provides textScaleFactor,
         LocalMedCareWindowSizeClass provides windowSizeClass
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = responsiveTypography,
+            shapes = MedCareShapes,
             content = content
         )
     }

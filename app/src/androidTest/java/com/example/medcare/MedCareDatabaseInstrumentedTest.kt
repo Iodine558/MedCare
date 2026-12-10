@@ -293,17 +293,14 @@ class MedCareDatabaseInstrumentedTest {
         val patientOne = requireNotNull(repository.searchPatients("MR-DEMO-001", doctorAccountId).firstOrNull())
         val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).firstOrNull())
 
-        // Check warning for patient with confirmed Penicillin allergy
         val warningPenicillin = repository.checkAllergyWarning(patientOne.id, "Penicillin V 500mg", doctorAccountId)
         assertTrue(warningPenicillin.hasWarning)
         assertNotNull(warningPenicillin.warningMessage)
         assertTrue(warningPenicillin.warningMessage!!.contains("CẢNH BÁO DỊ ỨNG"))
 
-        // Check warning for patient without Penicillin allergy
         val warningNormal = repository.checkAllergyWarning(patientTwo.id, "Penicillin V 500mg", doctorAccountId)
         assertFalse(warningNormal.hasWarning)
 
-        // Save new confirmed allergy for patientTwo
         val saveResult = repository.savePatientAllergy(
             requestingAccountId = doctorAccountId,
             patientId = patientTwo.id,
@@ -315,7 +312,6 @@ class MedCareDatabaseInstrumentedTest {
         )
         assertTrue(saveResult is com.example.medcare.data.AllergyOperationResult.Success)
 
-        // Check warning again for patientTwo with Aspirin
         val warningAspirin = repository.checkAllergyWarning(patientTwo.id, "Aspirin 100mg", doctorAccountId)
         assertTrue(warningAspirin.hasWarning)
     }
@@ -327,11 +323,9 @@ class MedCareDatabaseInstrumentedTest {
 
         val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).firstOrNull())
 
-        // Patient 1 cannot access Patient 2 allergies
         val p2Allergies = repository.getPatientAllergies(patientTwo.id, patientAccountId)
         assertTrue(p2Allergies.isEmpty())
 
-        // Patient 1 cannot save allergy for Patient 2
         val saveResult = repository.savePatientAllergy(
             requestingAccountId = patientAccountId,
             patientId = patientTwo.id,
@@ -339,6 +333,62 @@ class MedCareDatabaseInstrumentedTest {
             status = AllergyStatus.DA_XAC_NHAN_DI_UNG
         )
         assertTrue(saveResult is com.example.medcare.data.AllergyOperationResult.Error)
+    }
+
+    @Test
+    fun roleBasedOperationsEnforceRbacAndAuditLogs() {
+        val patientAccount = requireNotNull(
+            repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT")
+        )
+        val doctorAccount = requireNotNull(
+            repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR")
+        )
+        val adminAccount = requireNotNull(
+            repository.authenticate("QT-DEMO-001", "medcare123", "ADMIN")
+        )
+
+        assertTrue(repository.getAllAccountsForAdmin(patientAccount).isEmpty())
+        assertTrue(repository.getAllAccountsForAdmin(doctorAccount).isEmpty())
+        assertTrue(repository.getAuditLogsForAdmin(patientAccount).isEmpty())
+        assertFalse(repository.setAccountActive(patientAccount, doctorAccount, false))
+
+        assertFalse(repository.setAccountActive(adminAccount, adminAccount, false))
+        assertTrue(repository.setAccountActive(adminAccount, patientAccount, false))
+        assertNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        assertTrue(repository.setAccountActive(adminAccount, patientAccount, true))
+        assertNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+
+        val doctor = repository.getDoctorsList().first()
+        val appointment = repository.createAppointment(
+            requestingAccountId = patientAccount,
+            doctorId = doctor.id,
+            appointmentTime = "2026-12-20T09:00",
+            reason = "Khám định kỳ"
+        )
+        assertNotNull(appointment)
+
+        val patient = requireNotNull(repository.getPatientByAccountId(patientAccount))
+        val encounter = repository.addEncounterNote(
+            requestingAccountId = doctorAccount,
+            patientId = patient.id,
+            diagnosis = "Ổn định",
+            notes = "Theo dõi tiếp"
+        )
+        assertNotNull(encounter)
+
+        val rx = repository.createPrescription(
+            requestingAccountId = doctorAccount,
+            patientId = patient.id,
+            medicine = "Vitamin C 500mg",
+            dosage = "1 viên/ngày",
+            instructions = "Uống sau ăn sáng"
+        )
+        assertNotNull(rx)
+
+        val logs = repository.getAuditLogsForAdmin(adminAccount)
+        assertTrue(logs.any { it.action == "BOOK_APPOINTMENT" })
+        assertTrue(logs.any { it.action == "CREATE_PRESCRIPTION" })
+        assertTrue(logs.any { it.action == "LOCK_ACCOUNT" })
     }
 
     companion object {

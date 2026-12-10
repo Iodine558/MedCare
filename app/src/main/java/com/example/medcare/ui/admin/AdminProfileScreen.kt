@@ -1,87 +1,141 @@
 package com.example.medcare.ui.admin
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.HeadsetMic
+import androidx.compose.material.icons.filled.HistoryEdu
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.medcare.ui.patient.ProfileMenuItem
+import com.example.medcare.data.AccountSummary
+import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.UserRole
+import com.example.medcare.ui.components.MedCareCard
+import com.example.medcare.ui.components.MedCareDangerButton
+import com.example.medcare.ui.components.MedCareLogoutDialog
+import com.example.medcare.ui.components.MedCareMenuRow
+import com.example.medcare.ui.components.MedCareModuleRegistry
+import com.example.medcare.ui.components.MedCareSectionHeader
+import com.example.medcare.ui.components.MedCareStateContent
+import com.example.medcare.ui.components.MedCareTonalButton
+import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.ui.components.brandIcon
+import com.example.medcare.ui.components.displayBadge
+import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.theme.MedCareTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AdminProfileScreen(
+    accountId: Long = -1L,
+    repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {},
+    onNavigateToAccounts: () -> Unit = {},
+    onNavigateToAuditLog: () -> Unit = {},
+    onNavigateToSecurity: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
-    val scrollState = rememberScrollState()
-    var showLogoutDialog by remember { mutableStateOf(false) }
+    var uiState by remember(accountId) { mutableStateOf<UiState<AccountSummary>>(UiState.Loading) }
+    var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
+    var dialogTitle by remember(accountId) { mutableStateOf<String?>(null) }
+    var dialogMessage by remember(accountId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountId, reloadKey) {
+        if (repository == null || accountId < 0L) {
+            uiState = UiState.Success(
+                AccountSummary(
+                    accountId = -1L,
+                    username = "admin",
+                    identifier = "QT-DEMO-001",
+                    roleCode = "ADMIN",
+                    roleName = "Quản trị viên",
+                    displayName = "Quản trị viên hệ thống",
+                    active = true
+                )
+            )
+            return@LaunchedEffect
+        }
+        uiState = UiState.Loading
+        uiState = withContext(Dispatchers.IO) {
+            runCatching {
+                val summary = repository.getAccountSummary(accountId)
+                if (summary == null) {
+                    UiState.Empty(
+                        title = "Chưa có hồ sơ quản trị",
+                        message = "Không tìm thấy thông tin tài khoản quản trị cho phiên hiện tại."
+                    )
+                } else {
+                    UiState.Success(summary)
+                }
+            }.getOrElse {
+                UiState.Error(
+                    title = "Không thể tải hồ sơ quản trị",
+                    message = "Đã xảy ra lỗi khi đọc thông tin tài khoản từ cơ sở dữ liệu."
+                )
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
-            .verticalScroll(scrollState)
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
-        // Top App Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF006194)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color.White)
-                }
-                Column {
-                    Text("MedCare", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF006194))
-                    Text("QUẢN TRỊ / Super Admin", fontWeight = FontWeight.Medium, fontSize = 11.sp, color = Color(0xFF3F4850))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.Notifications, contentDescription = "Thông báo", tint = Color(0xFFBA1A1A))
-                }
-                Surface(
-                    onClick = onProfileClick,
-                    shape = CircleShape,
-                    color = Color(0xFF006194),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Hồ sơ cá nhân",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        MedCareTopBar(
+            roleSubtitle = "Quản Trị / Super Admin",
+            brandIcon = UserRole.ADMIN.brandIcon(),
+            roleBadge = UserRole.ADMIN.displayBadge(),
+            roleBadgeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            roleBadgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            onNotificationClick = {
+                dialogTitle = "Thông báo Quản trị"
+                dialogMessage = "Tài khoản Quản trị có quyền theo dõi Audit Log và quản trị tài khoản toàn hệ thống."
+            },
+            onProfileClick = onProfileClick
+        )
 
         Column(
             modifier = Modifier
@@ -89,66 +143,26 @@ fun AdminProfileScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Page Title
             Column {
-                Text("Hồ sơ quản trị", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                Text("Quản lý tài khoản Super Admin và cấu hình hệ thống", fontSize = 13.sp, color = Color(0xFF3F4850))
+                Text(
+                    text = "Hồ sơ Quản trị viên",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Text(
+                    text = "Quản lý tài khoản Super Admin và cấu hình hệ thống",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            // Admin Profile Card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFE2E2EC)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color(0xFF006194))
-                        }
-                        Column {
-                            Text("Le Hoang Nam", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                            Text("Super Admin System Controller • Mã ADM: ADM-2024-0001", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
-                        }
-                    }
-
-                    Button(
-                        onClick = { },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Chỉnh sửa thông tin quản trị", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    }
-                }
-            }
-
-            // Admin Authority Card
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Thẩm quyền hệ thống", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF006194)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+            MedCareStateContent(
+                state = uiState,
+                loadingMessage = "Đang tải hồ sơ quản trị...",
+                onRetry = { reloadKey++ }
+            ) { summary ->
+                MedCareCard {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -156,125 +170,226 @@ fun AdminProfileScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = summary.displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${summary.roleName} • Mã: ${summary.identifier} (@${summary.username})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                MedCareSectionHeader(title = "Thẩm quyền hệ thống")
+
+                MedCareCard(containerColor = MaterialTheme.colorScheme.primary) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("THẺ THẨM QUYỀN HỆ THỐNG MEDCARE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Icon(Icons.Default.Security, contentDescription = null, tint = Color.White)
+                            Text(
+                                text = "THẺ THẨM QUYỀN MEDCARE",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary
+                            )
                         }
-
                         Column {
-                            Text("Le Hoang Nam", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Quyền hạn: Root Level 1 • Full System Control", color = Color(0xFFCCE5FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = summary.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Text(
+                                text = "Quyền hạn: Quản trị tài khoản, Audit Log & Bảo mật",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            )
                         }
-
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                            shape = RoundedCornerShape(8.dp),
+                        MedCareTonalButton(
+                            text = "Xem mã QR xác thực Admin",
+                            icon = Icons.Default.QrCode,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            onClick = {
+                                dialogTitle = "Mã QR Xác thực Quản trị"
+                                dialogMessage = "Định danh: ${summary.identifier}\nTên đăng nhập: ${summary.username}\nVai trò: ${summary.roleCode}\nTrạng thái: ${if (summary.active) "Đang hoạt động" else "Đã khóa"}"
+                            },
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.QrCode, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Xem mã QR xác thực Admin", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        }
+                        )
                     }
                 }
 
-                // System Control Items
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                MedCareCard {
                     Column {
-                        ProfileMenuItem(icon = Icons.Default.ManageAccounts, title = "Phân quyền & Vai trò (RBAC)", subtitle = "Cấu hình quyền truy cập hệ thống")
-                        HorizontalDivider(color = Color(0xFFF2F3FF))
-                        ProfileMenuItem(icon = Icons.Default.HistoryEdu, title = "Nhật ký hệ thống & Audit Trail", subtitle = "Kiểm tra log truy cập & thao tác")
+                        MedCareMenuRow(
+                            icon = Icons.Default.ManageAccounts,
+                            title = "Phân quyền & Tài khoản (RBAC)",
+                            subtitle = "Quản lý vai trò Bệnh nhân, Bác sĩ, Quản trị",
+                            onClick = onNavigateToAccounts
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        MedCareMenuRow(
+                            icon = Icons.Default.HistoryEdu,
+                            title = "Nhật ký hệ thống & Audit Trail",
+                            subtitle = "Kiểm tra thao tác truy cập và thay đổi dữ liệu",
+                            onClick = onNavigateToAuditLog
+                        )
                     }
                 }
-            }
 
-            // Security & Infrastructure Settings
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Bảo mật & Hạ tầng", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                MedCareSectionHeader(title = "Bảo mật & Hạ tầng")
+
+                MedCareCard {
                     Column {
-                        ProfileMenuItem(icon = Icons.Default.VpnKey, title = "Xác thực 2 lớp (2FA Admin)", subtitle = "Quản lý mã OTP & Token", iconBg = Color(0xFFEAEDFF), iconTint = Color(0xFF006194))
-                        HorizontalDivider(color = Color(0xFFF2F3FF))
-                        ProfileMenuItem(icon = Icons.Default.Dns, title = "Cấu hình Server & Database", iconBg = Color(0xFFEAEDFF), iconTint = Color(0xFF006194))
-                        HorizontalDivider(color = Color(0xFFF2F3FF))
-                        ProfileMenuItem(icon = Icons.Default.Key, title = "Mật khẩu & Khóa API", iconBg = Color(0xFFEAEDFF), iconTint = Color(0xFF006194))
+                        MedCareMenuRow(
+                            icon = Icons.Default.VpnKey,
+                            title = "Chính sách xác thực & Phiên làm việc",
+                            subtitle = "Quản lý OTP 2FA và tự động khóa phiên",
+                            onClick = onNavigateToSecurity
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        MedCareMenuRow(
+                            icon = Icons.Default.Dns,
+                            title = "Trạng thái cơ sở dữ liệu SQLite",
+                            subtitle = "Đã kết nối dữ liệu thực theo tài khoản (KAN-23)",
+                            onClick = {
+                                dialogTitle = "Kết nối Dữ liệu (KAN-23)"
+                                dialogMessage = "Dữ liệu Bệnh nhân, Bác sĩ và Quản trị được cô lập và kiểm tra quyền truy cập tại tầng Repository."
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        MedCareMenuRow(
+                            icon = Icons.Default.Key,
+                            title = "Lộ trình mở rộng (KAN-24 / KAN-25)",
+                            subtitle = "Theo dõi các màn hình và tính năng đang hoàn thiện",
+                            onClick = {
+                                dialogTitle = "Theo dõi KAN-23 / KAN-24 / KAN-25"
+                                dialogMessage = MedCareModuleRegistry.trackedModules.joinToString("\n\n") {
+                                    "[${it.ticket}] ${it.role.displayBadge()}: ${it.title} (${it.status})"
+                                }
+                            }
+                        )
                     }
                 }
-            }
 
-            // Technical Support & Documentation
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Hỗ trợ kỹ thuật", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                MedCareSectionHeader(title = "Hỗ trợ kỹ thuật")
+
+                MedCareCard {
                     Column {
-                        ProfileMenuItem(icon = Icons.Default.Description, title = "Tài liệu kỹ thuật Hệ thống", iconBg = Color(0xFFEAEDFF), iconTint = Color(0xFF006194))
-                        HorizontalDivider(color = Color(0xFFF2F3FF))
-                        ProfileMenuItem(icon = Icons.Default.HeadsetMic, title = "Hỗ trợ sự cố khẩn cấp (Hotline 24/7)", iconBg = Color(0xFFEAEDFF), iconTint = Color(0xFF006194))
+                        MedCareMenuRow(
+                            icon = Icons.Default.Description,
+                            title = "Quy định vận hành & An toàn thông tin",
+                            onClick = {
+                                dialogTitle = "Quy định An toàn thông tin"
+                                dialogMessage = "Mọi thay đổi trạng thái tài khoản được ghi nhận tự động vào Audit Log và không được chỉnh sửa trực tiếp."
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        MedCareMenuRow(
+                            icon = Icons.Default.HeadsetMic,
+                            title = "Hỗ trợ sự cố khẩn cấp (24/7)",
+                            onClick = {
+                                dialogTitle = "Đội ngũ trực kỹ thuật MedCare"
+                                dialogMessage = "Liên hệ bộ phận An toàn thông tin nội bộ qua kênh trực 24/7 khi phát hiện sự cố phiên đăng nhập."
+                            }
+                        )
                     }
                 }
-            }
 
-            // Sign out
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = { showLogoutDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Đăng xuất", color = Color(0xFFBA1A1A), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MedCareDangerButton(
+                        text = "Đăng xuất",
+                        onClick = { showLogoutDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "MedCare • Control Center Quản trị",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                Text(
-                    "MedCare • Control Center Super Admin",
-                    fontSize = 11.sp,
-                    color = Color(0xFF3F4850),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
             }
         }
     }
 
-    if (showLogoutDialog) {
+    MedCareLogoutDialog(
+        visible = showLogoutDialog,
+        roleDescription = "tài khoản Quản trị viên",
+        onDismiss = { showLogoutDialog = false },
+        onConfirmLogout = {
+            showLogoutDialog = false
+            onLogout()
+        }
+    )
+
+    if (dialogTitle != null && dialogMessage != null) {
         AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
+            onDismissRequest = {
+                dialogTitle = null
+                dialogMessage = null
+            },
             title = {
-                Text("Đăng xuất", fontWeight = FontWeight.Bold)
+                Text(
+                    text = dialogTitle.orEmpty(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
             },
             text = {
-                Text("Bạn có chắc chắn muốn đăng xuất khỏi tài khoản Quản trị viên?")
+                Text(
+                    text = dialogMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showLogoutDialog = false
-                        onLogout()
-                    }
+                        dialogTitle = null
+                        dialogMessage = null
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Text("Đăng xuất", color = Color(0xFFBA1A1A), fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showLogoutDialog = false }
-                ) {
-                    Text("Hủy", color = Color(0xFF3F4850))
+                    Text("Đóng")
                 }
             }
         )
@@ -284,5 +399,7 @@ fun AdminProfileScreen(
 @Preview(showBackground = true)
 @Composable
 fun AdminProfileScreenPreview() {
-    AdminProfileScreen()
+    MedCareTheme {
+        AdminProfileScreen()
+    }
 }

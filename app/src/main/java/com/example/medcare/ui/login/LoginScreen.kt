@@ -1,31 +1,83 @@
 package com.example.medcare.ui.login
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.LoginResult
 import com.example.medcare.data.UserRole
+import com.example.medcare.ui.components.MedCareAlertBanner
+import com.example.medcare.ui.components.MedCareCard
+import com.example.medcare.ui.components.MedCareOfflineBanner
+import com.example.medcare.ui.components.MedCarePrimaryButton
+import com.example.medcare.ui.components.MedCareTonalButton
 import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.ui.theme.medCareColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,8 +85,13 @@ import java.util.Locale
 private const val DEMO_OTP = "123456"
 private const val MAX_OTP_ATTEMPTS = 5
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoginScreen(
+    isOnline: Boolean = true,
+    sessionNotice: String? = null,
+    onDismissSessionNotice: () -> Unit = {},
+    onRetryConnection: () -> Unit = {},
     onLogin: (String, String, UserRole) -> LoginResult = { _, _, _ ->
         LoginResult.Failure("Đăng nhập demo chưa được kích hoạt")
     },
@@ -46,6 +103,7 @@ fun LoginScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by remember { mutableStateOf(false) }
     var loginError by remember { mutableStateOf<String?>(null) }
+    var isLoggingIn by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
     var otpAttempts by remember { mutableIntStateOf(0) }
     var pendingOtpAccount by remember { mutableStateOf<AuthenticatedAccount?>(null) }
@@ -55,11 +113,17 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .verticalScroll(scrollState)
             .padding(bottom = 24.dp)
     ) {
+        MedCareOfflineBanner(
+            visible = !isOnline,
+            onRetry = onRetryConnection,
+            message = "Không có kết nối mạng. Đăng nhập nội bộ vẫn hoạt động với dữ liệu cục bộ."
+        )
+
         // Header
         Row(
             modifier = Modifier
@@ -72,24 +136,68 @@ fun LoginScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF006194)),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    Icon(Icons.Default.LocalHospital, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.LocalHospital,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("MedCare", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF006194))
-                        Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "MedCare",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = "Hệ thống đã xác thực",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
-                    Text("HIS / EMR PORT", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF3F4850))
+                    Text(
+                        text = "HIS / EMR PORT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            Text("•", color = Color(0xFF707881), fontSize = 16.sp)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.extraLarge
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Phone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "1900 8866",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
         }
 
         Column(
@@ -98,102 +206,116 @@ fun LoginScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (sessionNotice != null) {
+                MedCareAlertBanner(
+                    icon = Icons.Default.Info,
+                    title = "Phiên làm việc đã kết thúc",
+                    message = sessionNotice,
+                    containerColor = MaterialTheme.medCareColors.warningContainer,
+                    contentColor = MaterialTheme.medCareColors.onWarningContainer,
+                    accentColor = MaterialTheme.medCareColors.warning
+                )
+            }
+
             // Top Brand & Trust Intro
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF006194)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                    }
-                    Column {
-                        Text("Cổng Y tế MedCare", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color(0xFF131B2E))
-                        Text("Hệ thống Quản lý Bệnh viện & EMR", fontSize = 13.sp, color = Color(0xFF3F4850))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.HealthAndSafety,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
-
-                Surface(
-                    color = Color(0xFFEAEDFF),
-                    shape = RoundedCornerShape(99.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Default.Phone, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(12.dp))
-                        Text("1900 8866", color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
+                Column {
+                    Text(
+                        text = "Cổng Y tế MedCare",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        text = "Hệ thống Quản lý Bệnh viện & EMR",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
             // Visual Clinical Banner
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF131B2E)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(112.dp)
+            MedCareCard(
+                containerColor = MaterialTheme.medCareColors.bannerDark
             ) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(16.dp),
-                    contentAlignment = Alignment.CenterStart
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("HỒ SƠ BỆNH ÁN ĐIỆN TỬ", color = Color(0xFF89F5E7), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("Chăm sóc sức khỏe thông minh", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("Truy cập hồ sơ bệnh án, lịch khám và kết quả xét nghiệm", color = Color(0xFFE2E7FF), fontSize = 13.sp)
+                    Text(
+                        text = "HỒ SƠ BỆNH ÁN ĐIỆN TỬ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.medCareColors.bannerDarkAccent
+                    )
+                    Text(
+                        text = "Chăm sóc sức khỏe thông minh",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.medCareColors.onBannerDark
+                    )
+                    Text(
+                        text = "Truy cập hồ sơ bệnh án, lịch khám và kết quả xét nghiệm",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.medCareColors.onBannerDark.copy(alpha = 0.85f)
+                    )
+                }
+            }
+
+            // Role Segmented Tabs (FlowRow wraps gracefully on small screens / large fonts)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    maxItemsInEachRow = 3
+                ) {
+                    UserRole.entries.forEach { role ->
+                        val icon = when (role) {
+                            UserRole.PATIENT -> Icons.Default.Person
+                            UserRole.DOCTOR -> Icons.Default.LocalHospital
+                            UserRole.ADMIN -> Icons.Default.AdminPanelSettings
+                        }
+                        RoleTab(
+                            title = role.label,
+                            icon = icon,
+                            selected = selectedRole == role,
+                            onClick = {
+                                selectedRole = role
+                                loginError = null
+                                onDismissSessionNotice()
+                            },
+                            modifier = Modifier.weight(1f, fill = true)
+                        )
                     }
                 }
             }
 
-            // Role Segmented Tabs
-            Surface(
-                color = Color(0xFFE2E7FF),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                    LazyRow(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(UserRole.entries.toList()) { role ->
-                            val icon = when (role) {
-                                UserRole.PATIENT -> Icons.Default.Person
-                                UserRole.DOCTOR -> Icons.Default.LocalHospital
-                                UserRole.ADMIN -> Icons.Default.AdminPanelSettings
-                            }
-                            RoleTab(
-                                title = role.label,
-                                icon = icon,
-                                selected = selectedRole == role,
-                                onClick = { selectedRole = role },
-                                modifier = Modifier.width(112.dp)
-                            )
-                        }
-                    }
-            }
-
             // Main Authentication Form Card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            MedCareCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -202,26 +324,51 @@ fun LoginScreen(
                 ) {
                     // ID Number Field
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Số định danh CCCD / BHYT", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                        Text(
+                            text = "Số định danh / Mã tài khoản",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         OutlinedTextField(
                             value = idNumber,
-                            onValueChange = { idNumber = it },
-                            placeholder = { Text("12 số CCCD hoặc BHYT...", color = Color(0xFF707881), fontSize = 14.sp) },
-                            leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null, tint = Color(0xFF707881)) },
+                            onValueChange = {
+                                idNumber = it
+                                if (loginError != null) loginError = null
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "VD: BN-DEMO-001, BS-DEMO-001, QT-DEMO-001",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Badge,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
                             trailingIcon = {
-                                TextButton(onClick = { }) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(14.dp))
-                                        Text("Quét QR", color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                IconButton(
+                                    onClick = {
+                                        loginError = "Quét QR CCCD chưa được kích hoạt trên thiết bị này."
                                     }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.QrCodeScanner,
+                                        contentDescription = "Quét mã QR CCCD hoặc BHYT",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
                             colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedContainerColor = Color(0xFFF2F3FF),
-                                focusedContainerColor = Color(0xFFF2F3FF),
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedBorderColor = Color(0xFF006194)
+                                unfocusedContainerColor = MaterialTheme.medCareColors.surfaceSubtle,
+                                focusedContainerColor = MaterialTheme.medCareColors.surfaceSubtle,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -234,32 +381,61 @@ fun LoginScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Mật khẩu", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                            TextButton(onClick = { }) {
-                                Text("Quên mật khẩu?", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
+                            Text(
+                                text = "Mật khẩu",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(
+                                onClick = {
+                                    loginError = "Vui lòng liên hệ bộ phận hỗ trợ 1900 8866 để cấp lại mật khẩu."
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text(
+                                    text = "Quên mật khẩu?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                         OutlinedTextField(
                             value = password,
-                            onValueChange = { password = it },
-                            placeholder = { Text("••••••••••••", color = Color(0xFF707881), fontSize = 14.sp) },
-                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF707881)) },
+                            onValueChange = {
+                                password = it
+                                if (loginError != null) loginError = null
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "Nhập mật khẩu",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
                             trailingIcon = {
                                 IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                     Icon(
                                         imageVector = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = "Hiện/ẩn mật khẩu",
-                                        tint = Color(0xFF707881)
+                                        contentDescription = if (passwordVisible) "Ẩn mật khẩu" else "Hiện mật khẩu",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             },
                             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
                             colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedContainerColor = Color(0xFFF2F3FF),
-                                focusedContainerColor = Color(0xFFF2F3FF),
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedBorderColor = Color(0xFF006194)
+                                unfocusedContainerColor = MaterialTheme.medCareColors.surfaceSubtle,
+                                focusedContainerColor = MaterialTheme.medCareColors.surfaceSubtle,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -270,23 +446,49 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Checkbox(checked = rememberMe, onCheckedChange = { rememberMe = it })
-                        Text("Ghi nhớ đăng nhập", fontSize = 13.sp, color = Color(0xFF3F4850))
-                    }
-
-                    loginError?.let { error ->
+                        Checkbox(
+                            checked = rememberMe,
+                            onCheckedChange = { rememberMe = it }
+                        )
                         Text(
-                            text = error,
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 12.sp,
-                            modifier = Modifier.fillMaxWidth()
+                            text = "Ghi nhớ đăng nhập",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
+                    loginError?.let { error ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics {
+                                    liveRegion = LiveRegionMode.Assertive
+                                }
+                        ) {
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
                     // Login Button
-                    Button(
+                    MedCarePrimaryButton(
+                        text = if (isLoggingIn) "Đang xác thực..." else "Đăng nhập",
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        loading = isLoggingIn,
                         onClick = {
+                            if (idNumber.isBlank() || password.isBlank()) {
+                                loginError = "Vui lòng nhập đầy đủ mã định danh và mật khẩu."
+                                return@MedCarePrimaryButton
+                            }
+                            isLoggingIn = true
                             loginError = null
+                            onDismissSessionNotice()
                             when (val result = onLogin(idNumber, password, selectedRole)) {
                                 is LoginResult.Success -> onLoginSuccess(result.account)
                                 is LoginResult.OtpRequired -> {
@@ -300,33 +502,20 @@ fun LoginScreen(
                                     loginError = "Tài khoản tạm khóa đến $time do nhập sai quá nhiều lần."
                                 }
                             }
+                            isLoggingIn = false
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Text("Đăng nhập", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     // Biometric Login Button
-                    Button(
+                    MedCareTonalButton(
+                        text = "Đăng nhập bằng Sinh trắc học",
+                        icon = Icons.Default.Fingerprint,
                         onClick = {
                             loginError = "Đăng nhập sinh trắc học chưa được kích hoạt."
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    ) {
-                        Icon(Icons.Default.Fingerprint, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Đăng nhập bằng Sinh trắc học", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     // Divider
                     Row(
@@ -334,58 +523,65 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0x80BFC7D2))
-                        Text("HOẶC TIẾP TỤC VỚI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0x80BFC7D2))
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "HOẶC TIẾP TỤC VỚI",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                     }
 
-                    // Social / VNeID & BHYT buttons
-                    Row(
+                    // VNeID & BHYT buttons
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = 2
                     ) {
-                        Button(
-                            onClick = {
-                                loginError = "Đăng nhập VNeID chưa được kích hoạt."
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF2F3FF)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                        ) {
-                            Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("VNeID", color = Color(0xFF131B2E), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = {
-                                loginError = "Đăng nhập BHYT chưa được kích hoạt."
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF2F3FF)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                        ) {
-                            Icon(Icons.Default.MedicalServices, contentDescription = null, tint = Color(0xFF006A61), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Thẻ BHYT", color = Color(0xFF131B2E), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        }
+                        MedCareTonalButton(
+                            text = "VNeID",
+                            icon = Icons.Default.VerifiedUser,
+                            containerColor = MaterialTheme.medCareColors.surfaceSubtle,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            onClick = { loginError = "Đăng nhập VNeID chưa được kích hoạt." },
+                            modifier = Modifier.weight(1f)
+                        )
+                        MedCareTonalButton(
+                            text = "Thẻ BHYT",
+                            icon = Icons.Default.MedicalServices,
+                            containerColor = MaterialTheme.medCareColors.surfaceSubtle,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            onClick = { loginError = "Đăng nhập BHYT chưa được kích hoạt." },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     // Help Links
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        TextButton(onClick = { }) {
-                            Text("Hỗ trợ kỹ thuật", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
+                        TextButton(
+                            onClick = { loginError = "Liên hệ tổng đài hỗ trợ kỹ thuật: 1900 8866." },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = "Hỗ trợ kỹ thuật",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text("•", color = Color(0xFFBFC7D2), fontSize = 16.sp)
-                        TextButton(onClick = { }) {
-                            Text("Hướng dẫn đăng ký", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
+                        TextButton(
+                            onClick = { loginError = "Tài khoản mẫu: BN-DEMO-001 / BS-DEMO-001 / QT-DEMO-001 (MK: medcare123)" },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = "Hướng dẫn đăng ký",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -393,17 +589,29 @@ fun LoginScreen(
                 pendingOtpAccount?.let { account ->
                     AlertDialog(
                         onDismissRequest = { pendingOtpAccount = null },
-                        title = { Text("Xác thực hai lớp") },
+                        title = {
+                            Text("Xác thực hai lớp", style = MaterialTheme.typography.titleLarge)
+                        },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Nhân viên bắt buộc xác thực mã OTP.")
+                                Text(
+                                    text = "Nhân viên y tế và quản trị bắt buộc xác thực mã OTP (mã mẫu: 123456).",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                                 OutlinedTextField(
                                     value = otpCode,
                                     onValueChange = { otpCode = it.filter { character -> character.isDigit() }.take(6) },
-                                    label = { Text("Mã OTP") },
-                                    singleLine = true
+                                    label = { Text("Mã OTP (6 số)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                loginError?.let {
+                                    Text(
+                                        text = it,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                             }
                         },
                         confirmButton = {
@@ -423,13 +631,17 @@ fun LoginScreen(
                                             "Mã OTP không chính xác. Còn ${MAX_OTP_ATTEMPTS - otpAttempts} lần thử."
                                         }
                                     }
-                                }
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Text("Xác nhận")
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { pendingOtpAccount = null }) {
+                            TextButton(
+                                onClick = { pendingOtpAccount = null },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
                                 Text("Hủy")
                             }
                         }
@@ -445,16 +657,17 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Điều khoản sử dụng", fontSize = 13.sp, color = Color(0xFF707881))
-                    Text("•", fontSize = 13.sp, color = Color(0xFF707881))
-                    Text("Chính sách bảo mật", fontSize = 13.sp, color = Color(0xFF707881))
-                }
                 Text(
-                    "© 2024 MedCare Smart Hospital Systems. Chuẩn BYT & ISO 27001.",
-                    fontSize = 13.sp,
-                    color = Color(0xFF707881),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    text = "Điều khoản sử dụng • Chính sách bảo mật",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "© 2026 MedCare Smart Hospital Systems. Chuẩn BYT & ISO 27001.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -462,31 +675,46 @@ fun LoginScreen(
 }
 
 @Composable
-fun RoleTab(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun RoleTab(
+    title: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
         onClick = onClick,
-        color = if (selected) Color.White else Color.Transparent,
-        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.small,
         shadowElevation = if (selected) 1.dp else 0.dp,
-        modifier = modifier.height(40.dp)
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+                contentDescription = "Vai trò $title"
+            }
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                icon,
+                imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Color(0xFF006194) else Color(0xFF3F4850),
-                modifier = Modifier.size(15.dp)
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                title,
-                fontSize = 11.sp,
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color(0xFF006194) else Color(0xFF3F4850)
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -499,4 +727,3 @@ fun LoginScreenPreview() {
         LoginScreen()
     }
 }
-
