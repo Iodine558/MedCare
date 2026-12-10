@@ -59,3 +59,51 @@ data class LabResult(
     val status: String,
     val time: String?
 )
+
+data class Medicine(
+    val id: Long,
+    val code: String,
+    val name: String,
+    val category: String,
+    val activeIngredient: String?,
+    val unit: String?,
+    val dosageForm: String?,
+    val defaultUsage: String?
+)
+
+data class MedicalService(
+    val id: Long,
+    val code: String,
+    val name: String,
+    val category: String,
+    val unitPriceMinor: Int,
+    val description: String?
+)
+
+enum class AllergyStatus(val code: String, val label: String) {
+    CHUA_RO_TIEN_SU("CHUA_RO_TIEN_SU", "Chưa rõ tiền sử dị ứng"),
+    KHONG_CO_DI_UNG("KHONG_CO_DI_UNG", "Không có dị ứng"),
+    DA_XAC_NHAN_DI_UNG("DA_XAC_NHAN_DI_UNG", "Đã xác nhận dị ứng")
+}
+
+data class PatientAllergy(
+    val id: Long,
+    val patientId: Long,
+    val substance: String,
+    val reaction: String?,
+    val severity: String,
+    val source: String? = null,
+    val confirmedByDoctorName: String? = null,
+    val status: AllergyStatus = AllergyStatus.DA_XAC_NHAN_DI_UNG
+)
+
+data class AllergyWarningResult(
+    val hasWarning: Boolean,
+    val warningMessage: String? = null,
+    val allergyDetails: PatientAllergy? = null
+)
+
+sealed interface AllergyOperationResult {
+    data class Success(val allergy: PatientAllergy) : AllergyOperationResult
+    data class Error(val message: String) : AllergyOperationResult
+}

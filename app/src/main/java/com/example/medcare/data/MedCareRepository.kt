@@ -611,4 +611,241 @@ class MedCareRepository(private val database: MedCareDatabase) {
 
         return MergePatientResult.Success(primaryPatientId, duplicatePatientId)
     }
+
+    fun searchMedicines(query: String? = null, category: String? = null): List<Medicine> {
+        val db = database.readableDatabase
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+
+        val trimmedQuery = query?.trim()?.ifEmpty { null }
+        if (trimmedQuery != null) {
+            clauses.add("(name LIKE ? OR medicine_code LIKE ? OR active_ingredient LIKE ?)")
+            val pattern = "%$trimmedQuery%"
+            args.add(pattern)
+            args.add(pattern)
+            args.add(pattern)
+        }
+
+        val trimmedCat = category?.trim()?.ifEmpty { null }
+        if (trimmedCat != null) {
+            clauses.add("category = ?")
+            args.add(trimmedCat)
+        }
+
+        val whereSql = if (clauses.isNotEmpty()) "WHERE " + clauses.joinToString(" AND ") else ""
+        val sql = "SELECT id, medicine_code, name, category, active_ingredient, unit, dosage_form, default_usage FROM medicines $whereSql ORDER BY name ASC"
+
+        val list = mutableListOf<Medicine>()
+        db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    Medicine(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        code = cursor.getString(cursor.getColumnIndexOrThrow("medicine_code")),
+                        name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                        category = cursor.getString(cursor.getColumnIndexOrThrow("category")),
+                        activeIngredient = cursor.getNullableString("active_ingredient"),
+                        unit = cursor.getNullableString("unit"),
+                        dosageForm = cursor.getNullableString("dosage_form"),
+                        defaultUsage = cursor.getNullableString("default_usage")
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun searchServices(query: String? = null, category: String? = null): List<MedicalService> {
+        val db = database.readableDatabase
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+
+        val trimmedQuery = query?.trim()?.ifEmpty { null }
+        if (trimmedQuery != null) {
+            clauses.add("(name LIKE ? OR service_code LIKE ?)")
+            val pattern = "%$trimmedQuery%"
+            args.add(pattern)
+            args.add(pattern)
+        }
+
+        val trimmedCat = category?.trim()?.ifEmpty { null }
+        if (trimmedCat != null) {
+            clauses.add("category = ?")
+            args.add(trimmedCat)
+        }
+
+        val whereSql = if (clauses.isNotEmpty()) "WHERE " + clauses.joinToString(" AND ") else ""
+        val sql = "SELECT id, service_code, name, category, unit_price_minor, description FROM services $whereSql ORDER BY name ASC"
+
+        val list = mutableListOf<MedicalService>()
+        db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    MedicalService(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        code = cursor.getString(cursor.getColumnIndexOrThrow("service_code")),
+                        name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                        category = cursor.getString(cursor.getColumnIndexOrThrow("category")),
+                        unitPriceMinor = cursor.getInt(cursor.getColumnIndexOrThrow("unit_price_minor")),
+                        description = cursor.getNullableString("description")
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getPatientAllergies(patientId: Long, requestingAccountId: Long): List<PatientAllergy> {
+        val isPatientUser = hasPermission(requestingAccountId, Permission.VIEW_OWN_PATIENT_DATA)
+        val canManage = canManagePatients(requestingAccountId)
+
+        val allowed = if (canManage) {
+            true
+        } else if (isPatientUser) {
+            getPatientByAccountId(requestingAccountId)?.id == patientId
+        } else false
+
+        if (!allowed) return emptyList()
+
+        val db = database.readableDatabase
+        val sql = """
+            SELECT a.id, a.patient_id, a.substance, a.reaction, a.severity,
+                   a.source, a.status, d.full_name as doctor_name
+            FROM allergies a
+            LEFT JOIN doctors d ON a.confirmed_by_doctor_id = d.id
+            WHERE a.patient_id = ?
+            ORDER BY a.id DESC
+        """.trimIndent()
+
+        val list = mutableListOf<PatientAllergy>()
+        db.rawQuery(sql, arrayOf(patientId.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                val statusCode = cursor.getString(cursor.getColumnIndexOrThrow("status"))
+                val statusEnum = AllergyStatus.entries.firstOrNull { it.code == statusCode } ?: AllergyStatus.DA_XAC_NHAN_DI_UNG
+                list.add(
+                    PatientAllergy(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        patientId = cursor.getLong(cursor.getColumnIndexOrThrow("patient_id")),
+                        substance = cursor.getString(cursor.getColumnIndexOrThrow("substance")),
+                        reaction = cursor.getNullableString("reaction"),
+                        severity = cursor.getString(cursor.getColumnIndexOrThrow("severity")),
+                        source = cursor.getNullableString("source"),
+                        confirmedByDoctorName = cursor.getNullableString("doctor_name"),
+                        status = statusEnum
+                    )
+                )
+            }
+        }
+
+        if (list.isEmpty()) {
+            list.add(
+                PatientAllergy(
+                    id = 0L,
+                    patientId = patientId,
+                    substance = "Chưa có thông tin ghi nhận",
+                    reaction = null,
+                    severity = "Khong",
+                    source = "Hệ thống ghi nhận",
+                    confirmedByDoctorName = null,
+                    status = AllergyStatus.CHUA_RO_TIEN_SU
+                )
+            )
+        }
+
+        return list
+    }
+
+    fun savePatientAllergy(
+        requestingAccountId: Long,
+        patientId: Long,
+        substance: String,
+        reaction: String? = null,
+        severity: String = "Nhe",
+        source: String? = null,
+        status: AllergyStatus = AllergyStatus.DA_XAC_NHAN_DI_UNG
+    ): AllergyOperationResult {
+        val canManage = canManagePatients(requestingAccountId)
+        if (!canManage) {
+            return AllergyOperationResult.Error("Tài khoản không có quyền ghi nhận tiền sử dị ứng")
+        }
+
+        val trimmedSubstance = substance.trim()
+        if (trimmedSubstance.isEmpty()) {
+            return AllergyOperationResult.Error("Tên tác nhân dị ứng không được để trống")
+        }
+
+        val db = database.writableDatabase
+        var doctorId: Long? = null
+        db.rawQuery("SELECT id FROM doctors WHERE account_id = ?", arrayOf(requestingAccountId.toString())).use { cursor ->
+            if (cursor.moveToFirst()) {
+                doctorId = cursor.getLong(0)
+            }
+        }
+
+        val cv = ContentValues().apply {
+            put("patient_id", patientId)
+            put("substance", trimmedSubstance)
+            put("reaction", reaction?.trim()?.ifEmpty { null })
+            put("severity", severity)
+            put("source", source?.trim()?.ifEmpty { null } ?: "Bác sĩ ghi nhận")
+            doctorId?.let { put("confirmed_by_doctor_id", it) }
+            put("status", status.code)
+        }
+
+        val newId = db.insert("allergies", null, cv)
+        if (newId == -1L) {
+            return AllergyOperationResult.Error("Lỗi khi lưu tiền sử dị ứng")
+        }
+
+        val doctorName = doctorId?.let { docId ->
+            var dName: String? = null
+            db.rawQuery("SELECT full_name FROM doctors WHERE id = ?", arrayOf(docId.toString())).use { cursor ->
+                if (cursor.moveToFirst()) dName = cursor.getString(0)
+            }
+            dName
+        }
+
+        val allergy = PatientAllergy(
+            id = newId,
+            patientId = patientId,
+            substance = trimmedSubstance,
+            reaction = reaction?.trim()?.ifEmpty { null },
+            severity = severity,
+            source = source?.trim()?.ifEmpty { null } ?: "Bác sĩ ghi nhận",
+            confirmedByDoctorName = doctorName,
+            status = status
+        )
+
+        return AllergyOperationResult.Success(allergy)
+    }
+
+    fun checkAllergyWarning(
+        patientId: Long,
+        medicineOrSubstanceName: String,
+        requestingAccountId: Long
+    ): AllergyWarningResult {
+        val allergies = getPatientAllergies(patientId, requestingAccountId)
+        val confirmedAllergies = allergies.filter { it.status == AllergyStatus.DA_XAC_NHAN_DI_UNG }
+
+        val target = medicineOrSubstanceName.trim()
+        if (target.isEmpty() || confirmedAllergies.isEmpty()) {
+            return AllergyWarningResult(hasWarning = false)
+        }
+
+        val matchedAllergy = confirmedAllergies.firstOrNull { allergy ->
+            val sub = allergy.substance.trim()
+            sub.contains(target, ignoreCase = true) || target.contains(sub, ignoreCase = true)
+        }
+
+        if (matchedAllergy != null) {
+            val msg = "CẢNH BÁO DỊ ỨNG: Bệnh nhân có tiền sử dị ứng đã xác nhận với tác nhân '${matchedAllergy.substance}' (Mức độ: ${matchedAllergy.severity}, Biểu hiện: ${matchedAllergy.reaction ?: "Chưa rõ"}). Bác sĩ vui lòng kiểm tra chuyên môn trước khi kê đơn."
+            return AllergyWarningResult(
+                hasWarning = true,
+                warningMessage = msg,
+                allergyDetails = matchedAllergy
+            )
+        }
+
+        return AllergyWarningResult(hasWarning = false)
+    }
 }

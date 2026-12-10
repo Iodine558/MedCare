@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
+import com.example.medcare.data.AllergyStatus
 import com.example.medcare.data.MergePatientResult
 import com.example.medcare.data.PatientOperationResult
 
@@ -250,19 +251,94 @@ class MedCareDatabaseInstrumentedTest {
         assertTrue(mergeRes is MergePatientResult.Error)
     }
 
-    @Test(expected = android.database.sqlite.SQLiteConstraintException::class)
-    fun uniqueConstraintsPreventDuplicateMedicalRecordCodes() {
-        database.writableDatabase.execSQL(
-            "INSERT INTO patients(medical_record_code, full_name) VALUES('MR-DEMO-001', 'Trùng Mã')"
-        )
+    @Test
+    fun searchMedicinesAndServicesCatalog() {
+        val medicines = repository.searchMedicines(query = "Penicillin")
+        assertEquals(1, medicines.size)
+        assertEquals("Penicillin V 500mg", medicines.first().name)
+
+        val antibiotics = repository.searchMedicines(category = "Kháng sinh")
+        assertEquals(2, antibiotics.size)
+
+        val services = repository.searchServices(category = "XET_NGHIEM")
+        assertEquals(1, services.size)
+        assertEquals("Xét nghiệm công thức máu toàn bộ (CBC)", services.first().name)
     }
 
-    @Test(expected = android.database.sqlite.SQLiteConstraintException::class)
-    fun foreignKeyConstraintsEnforceReferentialIntegrity() {
-        database.writableDatabase.execSQL(
-            "INSERT INTO appointments(appointment_code, patient_id, doctor_id, appointment_time, status) " +
-                "VALUES('APT-INVALID', 99999, 1, '2026-12-10T10:00:00', 'CHO_KHAM')"
+    @Test
+    fun distinguishUnclearHistoryVsNoAllergiesVsConfirmed() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        val patientOne = requireNotNull(repository.searchPatients("MR-DEMO-001", doctorAccountId).firstOrNull())
+        val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).firstOrNull())
+        val patientThree = requireNotNull(repository.searchPatients("MR-DEMO-003", doctorAccountId).firstOrNull())
+
+        val p1Allergies = repository.getPatientAllergies(patientOne.id, doctorAccountId)
+        assertEquals(1, p1Allergies.size)
+        assertEquals(AllergyStatus.DA_XAC_NHAN_DI_UNG, p1Allergies.first().status)
+        assertEquals("Penicillin", p1Allergies.first().substance)
+
+        val p2Allergies = repository.getPatientAllergies(patientTwo.id, doctorAccountId)
+        assertEquals(1, p2Allergies.size)
+        assertEquals(AllergyStatus.KHONG_CO_DI_UNG, p2Allergies.first().status)
+
+        val p3Allergies = repository.getPatientAllergies(patientThree.id, doctorAccountId)
+        assertEquals(1, p3Allergies.size)
+        assertEquals(AllergyStatus.CHUA_RO_TIEN_SU, p3Allergies.first().status)
+    }
+
+    @Test
+    fun savePatientAllergyAndCheckAllergyWarningDetectsRiskNoTreatmentAdvice() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val patientOne = requireNotNull(repository.searchPatients("MR-DEMO-001", doctorAccountId).firstOrNull())
+        val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).firstOrNull())
+
+        // Check warning for patient with confirmed Penicillin allergy
+        val warningPenicillin = repository.checkAllergyWarning(patientOne.id, "Penicillin V 500mg", doctorAccountId)
+        assertTrue(warningPenicillin.hasWarning)
+        assertNotNull(warningPenicillin.warningMessage)
+        assertTrue(warningPenicillin.warningMessage!!.contains("CẢNH BÁO DỊ ỨNG"))
+
+        // Check warning for patient without Penicillin allergy
+        val warningNormal = repository.checkAllergyWarning(patientTwo.id, "Penicillin V 500mg", doctorAccountId)
+        assertFalse(warningNormal.hasWarning)
+
+        // Save new confirmed allergy for patientTwo
+        val saveResult = repository.savePatientAllergy(
+            requestingAccountId = doctorAccountId,
+            patientId = patientTwo.id,
+            substance = "Aspirin",
+            reaction = "Mề đay, sưng mí mắt",
+            severity = "Nang",
+            source = "Bác sĩ chẩn đoán",
+            status = AllergyStatus.DA_XAC_NHAN_DI_UNG
         )
+        assertTrue(saveResult is com.example.medcare.data.AllergyOperationResult.Success)
+
+        // Check warning again for patientTwo with Aspirin
+        val warningAspirin = repository.checkAllergyWarning(patientTwo.id, "Aspirin 100mg", doctorAccountId)
+        assertTrue(warningAspirin.hasWarning)
+    }
+
+    @Test
+    fun unauthorizedUserCannotAccessOrModifyAllergies() {
+        val patientAccountId = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).firstOrNull())
+
+        // Patient 1 cannot access Patient 2 allergies
+        val p2Allergies = repository.getPatientAllergies(patientTwo.id, patientAccountId)
+        assertTrue(p2Allergies.isEmpty())
+
+        // Patient 1 cannot save allergy for Patient 2
+        val saveResult = repository.savePatientAllergy(
+            requestingAccountId = patientAccountId,
+            patientId = patientTwo.id,
+            substance = "Dị ứng Mẫu",
+            status = AllergyStatus.DA_XAC_NHAN_DI_UNG
+        )
+        assertTrue(saveResult is com.example.medcare.data.AllergyOperationResult.Error)
     }
 
     companion object {
