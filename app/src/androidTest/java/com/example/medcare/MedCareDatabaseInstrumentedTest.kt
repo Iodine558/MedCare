@@ -250,6 +250,21 @@ class MedCareDatabaseInstrumentedTest {
         assertTrue(mergeRes is MergePatientResult.Error)
     }
 
+    @Test(expected = android.database.sqlite.SQLiteConstraintException::class)
+    fun uniqueConstraintsPreventDuplicateMedicalRecordCodes() {
+        database.writableDatabase.execSQL(
+            "INSERT INTO patients(medical_record_code, full_name) VALUES('MR-DEMO-001', 'Trùng Mã')"
+        )
+    }
+
+    @Test(expected = android.database.sqlite.SQLiteConstraintException::class)
+    fun foreignKeyConstraintsEnforceReferentialIntegrity() {
+        database.writableDatabase.execSQL(
+            "INSERT INTO appointments(appointment_code, patient_id, doctor_id, appointment_time, status) " +
+                "VALUES('APT-INVALID', 99999, 1, '2026-12-10T10:00:00', 'CHO_KHAM')"
+        )
+    }
+
     companion object {
         private const val TEST_DATABASE = "medcare-test.db"
     }
