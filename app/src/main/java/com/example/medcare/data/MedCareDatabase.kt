@@ -46,6 +46,7 @@ class MedCareDatabase private constructor(
                 account_id INTEGER UNIQUE,
                 medical_record_code TEXT NOT NULL UNIQUE,
                 full_name TEXT NOT NULL,
+                identity_card TEXT,
                 date_of_birth TEXT,
                 gender TEXT,
                 phone TEXT,
@@ -202,7 +203,7 @@ class MedCareDatabase private constructor(
             CREATE TABLE audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 account_id INTEGER,
-                action TEXT NOT NULL,
+                `action` TEXT NOT NULL,
                 entity_type TEXT NOT NULL,
                 entity_id TEXT,
                 details TEXT,
@@ -241,6 +242,8 @@ class MedCareDatabase private constructor(
     private fun createIndexes(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX idx_accounts_role ON accounts(role_id)")
         db.execSQL("CREATE INDEX idx_patients_account ON patients(account_id)")
+        db.execSQL("CREATE INDEX idx_patients_identity_card ON patients(identity_card)")
+        db.execSQL("CREATE INDEX idx_patients_name ON patients(full_name)")
         db.execSQL("CREATE INDEX idx_allergies_patient ON allergies(patient_id)")
         db.execSQL("CREATE INDEX idx_appointments_patient ON appointments(patient_id)")
         db.execSQL("CREATE INDEX idx_appointments_doctor ON appointments(doctor_id)")
@@ -296,11 +299,15 @@ class MedCareDatabase private constructor(
 
             val patientOne = insertPatient(
                 db, patientOneAccount, "MR-DEMO-001", "Nguyễn Minh An",
-                "1995-04-18", "Nữ", "0900000001", "123 Hư cấu, Quận 1, TP.HCM"
+                "079084001234", "1995-04-18", "Nữ", "0900000001", "123 Hư cấu, Quận 1, TP.HCM"
             )
             val patientTwo = insertPatient(
                 db, patientTwoAccount, "MR-DEMO-002", "Trần Gia Bảo",
-                "1988-09-22", "Nam", "0900000002", "456 Hư cấu, Quận 3, TP.HCM"
+                "079192005678", "1988-09-22", "Nam", "0900000002", "456 Hư cấu, Quận 3, TP.HCM"
+            )
+            val patientThree = insertPatient(
+                db, null, "MR-DEMO-003", "Nguyễn Minh An",
+                "079084001234", "1995-04-18", "Nữ", "0900000001", "123 Hư cấu, Quận 1, TP.HCM"
             )
             val doctor = insertDoctor(
                 db, doctorAccount, "LIC-DEMO-001", "BS. Lê Thu Hà", "Nội tổng quát"
@@ -402,13 +409,14 @@ class MedCareDatabase private constructor(
 
     private fun insertPatient(
         db: SQLiteDatabase,
-        accountId: Long,
+        accountId: Long?,
         code: String,
         name: String,
-        dob: String,
-        gender: String,
-        phone: String,
-        address: String
+        identityCard: String? = null,
+        dob: String? = null,
+        gender: String? = null,
+        phone: String? = null,
+        address: String? = null
     ): Long = db.insertOrThrow(
         "patients",
         null,
@@ -416,6 +424,7 @@ class MedCareDatabase private constructor(
             put("account_id", accountId)
             put("medical_record_code", code)
             put("full_name", name)
+            identityCard?.let { put("identity_card", it) }
             put("date_of_birth", dob)
             put("gender", gender)
             put("phone", phone)

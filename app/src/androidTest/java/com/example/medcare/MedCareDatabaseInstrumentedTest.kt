@@ -16,6 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
+import com.example.medcare.data.MergePatientResult
+import com.example.medcare.data.PatientOperationResult
+
 class MedCareDatabaseInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var database: MedCareDatabase
@@ -36,7 +39,7 @@ class MedCareDatabaseInstrumentedTest {
 
     @Test
     fun databaseContainsSeedAccountsForThreeRoles() {
-        assertEquals(2, repository.countActiveSeedPatients())
+        assertEquals(3, repository.countActiveSeedPatients())
 
         val patientAccount = repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT")
         val doctorAccount = repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR")
@@ -70,13 +73,13 @@ class MedCareDatabaseInstrumentedTest {
     @Test
     fun resetRestoresSeedDataAndRemovesExtraData() {
         database.writableDatabase.execSQL(
-            "INSERT INTO audit_logs(account_id, action, entity_type, details, created_at) " +
+            "INSERT INTO audit_logs(account_id, `action`, entity_type, details, created_at) " +
                 "VALUES(NULL, 'TEST', 'TEST', 'extra', '2026-12-06T07:00:00')"
         )
 
         database.resetSampleData()
 
-        assertEquals(2, repository.countActiveSeedPatients())
+        assertEquals(3, repository.countActiveSeedPatients())
     }
 
     @Test
@@ -123,6 +126,128 @@ class MedCareDatabaseInstrumentedTest {
         }
 
         assertNotNull(sessionManager.isLocked(identifier, now))
+    }
+
+    @Test
+    fun searchPatientsByCodeCccdOrName() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        val byCode = repository.searchPatients("MR-DEMO-001", doctorAccountId)
+        assertEquals(1, byCode.size)
+        assertEquals("MR-DEMO-001", byCode.single().medicalRecordCode)
+
+        val byCccd = repository.searchPatients("079084001234", doctorAccountId)
+        assertEquals(2, byCccd.size)
+
+        val byName = repository.searchPatients("Nguyễn Minh An", doctorAccountId)
+        assertEquals(2, byName.size)
+    }
+
+    @Test
+    fun createPatientValidationAndSuccess() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        val emptyNameResult = repository.createPatient(doctorAccountId, fullName = "")
+        assertTrue(emptyNameResult is PatientOperationResult.Error)
+
+        val dupCccdResult = repository.createPatient(
+            doctorAccountId,
+            fullName = "Trần Trùng Lặp",
+            identityCard = "079084001234"
+        )
+        assertTrue(dupCccdResult is PatientOperationResult.Error)
+
+        val successResult = repository.createPatient(
+            doctorAccountId,
+            fullName = "Lê Văn Cường",
+            identityCard = "079099999999",
+            dateOfBirth = "1990-01-01",
+            phone = "0909999999"
+        )
+        assertTrue(successResult is PatientOperationResult.Success)
+        val created = (successResult as PatientOperationResult.Success).patient
+        assertEquals("Lê Văn Cường", created.fullName)
+        assertEquals("079099999999", created.identityCard)
+
+        assertEquals(4, repository.countActiveSeedPatients())
+    }
+
+    @Test
+    fun updatePatientValidationAndDuplicateCheck() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).firstOrNull())
+
+        val updateSuccess = repository.updatePatient(
+            doctorAccountId,
+            patientId = patientTwo.id,
+            fullName = "Trần Gia Bảo (Đã cập nhật)",
+            identityCard = patientTwo.identityCard,
+            dateOfBirth = patientTwo.dateOfBirth,
+            gender = patientTwo.gender,
+            phone = "0988888888",
+            address = patientTwo.address
+        )
+        assertTrue(updateSuccess is PatientOperationResult.Success)
+
+        val dupCccdResult = repository.updatePatient(
+            doctorAccountId,
+            patientId = patientTwo.id,
+            fullName = "Trần Gia Bảo",
+            identityCard = "079084001234"
+        )
+        assertTrue(dupCccdResult is PatientOperationResult.Error)
+    }
+
+    @Test
+    fun duplicateRecordDetectionDoesNotAutoMerge() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        val dupGroups = repository.findPotentialDuplicates(doctorAccountId)
+        assertTrue(dupGroups.isNotEmpty())
+        assertTrue(dupGroups.any { group -> group.patients.size == 2 })
+
+        assertEquals(3, repository.countActiveSeedPatients())
+    }
+
+    @Test
+    fun mergePatientRecordsPreservesHistoryAndLogsAudit() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val dupGroups = repository.findPotentialDuplicates(doctorAccountId)
+        val targetGroup = dupGroups.first { it.patients.size == 2 }
+
+        val primaryId = targetGroup.patients[0].id
+        val duplicateId = targetGroup.patients[1].id
+
+        val mergeResult = repository.mergePatientRecords(
+            requestingAccountId = doctorAccountId,
+            primaryPatientId = primaryId,
+            duplicatePatientId = duplicateId
+        )
+        assertTrue(mergeResult is MergePatientResult.Success)
+
+        assertEquals(2, repository.countActiveSeedPatients())
+
+        database.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM audit_logs WHERE `action` = ?",
+            arrayOf("MERGE_PATIENT_RECORDS")
+        ).use { cursor ->
+            cursor.moveToFirst()
+            assertEquals(1, cursor.getInt(0))
+        }
+    }
+
+    @Test
+    fun unauthorizedUserCannotAccessCreateUpdateOrMerge() {
+        val patientAccountId = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+
+        val createRes = repository.createPatient(patientAccountId, "Test Name")
+        assertTrue(createRes is PatientOperationResult.Error)
+
+        val updateRes = repository.updatePatient(patientAccountId, 1L, "Test Name")
+        assertTrue(updateRes is PatientOperationResult.Error)
+
+        val mergeRes = repository.mergePatientRecords(patientAccountId, 1L, 2L)
+        assertTrue(mergeRes is MergePatientResult.Error)
     }
 
     companion object {
