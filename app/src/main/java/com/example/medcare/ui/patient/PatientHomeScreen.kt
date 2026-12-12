@@ -88,6 +88,9 @@ fun PatientHomeScreen(
     onNavigateToBooking: () -> Unit = {},
     onNavigateToLabResults: () -> Unit = {},
     onOpenTelehealthChat: () -> Unit = {}
+    patientName: String,
+    medicalRecordCode: String,
+    onProfileClick: () -> Unit = {}
 ) {
     var uiState by remember(accountId) { mutableStateOf<UiState<PatientHomeData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
@@ -160,6 +163,61 @@ fun PatientHomeScreen(
                 onRetry = { reloadKey++ }
             ) { homeData ->
                 val patient = homeData.patient
+            // Patient Welcome Card
+            Card(
+                onClick = onProfileClick,
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(56.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFE2E2EC)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color(0xFF006194))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF006A61))
+                                    .align(Alignment.BottomEnd)
+                            )
+                        }
+                        Column {
+                            Text("Xin chào,", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
+                            Text(patientName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                            Text("Mã BN: $medicalRecordCode", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
+                        }
+                    }
+                    Button(
+                        onClick = { },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.QrCode, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Thẻ KCB", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
+            }
 
                 // Patient Welcome Card
                 MedCareCard(onClick = onProfileClick) {
@@ -763,4 +821,8 @@ fun PatientHomeScreenPreview() {
     MedCareTheme {
         PatientHomeScreen()
     }
+    PatientHomeScreen(
+        patientName = "Nguyễn Minh An",
+        medicalRecordCode = "MR-DEMO-001"
+    )
 }

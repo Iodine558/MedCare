@@ -126,7 +126,7 @@ class MedCareRepository(
         db.rawQuery(
             """
             SELECT id, account_id, medical_record_code, full_name,
-                   date_of_birth, gender, phone, address
+                   identity_card, date_of_birth, gender, phone, address
             FROM patients
             WHERE account_id = ?
             """.trimIndent(),
@@ -153,7 +153,7 @@ class MedCareRepository(
         db.rawQuery(
             """
             SELECT id, account_id, medical_record_code, full_name,
-                   date_of_birth, gender, phone, address
+                   identity_card, date_of_birth, gender, phone, address
             FROM patients
             WHERE id = ?
             """.trimIndent(),
@@ -918,6 +918,7 @@ class MedCareRepository(
         accountId = getNullableLong("account_id"),
         medicalRecordCode = getString(getColumnIndexOrThrow("medical_record_code")),
         fullName = getString(getColumnIndexOrThrow("full_name")),
+        identityCard = getNullableString("identity_card"),
         dateOfBirth = getNullableString("date_of_birth"),
         gender = getNullableString("gender"),
         phone = getNullableString("phone"),
@@ -1013,5 +1014,622 @@ class MedCareRepository(
     private fun Cursor.getNullableLong(columnName: String): Long? {
         val index = getColumnIndexOrThrow(columnName)
         return if (isNull(index)) null else getLong(index)
+    }
+}
+
+    fun canManagePatients(accountId: Long): Boolean {
+        return hasPermission(accountId, Permission.VIEW_PATIENT_RECORDS) ||
+                hasPermission(accountId, Permission.MANAGE_ACCOUNTS)
+    }
+
+    fun maskPatientData(patient: Patient, canViewFull: Boolean): Patient {
+        if (canViewFull) return patient
+        return patient.copy(
+            identityCard = patient.identityCard?.let { maskIdentityCard(it) },
+            phone = patient.phone?.let { maskPhone(it) },
+            address = patient.address?.let { maskAddress(it) }
+        )
+    }
+
+    private fun maskIdentityCard(card: String): String {
+        val trimmed = card.trim()
+        if (trimmed.length < 8) return "*******"
+        return trimmed.take(4) + "****" + trimmed.takeLast(4)
+    }
+
+    private fun maskPhone(phone: String): String {
+        val trimmed = phone.trim()
+        if (trimmed.length < 6) return "****"
+        return trimmed.take(3) + "****" + trimmed.takeLast(3)
+    }
+
+    private fun maskAddress(address: String): String {
+        val parts = address.split(",")
+        if (parts.size > 1) {
+            return "***, " + parts.drop(1).joinToString(",")
+        }
+        return "***"
+    }
+
+    fun searchPatients(query: String, requestingAccountId: Long): List<Patient> {
+        val canManage = canManagePatients(requestingAccountId)
+        val isPatientUser = hasPermission(requestingAccountId, Permission.VIEW_OWN_PATIENT_DATA)
+
+        if (!canManage && !isPatientUser) {
+            return emptyList()
+        }
+
+        val trimmedQuery = query.trim()
+        val db = database.readableDatabase
+        val sql = if (trimmedQuery.isEmpty()) {
+            """
+            SELECT id, account_id, medical_record_code, full_name,
+                   identity_card, date_of_birth, gender, phone, address
+            FROM patients
+            ORDER BY full_name ASC
+            """.trimIndent()
+        } else {
+            """
+            SELECT id, account_id, medical_record_code, full_name,
+                   identity_card, date_of_birth, gender, phone, address
+            FROM patients
+            WHERE medical_record_code LIKE ?
+               OR identity_card LIKE ?
+               OR full_name LIKE ?
+               OR phone LIKE ?
+            ORDER BY full_name ASC
+            """.trimIndent()
+        }
+
+        val args = if (trimmedQuery.isEmpty()) {
+            emptyArray()
+        } else {
+            val pattern = "%$trimmedQuery%"
+            arrayOf(pattern, pattern, pattern, pattern)
+        }
+
+        val list = mutableListOf<Patient>()
+        db.rawQuery(sql, args).use { cursor ->
+            while (cursor.moveToNext()) {
+                val p = cursor.toPatient()
+                if (canManage) {
+                    list.add(p)
+                } else {
+                    val ownedPatientId = getPatientByAccountId(requestingAccountId)?.id
+                    if (p.id == ownedPatientId) {
+                        list.add(p)
+                    }
+                }
+            }
+        }
+        return list
+    }
+
+    fun createPatient(
+        requestingAccountId: Long,
+        fullName: String,
+        medicalRecordCode: String? = null,
+        identityCard: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null,
+        phone: String? = null,
+        address: String? = null
+    ): PatientOperationResult {
+        if (!canManagePatients(requestingAccountId)) {
+            return PatientOperationResult.Error("Tài khoản không có quyền tạo hồ sơ bệnh nhân")
+        }
+
+        val trimmedName = fullName.trim()
+        if (trimmedName.isEmpty()) {
+            return PatientOperationResult.Error("Họ và tên bệnh nhân không được để trống")
+        }
+
+        val trimmedCard = identityCard?.trim()?.ifEmpty { null }
+        val trimmedPhone = phone?.trim()?.ifEmpty { null }
+
+        if (trimmedPhone != null && (trimmedPhone.length < 8 || !trimmedPhone.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
+            return PatientOperationResult.Error("Số điện thoại không hợp lệ")
+        }
+
+        val db = database.writableDatabase
+
+        if (trimmedCard != null) {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM patients WHERE identity_card = ?",
+                arrayOf(trimmedCard)
+            ).use { cursor ->
+                if (cursor.moveToFirst() && cursor.getInt(0) > 0) {
+                    return PatientOperationResult.Error("Số CCCD đã tồn tại trên hệ thống")
+                }
+            }
+        }
+
+        val finalCode = medicalRecordCode?.trim()?.ifEmpty { null } ?: run {
+            val count = countActiveSeedPatients() + 1
+            "BN-${System.currentTimeMillis().toString().takeLast(6)}-$count"
+        }
+
+        db.rawQuery(
+            "SELECT COUNT(*) FROM patients WHERE medical_record_code = ?",
+            arrayOf(finalCode)
+        ).use { cursor ->
+            if (cursor.moveToFirst() && cursor.getInt(0) > 0) {
+                return PatientOperationResult.Error("Mã hồ sơ đã tồn tại")
+            }
+        }
+
+        val cv = ContentValues().apply {
+            put("medical_record_code", finalCode)
+            put("full_name", trimmedName)
+            trimmedCard?.let { put("identity_card", it) }
+            dateOfBirth?.trim()?.ifEmpty { null }?.let { put("date_of_birth", it) }
+            gender?.trim()?.ifEmpty { null }?.let { put("gender", it) }
+            trimmedPhone?.let { put("phone", it) }
+            address?.trim()?.ifEmpty { null }?.let { put("address", it) }
+        }
+
+        val newId = db.insert("patients", null, cv)
+        if (newId == -1L) {
+            return PatientOperationResult.Error("Không thể tạo hồ sơ bệnh nhân")
+        }
+
+        val newPatient = Patient(
+            id = newId,
+            accountId = null,
+            medicalRecordCode = finalCode,
+            fullName = trimmedName,
+            identityCard = trimmedCard,
+            dateOfBirth = dateOfBirth?.trim()?.ifEmpty { null },
+            gender = gender?.trim()?.ifEmpty { null },
+            phone = trimmedPhone,
+            address = address?.trim()?.ifEmpty { null }
+        )
+
+        return PatientOperationResult.Success(newPatient)
+    }
+
+    fun updatePatient(
+        requestingAccountId: Long,
+        patientId: Long,
+        fullName: String,
+        identityCard: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null,
+        phone: String? = null,
+        address: String? = null
+    ): PatientOperationResult {
+        if (!canManagePatients(requestingAccountId)) {
+            return PatientOperationResult.Error("Tài khoản không có quyền cập nhật hồ sơ bệnh nhân")
+        }
+
+        val existing = getPatientForRequest(requestingAccountId, patientId)
+            ?: return PatientOperationResult.Error("Không tìm thấy hồ sơ bệnh nhân cần cập nhật")
+
+        val trimmedName = fullName.trim()
+        if (trimmedName.isEmpty()) {
+            return PatientOperationResult.Error("Họ và tên bệnh nhân không được để trống")
+        }
+
+        val trimmedCard = identityCard?.trim()?.ifEmpty { null }
+        val trimmedPhone = phone?.trim()?.ifEmpty { null }
+
+        if (trimmedPhone != null && (trimmedPhone.length < 8 || !trimmedPhone.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
+            return PatientOperationResult.Error("Số điện thoại không hợp lệ")
+        }
+
+        val db = database.writableDatabase
+
+        if (trimmedCard != null) {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM patients WHERE identity_card = ? AND id != ?",
+                arrayOf(trimmedCard, patientId.toString())
+            ).use { cursor ->
+                if (cursor.moveToFirst() && cursor.getInt(0) > 0) {
+                    return PatientOperationResult.Error("Số CCCD đã trùng với hồ sơ bệnh nhân khác")
+                }
+            }
+        }
+
+        val cv = ContentValues().apply {
+            put("full_name", trimmedName)
+            put("identity_card", trimmedCard)
+            put("date_of_birth", dateOfBirth?.trim()?.ifEmpty { null })
+            put("gender", gender?.trim()?.ifEmpty { null })
+            put("phone", trimmedPhone)
+            put("address", address?.trim()?.ifEmpty { null })
+        }
+
+        val rows = db.update("patients", cv, "id = ?", arrayOf(patientId.toString()))
+        if (rows == 0) {
+            return PatientOperationResult.Error("Cập nhật thất bại")
+        }
+
+        val updated = existing.copy(
+            fullName = trimmedName,
+            identityCard = trimmedCard,
+            dateOfBirth = dateOfBirth?.trim()?.ifEmpty { null },
+            gender = gender?.trim()?.ifEmpty { null },
+            phone = trimmedPhone,
+            address = address?.trim()?.ifEmpty { null }
+        )
+
+        return PatientOperationResult.Success(updated)
+    }
+
+    fun findPotentialDuplicates(requestingAccountId: Long): List<DuplicatePatientGroup> {
+        if (!canManagePatients(requestingAccountId)) {
+            return emptyList()
+        }
+
+        val db = database.readableDatabase
+        val groups = mutableListOf<DuplicatePatientGroup>()
+
+        val cardSql = """
+            SELECT identity_card, COUNT(*) as c
+            FROM patients
+            WHERE identity_card IS NOT NULL AND TRIM(identity_card) != ''
+            GROUP BY identity_card
+            HAVING c > 1
+        """.trimIndent()
+
+        val dupCards = mutableListOf<String>()
+        db.rawQuery(cardSql, null).use { cursor ->
+            while (cursor.moveToNext()) {
+                dupCards.add(cursor.getString(0))
+            }
+        }
+
+        for (card in dupCards) {
+            val patients = queryList(
+                """
+                SELECT id, account_id, medical_record_code, full_name,
+                       identity_card, date_of_birth, gender, phone, address
+                FROM patients
+                WHERE identity_card = ?
+                ORDER BY id ASC
+                """.trimIndent(),
+                arrayOf(card)
+            ) { it.toPatient() }
+            if (patients.size > 1) {
+                groups.add(DuplicatePatientGroup("Trùng CCCD: $card", patients))
+            }
+        }
+
+        val nameDobSql = """
+            SELECT full_name, date_of_birth, COUNT(*) as c
+            FROM patients
+            WHERE full_name IS NOT NULL AND date_of_birth IS NOT NULL
+            GROUP BY full_name, date_of_birth
+            HAVING c > 1
+        """.trimIndent()
+
+        val dupNameDobs = mutableListOf<Pair<String, String>>()
+        db.rawQuery(nameDobSql, null).use { cursor ->
+            while (cursor.moveToNext()) {
+                dupNameDobs.add(Pair(cursor.getString(0), cursor.getString(1)))
+            }
+        }
+
+        for ((name, dob) in dupNameDobs) {
+            val patients = queryList(
+                """
+                SELECT id, account_id, medical_record_code, full_name,
+                       identity_card, date_of_birth, gender, phone, address
+                FROM patients
+                WHERE full_name = ? AND date_of_birth = ?
+                ORDER BY id ASC
+                """.trimIndent(),
+                arrayOf(name, dob)
+            ) { it.toPatient() }
+            if (patients.size > 1 && groups.none { group -> group.patients.map { it.id }.toSet() == patients.map { it.id }.toSet() }) {
+                groups.add(DuplicatePatientGroup("Trùng Họ tên và Ngày sinh: $name ($dob)", patients))
+            }
+        }
+
+        return groups
+    }
+
+    fun mergePatientRecords(
+        requestingAccountId: Long,
+        primaryPatientId: Long,
+        duplicatePatientId: Long
+    ): MergePatientResult {
+        if (!canManagePatients(requestingAccountId)) {
+            return MergePatientResult.Error("Tài khoản không có quyền gộp hồ sơ bệnh nhân")
+        }
+
+        if (primaryPatientId == duplicatePatientId) {
+            return MergePatientResult.Error("Không thể gộp hồ sơ với chính nó")
+        }
+
+        val primary = getPatientForRequest(requestingAccountId, primaryPatientId)
+            ?: return MergePatientResult.Error("Không tìm thấy hồ sơ chính (ID: $primaryPatientId)")
+        val duplicate = getPatientForRequest(requestingAccountId, duplicatePatientId)
+            ?: return MergePatientResult.Error("Không tìm thấy hồ sơ trùng (ID: $duplicatePatientId)")
+
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val dupIdStr = duplicatePatientId.toString()
+            val priIdStr = primaryPatientId.toString()
+
+            val aptCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("appointments", aptCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            val encCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("encounters", encCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            val rxCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("prescriptions", rxCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            val ordCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("orders", ordCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            val resCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("results", resCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            val chgCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("charges", chgCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            val algCv = ContentValues().apply { put("patient_id", primaryPatientId) }
+            db.update("allergies", algCv, "patient_id = ?", arrayOf(dupIdStr))
+
+            db.delete("patients", "id = ?", arrayOf(dupIdStr))
+
+            val auditCv = ContentValues().apply {
+                put("account_id", requestingAccountId)
+                put("action", "MERGE_PATIENT_RECORDS")
+                put("entity_type", "patients")
+                put("entity_id", priIdStr)
+                put("details", "Gộp hồ sơ trùng ID $dupIdStr (${duplicate.medicalRecordCode}) vào hồ sơ chính ID $priIdStr (${primary.medicalRecordCode})")
+                put("created_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()))
+            }
+            db.insert("audit_logs", null, auditCv)
+
+            db.setTransactionSuccessful()
+        } catch (e: Exception) {
+            return MergePatientResult.Error("Lỗi khi gộp hồ sơ: ${e.message}")
+        } finally {
+            db.endTransaction()
+        }
+
+        return MergePatientResult.Success(primaryPatientId, duplicatePatientId)
+    }
+
+    fun searchMedicines(query: String? = null, category: String? = null): List<Medicine> {
+        val db = database.readableDatabase
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+
+        val trimmedQuery = query?.trim()?.ifEmpty { null }
+        if (trimmedQuery != null) {
+            clauses.add("(name LIKE ? OR medicine_code LIKE ? OR active_ingredient LIKE ?)")
+            val pattern = "%$trimmedQuery%"
+            args.add(pattern)
+            args.add(pattern)
+            args.add(pattern)
+        }
+
+        val trimmedCat = category?.trim()?.ifEmpty { null }
+        if (trimmedCat != null) {
+            clauses.add("category = ?")
+            args.add(trimmedCat)
+        }
+
+        val whereSql = if (clauses.isNotEmpty()) "WHERE " + clauses.joinToString(" AND ") else ""
+        val sql = "SELECT id, medicine_code, name, category, active_ingredient, unit, dosage_form, default_usage FROM medicines $whereSql ORDER BY name ASC"
+
+        val list = mutableListOf<Medicine>()
+        db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    Medicine(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        code = cursor.getString(cursor.getColumnIndexOrThrow("medicine_code")),
+                        name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                        category = cursor.getString(cursor.getColumnIndexOrThrow("category")),
+                        activeIngredient = cursor.getNullableString("active_ingredient"),
+                        unit = cursor.getNullableString("unit"),
+                        dosageForm = cursor.getNullableString("dosage_form"),
+                        defaultUsage = cursor.getNullableString("default_usage")
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun searchServices(query: String? = null, category: String? = null): List<MedicalService> {
+        val db = database.readableDatabase
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+
+        val trimmedQuery = query?.trim()?.ifEmpty { null }
+        if (trimmedQuery != null) {
+            clauses.add("(name LIKE ? OR service_code LIKE ?)")
+            val pattern = "%$trimmedQuery%"
+            args.add(pattern)
+            args.add(pattern)
+        }
+
+        val trimmedCat = category?.trim()?.ifEmpty { null }
+        if (trimmedCat != null) {
+            clauses.add("category = ?")
+            args.add(trimmedCat)
+        }
+
+        val whereSql = if (clauses.isNotEmpty()) "WHERE " + clauses.joinToString(" AND ") else ""
+        val sql = "SELECT id, service_code, name, category, unit_price_minor, description FROM services $whereSql ORDER BY name ASC"
+
+        val list = mutableListOf<MedicalService>()
+        db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    MedicalService(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        code = cursor.getString(cursor.getColumnIndexOrThrow("service_code")),
+                        name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                        category = cursor.getString(cursor.getColumnIndexOrThrow("category")),
+                        unitPriceMinor = cursor.getInt(cursor.getColumnIndexOrThrow("unit_price_minor")),
+                        description = cursor.getNullableString("description")
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getPatientAllergies(patientId: Long, requestingAccountId: Long): List<PatientAllergy> {
+        val isPatientUser = hasPermission(requestingAccountId, Permission.VIEW_OWN_PATIENT_DATA)
+        val canManage = canManagePatients(requestingAccountId)
+
+        val allowed = if (canManage) {
+            true
+        } else if (isPatientUser) {
+            getPatientByAccountId(requestingAccountId)?.id == patientId
+        } else false
+
+        if (!allowed) return emptyList()
+
+        val db = database.readableDatabase
+        val sql = """
+            SELECT a.id, a.patient_id, a.substance, a.reaction, a.severity,
+                   a.source, a.status, d.full_name as doctor_name
+            FROM allergies a
+            LEFT JOIN doctors d ON a.confirmed_by_doctor_id = d.id
+            WHERE a.patient_id = ?
+            ORDER BY a.id DESC
+        """.trimIndent()
+
+        val list = mutableListOf<PatientAllergy>()
+        db.rawQuery(sql, arrayOf(patientId.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                val statusCode = cursor.getString(cursor.getColumnIndexOrThrow("status"))
+                val statusEnum = AllergyStatus.entries.firstOrNull { it.code == statusCode } ?: AllergyStatus.DA_XAC_NHAN_DI_UNG
+                list.add(
+                    PatientAllergy(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                        patientId = cursor.getLong(cursor.getColumnIndexOrThrow("patient_id")),
+                        substance = cursor.getString(cursor.getColumnIndexOrThrow("substance")),
+                        reaction = cursor.getNullableString("reaction"),
+                        severity = cursor.getString(cursor.getColumnIndexOrThrow("severity")),
+                        source = cursor.getNullableString("source"),
+                        confirmedByDoctorName = cursor.getNullableString("doctor_name"),
+                        status = statusEnum
+                    )
+                )
+            }
+        }
+
+        if (list.isEmpty()) {
+            list.add(
+                PatientAllergy(
+                    id = 0L,
+                    patientId = patientId,
+                    substance = "Chưa có thông tin ghi nhận",
+                    reaction = null,
+                    severity = "Khong",
+                    source = "Hệ thống ghi nhận",
+                    confirmedByDoctorName = null,
+                    status = AllergyStatus.CHUA_RO_TIEN_SU
+                )
+            )
+        }
+
+        return list
+    }
+
+    fun savePatientAllergy(
+        requestingAccountId: Long,
+        patientId: Long,
+        substance: String,
+        reaction: String? = null,
+        severity: String = "Nhe",
+        source: String? = null,
+        status: AllergyStatus = AllergyStatus.DA_XAC_NHAN_DI_UNG
+    ): AllergyOperationResult {
+        val canManage = canManagePatients(requestingAccountId)
+        if (!canManage) {
+            return AllergyOperationResult.Error("Tài khoản không có quyền ghi nhận tiền sử dị ứng")
+        }
+
+        val trimmedSubstance = substance.trim()
+        if (trimmedSubstance.isEmpty()) {
+            return AllergyOperationResult.Error("Tên tác nhân dị ứng không được để trống")
+        }
+
+        val db = database.writableDatabase
+        var doctorId: Long? = null
+        db.rawQuery("SELECT id FROM doctors WHERE account_id = ?", arrayOf(requestingAccountId.toString())).use { cursor ->
+            if (cursor.moveToFirst()) {
+                doctorId = cursor.getLong(0)
+            }
+        }
+
+        val cv = ContentValues().apply {
+            put("patient_id", patientId)
+            put("substance", trimmedSubstance)
+            put("reaction", reaction?.trim()?.ifEmpty { null })
+            put("severity", severity)
+            put("source", source?.trim()?.ifEmpty { null } ?: "Bác sĩ ghi nhận")
+            doctorId?.let { put("confirmed_by_doctor_id", it) }
+            put("status", status.code)
+        }
+
+        val newId = db.insert("allergies", null, cv)
+        if (newId == -1L) {
+            return AllergyOperationResult.Error("Lỗi khi lưu tiền sử dị ứng")
+        }
+
+        val doctorName = doctorId?.let { docId ->
+            var dName: String? = null
+            db.rawQuery("SELECT full_name FROM doctors WHERE id = ?", arrayOf(docId.toString())).use { cursor ->
+                if (cursor.moveToFirst()) dName = cursor.getString(0)
+            }
+            dName
+        }
+
+        val allergy = PatientAllergy(
+            id = newId,
+            patientId = patientId,
+            substance = trimmedSubstance,
+            reaction = reaction?.trim()?.ifEmpty { null },
+            severity = severity,
+            source = source?.trim()?.ifEmpty { null } ?: "Bác sĩ ghi nhận",
+            confirmedByDoctorName = doctorName,
+            status = status
+        )
+
+        return AllergyOperationResult.Success(allergy)
+    }
+
+    fun checkAllergyWarning(
+        patientId: Long,
+        medicineOrSubstanceName: String,
+        requestingAccountId: Long
+    ): AllergyWarningResult {
+        val allergies = getPatientAllergies(patientId, requestingAccountId)
+        val confirmedAllergies = allergies.filter { it.status == AllergyStatus.DA_XAC_NHAN_DI_UNG }
+
+        val target = medicineOrSubstanceName.trim()
+        if (target.isEmpty() || confirmedAllergies.isEmpty()) {
+            return AllergyWarningResult(hasWarning = false)
+        }
+
+        val matchedAllergy = confirmedAllergies.firstOrNull { allergy ->
+            val sub = allergy.substance.trim()
+            sub.contains(target, ignoreCase = true) || target.contains(sub, ignoreCase = true)
+        }
+
+        if (matchedAllergy != null) {
+            val msg = "CẢNH BÁO DỊ ỨNG: Bệnh nhân có tiền sử dị ứng đã xác nhận với tác nhân '${matchedAllergy.substance}' (Mức độ: ${matchedAllergy.severity}, Biểu hiện: ${matchedAllergy.reaction ?: "Chưa rõ"}). Bác sĩ vui lòng kiểm tra chuyên môn trước khi kê đơn."
+            return AllergyWarningResult(
+                hasWarning = true,
+                warningMessage = msg,
+                allergyDetails = matchedAllergy
+            )
+        }
+
+        return AllergyWarningResult(hasWarning = false)
     }
 }

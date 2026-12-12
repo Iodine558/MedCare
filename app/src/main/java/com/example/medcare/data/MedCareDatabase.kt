@@ -46,6 +46,7 @@ class MedCareDatabase private constructor(
                 account_id INTEGER UNIQUE,
                 medical_record_code TEXT NOT NULL UNIQUE,
                 full_name TEXT NOT NULL,
+                identity_card TEXT,
                 date_of_birth TEXT,
                 gender TEXT,
                 phone TEXT,
@@ -63,8 +64,39 @@ class MedCareDatabase private constructor(
                 substance TEXT NOT NULL,
                 reaction TEXT,
                 severity TEXT NOT NULL,
+                source TEXT,
+                confirmed_by_doctor_id INTEGER,
+                status TEXT NOT NULL DEFAULT 'DA_XAC_NHAN_DI_UNG',
                 FOREIGN KEY(patient_id) REFERENCES patients(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE
+                    ON UPDATE CASCADE ON DELETE CASCADE,
+                FOREIGN KEY(confirmed_by_doctor_id) REFERENCES doctors(id)
+                    ON UPDATE CASCADE ON DELETE SET NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE medicines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                medicine_code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                active_ingredient TEXT,
+                unit TEXT,
+                dosage_form TEXT,
+                default_usage TEXT
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE services (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                service_code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                unit_price_minor INTEGER NOT NULL CHECK(unit_price_minor >= 0),
+                description TEXT
             )
             """.trimIndent()
         )
@@ -202,7 +234,7 @@ class MedCareDatabase private constructor(
             CREATE TABLE audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 account_id INTEGER,
-                action TEXT NOT NULL,
+                `action` TEXT NOT NULL,
                 entity_type TEXT NOT NULL,
                 entity_id TEXT,
                 details TEXT,
@@ -223,25 +255,34 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS audit_logs")
-        db.execSQL("DROP TABLE IF EXISTS charges")
-        db.execSQL("DROP TABLE IF EXISTS results")
-        db.execSQL("DROP TABLE IF EXISTS orders")
-        db.execSQL("DROP TABLE IF EXISTS prescriptions")
-        db.execSQL("DROP TABLE IF EXISTS encounters")
-        db.execSQL("DROP TABLE IF EXISTS appointments")
-        db.execSQL("DROP TABLE IF EXISTS doctors")
-        db.execSQL("DROP TABLE IF EXISTS allergies")
-        db.execSQL("DROP TABLE IF EXISTS patients")
-        db.execSQL("DROP TABLE IF EXISTS accounts")
-        db.execSQL("DROP TABLE IF EXISTS roles")
-        onCreate(db)
+        if (oldVersion < 3) {
+            if (!hasColumn(db, "patients", "identity_card")) {
+                db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+            }
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
+            )
+        }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean {
+        db.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIndex) == columnName) return true
+            }
+        }
+        return false
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX idx_accounts_role ON accounts(role_id)")
         db.execSQL("CREATE INDEX idx_patients_account ON patients(account_id)")
+        db.execSQL("CREATE INDEX idx_patients_identity_card ON patients(identity_card)")
+        db.execSQL("CREATE INDEX idx_patients_name ON patients(full_name)")
         db.execSQL("CREATE INDEX idx_allergies_patient ON allergies(patient_id)")
+        db.execSQL("CREATE INDEX idx_medicines_category ON medicines(category)")
+        db.execSQL("CREATE INDEX idx_services_category ON services(category)")
         db.execSQL("CREATE INDEX idx_appointments_patient ON appointments(patient_id)")
         db.execSQL("CREATE INDEX idx_appointments_doctor ON appointments(doctor_id)")
         db.execSQL("CREATE INDEX idx_encounters_patient ON encounters(patient_id)")
@@ -266,6 +307,8 @@ class MedCareDatabase private constructor(
             db.execSQL("DELETE FROM appointments")
             db.execSQL("DELETE FROM doctors")
             db.execSQL("DELETE FROM allergies")
+            db.execSQL("DELETE FROM services")
+            db.execSQL("DELETE FROM medicines")
             db.execSQL("DELETE FROM patients")
             db.execSQL("DELETE FROM accounts")
             db.execSQL("DELETE FROM roles")
@@ -296,18 +339,73 @@ class MedCareDatabase private constructor(
 
             val patientOne = insertPatient(
                 db, patientOneAccount, "MR-DEMO-001", "Nguyễn Minh An",
-                "1995-04-18", "Nữ", "0900000001", "123 Hư cấu, Quận 1, TP.HCM"
+                "079084001234", "1995-04-18", "Nữ", "0900000001", "123 Hư cấu, Quận 1, TP.HCM"
             )
             val patientTwo = insertPatient(
                 db, patientTwoAccount, "MR-DEMO-002", "Trần Gia Bảo",
-                "1988-09-22", "Nam", "0900000002", "456 Hư cấu, Quận 3, TP.HCM"
+                "079192005678", "1988-09-22", "Nam", "0900000002", "456 Hư cấu, Quận 3, TP.HCM"
+            )
+            val patientThree = insertPatient(
+                db, null, "MR-DEMO-003", "Nguyễn Minh An",
+                "079084001234", "1995-04-18", "Nữ", "0900000001", "123 Hư cấu, Quận 1, TP.HCM"
             )
             val doctor = insertDoctor(
                 db, doctorAccount, "LIC-DEMO-001", "BS. Lê Thu Hà", "Nội tổng quát"
             )
 
-            insertAllergy(db, patientOne, "Penicillin", "Phát ban", "Cao")
-            insertAllergy(db, patientTwo, "Tôm", "Mề đay", "Trung bình")
+            // Seed medicines
+            insertMedicine(
+                db, "MED-001", "Penicillin V 500mg", "Kháng sinh",
+                "Penicillin", "Viên", "Viên nén", "Uống 1 viên x 3 lần/ngày sau ăn"
+            )
+            insertMedicine(
+                db, "MED-002", "Amoxicillin 500mg", "Kháng sinh",
+                "Amoxicillin", "Viên", "Viên nang", "Uống 1 viên x 2 lần/ngày sau ăn"
+            )
+            insertMedicine(
+                db, "MED-003", "Paracetamol 500mg", "Giảm đau hạ sốt",
+                "Paracetamol", "Viên", "Viên nén", "Uống 1 viên khi sốt > 38.5°C"
+            )
+            insertMedicine(
+                db, "MED-004", "Ibuprofen 400mg", "Kháng viêm NSAID",
+                "Ibuprofen", "Viên", "Viên nén", "Uống 1 viên x 2 lần/ngày sau ăn no"
+            )
+            insertMedicine(
+                db, "MED-005", "Vitamin C 500mg", "Bổ sung vitamin",
+                "Acid Ascorbic", "Viên", "Viên sủi", "Hòa tan 1 viên trong 200ml nước"
+            )
+
+            // Seed medical services
+            insertService(
+                db, "SRV-001", "Xét nghiệm công thức máu toàn bộ (CBC)", "XET_NGHIEM",
+                150000, "Kiểm tra các chỉ số hồng cầu, bạch cầu, tiểu cầu"
+            )
+            insertService(
+                db, "SRV-002", "Chụp X-quang ngực thẳng kỹ thuật số", "CHAN_DOAN_HINH_ANH",
+                200000, "Chụp phim X-quang lồng ngực đánh giá nhu mô phổi"
+            )
+            insertService(
+                db, "SRV-003", "Siêu âm ổ bụng tổng quát", "CHAN_DOAN_HINH_ANH",
+                250000, "Khảo sát hình ảnh nhu mô gan, mật, tụy, lách, thận"
+            )
+            insertService(
+                db, "SRV-004", "Điện tâm đồ (ECG 12 chuyển đạo)", "THAM_DO_CHUC_NANG",
+                100000, "Ghi nhận nhịp tim và hoạt động điện thế cơ tim"
+            )
+
+            // Seed allergies distinguishing 3 statuses
+            insertAllergy(
+                db, patientOne, "Penicillin", "Phát ban, nổi mề đay, khó thở nhẹ",
+                "Nang", "Khai báo bệnh nhân", doctor, "DA_XAC_NHAN_DI_UNG"
+            )
+            insertAllergy(
+                db, patientTwo, "Không có tiền sử dị ứng thuốc và thực phẩm", null,
+                "Khong", "Bác sĩ xác nhận", doctor, "KHONG_CO_DI_UNG"
+            )
+            insertAllergy(
+                db, patientThree, "Chưa rõ tiền sử dị ứng", null,
+                "Khong", "Hệ thống ghi nhận", null, "CHUA_RO_TIEN_SU"
+            )
 
             val appointmentOne = insertAppointment(
                 db, "APT-DEMO-001", patientOne, doctor,
@@ -402,13 +500,14 @@ class MedCareDatabase private constructor(
 
     private fun insertPatient(
         db: SQLiteDatabase,
-        accountId: Long,
+        accountId: Long?,
         code: String,
         name: String,
-        dob: String,
-        gender: String,
-        phone: String,
-        address: String
+        identityCard: String? = null,
+        dob: String? = null,
+        gender: String? = null,
+        phone: String? = null,
+        address: String? = null
     ): Long = db.insertOrThrow(
         "patients",
         null,
@@ -416,6 +515,7 @@ class MedCareDatabase private constructor(
             put("account_id", accountId)
             put("medical_record_code", code)
             put("full_name", name)
+            identityCard?.let { put("identity_card", it) }
             put("date_of_birth", dob)
             put("gender", gender)
             put("phone", phone)
@@ -440,12 +540,57 @@ class MedCareDatabase private constructor(
         }
     )
 
+    private fun insertMedicine(
+        db: SQLiteDatabase,
+        code: String,
+        name: String,
+        category: String,
+        activeIngredient: String?,
+        unit: String?,
+        dosageForm: String?,
+        defaultUsage: String?
+    ): Long = db.insertOrThrow(
+        "medicines",
+        null,
+        ContentValues().apply {
+            put("medicine_code", code)
+            put("name", name)
+            put("category", category)
+            put("active_ingredient", activeIngredient)
+            put("unit", unit)
+            put("dosage_form", dosageForm)
+            put("default_usage", defaultUsage)
+        }
+    )
+
+    private fun insertService(
+        db: SQLiteDatabase,
+        code: String,
+        name: String,
+        category: String,
+        priceMinor: Int,
+        description: String?
+    ): Long = db.insertOrThrow(
+        "services",
+        null,
+        ContentValues().apply {
+            put("service_code", code)
+            put("name", name)
+            put("category", category)
+            put("unit_price_minor", priceMinor)
+            put("description", description)
+        }
+    )
+
     private fun insertAllergy(
         db: SQLiteDatabase,
         patientId: Long,
         substance: String,
-        reaction: String,
-        severity: String
+        reaction: String?,
+        severity: String,
+        source: String? = null,
+        confirmedByDoctorId: Long? = null,
+        status: String = "DA_XAC_NHAN_DI_UNG"
     ): Long = db.insertOrThrow(
         "allergies",
         null,
@@ -454,6 +599,9 @@ class MedCareDatabase private constructor(
             put("substance", substance)
             put("reaction", reaction)
             put("severity", severity)
+            put("source", source)
+            confirmedByDoctorId?.let { put("confirmed_by_doctor_id", it) }
+            put("status", status)
         }
     )
 
@@ -618,7 +766,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         @Volatile
         private var instance: MedCareDatabase? = null

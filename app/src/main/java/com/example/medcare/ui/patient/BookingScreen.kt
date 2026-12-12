@@ -87,6 +87,8 @@ fun BookingScreen(
     isOnline: Boolean = true,
     onProfileClick: () -> Unit = {},
     onBookingCompleted: () -> Unit = {}
+    patientName: String,
+    onProfileClick: () -> Unit = {}
 ) {
     var selectedExamType by remember(accountId) { mutableIntStateOf(0) }
     var selectedSpecialty by remember(accountId) { mutableIntStateOf(0) }
@@ -153,6 +155,15 @@ fun BookingScreen(
     }
 
     val scrollState = rememberScrollState()
+    val patientInitials = patientName.trim().split(Regex("\\s+"))
+        .filter(String::isNotBlank)
+        .let { words ->
+            if (words.isEmpty()) {
+                ""
+            } else {
+                "${words.first().first()}${words.last().first()}"
+            }
+        }
 
     Column(
         modifier = Modifier
@@ -339,6 +350,19 @@ fun BookingScreen(
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEAEDFF)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(patientInitials, color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                            Column {
+                                Text(patientName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                                Text("Bản thân • Đã liên kết BHYT (DN401...)", fontSize = 11.sp, color = Color(0xFF006A61))
                             }
                         }
                         Column {
@@ -716,4 +740,30 @@ fun BookingScreenPreview() {
     MedCareTheme {
         BookingScreen()
     }
+    BookingScreen(patientName = "Nguyễn Minh An")
+}
+
+@Preview(showBackground = true)
+@Composable
+fun DoctorCardPreview() {
+    DoctorCard(
+        name = "BS. CKI Nguyễn Văn Quang",
+        specialty = "Khoa Nội Hô hấp • 15 năm kinh nghiệm",
+        rating = "4.9 (348)",
+        badge = "Ưu tiên chọn",
+        insurance = "Áp dụng BHYT",
+        price = "150.000đ",
+        selected = true
+    )
+}
+
+@Preview(showBackground = true)
+@Composable
+fun ExamTypeButtonPreview() {
+    ExamTypeButton(
+        title = "Theo Bác sĩ",
+        icon = Icons.Default.MedicalServices,
+        selected = true,
+        onClick = {}
+    )
 }

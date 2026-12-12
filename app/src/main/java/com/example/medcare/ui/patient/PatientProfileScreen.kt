@@ -74,6 +74,8 @@ data class PatientProfileData(
 fun PatientProfileScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    patientName: String,
+    medicalRecordCode: String,
     onProfileClick: () -> Unit = {},
     onLogout: () -> Unit = {},
     onHelpClick: (() -> Unit)? = null
@@ -156,6 +158,53 @@ fun PatientProfileScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text("Cá nhân", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                Text("Quản lý tài khoản và thông tin sức khỏe", fontSize = 13.sp, color = Color(0xFF3F4850))
+            }
+
+            // Patient Profile Card
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE2E2EC)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color(0xFF006194))
+                        }
+                        Column {
+                            Text(patientName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
+                            Text("Mã BN: $medicalRecordCode", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
+                        }
+                    }
+
+                    Button(
+                        onClick = { },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Chỉnh sửa thông tin cá nhân", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
+                }
             }
 
             MedCareStateContent(
@@ -209,6 +258,13 @@ fun PatientProfileScreen(
                                     )
                                 }
                             }
+                            Text("THẺ KHÁM CHỮA BỆNH", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.CreditCard, contentDescription = null, tint = Color.White)
+                        }
+
+                        Column {
+                            Text(patientName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text(medicalRecordCode, color = Color(0xFFCCE5FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
 
                         MedCareTonalButton(
@@ -443,6 +499,9 @@ fun PatientProfileScreen(
 @Composable
 fun PatientProfileScreenPreview() {
     MedCareTheme {
-        PatientProfileScreen()
+        PatientProfileScreen(
+            patientName = "Nguyễn Minh An",
+            medicalRecordCode = "MR-DEMO-001"
+        )
     }
 }
