@@ -123,6 +123,9 @@ class MedCareDatabase private constructor(
                 appointment_time TEXT NOT NULL,
                 status TEXT NOT NULL,
                 reason TEXT,
+                queue_number INTEGER,
+                room_name TEXT DEFAULT 'Phòng khám 204',
+                checked_in_at TEXT,
                 FOREIGN KEY(patient_id) REFERENCES patients(id)
                     ON UPDATE CASCADE ON DELETE CASCADE,
                 FOREIGN KEY(doctor_id) REFERENCES doctors(id)
@@ -262,6 +265,17 @@ class MedCareDatabase private constructor(
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
             )
+        }
+        if (oldVersion < 4) {
+            if (!hasColumn(db, "appointments", "queue_number")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN queue_number INTEGER")
+            }
+            if (!hasColumn(db, "appointments", "room_name")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN room_name TEXT DEFAULT 'Phòng khám 204'")
+            }
+            if (!hasColumn(db, "appointments", "checked_in_at")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN checked_in_at TEXT")
+            }
         }
     }
 
@@ -766,7 +780,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         @Volatile
         private var instance: MedCareDatabase? = null

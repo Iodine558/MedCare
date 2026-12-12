@@ -19,9 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -37,14 +39,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.Allergy
+import com.example.medcare.data.BookingActionResult
+import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.Encounter
 import com.example.medcare.data.LabOrderWithResult
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
+import com.example.medcare.data.QueueEntry
 import com.example.medcare.data.Prescription
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
@@ -86,14 +92,39 @@ fun DoctorExamScreen(
     var showAddNoteDialog by remember(accountId) { mutableStateOf(false) }
     var diagnosisInput by remember(accountId) { mutableStateOf("") }
     var notesInput by remember(accountId) { mutableStateOf("") }
+    var queueEntries by remember(accountId) { mutableStateOf<List<QueueEntry>>(emptyList()) }
+    var queueError by remember(accountId) { mutableStateOf<String?>(null) }
+    var queueActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var queueReloadKey by remember(accountId) { mutableIntStateOf(0) }
 
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    LaunchedEffect(accountId, queueReloadKey) {
+        queueError = null
+        try {
+            queueEntries = withContext(Dispatchers.IO) {
+                BookingCheckInRepository(context).getClinicQueueForStaff(accountId)
+            }
+        } catch (exception: Exception) {
+            queueError = exception.message ?: "Không thể tải hàng đợi khám."
+        }
+    }
 
     LaunchedEffect(accountId, selectedPatientId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(
                 DoctorExamData(
-                    patient = Patient(1L, 1L, "MR-DEMO-001", "Nguyễn Minh An", "1995-04-18", "Nữ", "0900000001", null),
+                    patient = Patient(
+                        id = 1L,
+                        accountId = 1L,
+                        medicalRecordCode = "MR-DEMO-001",
+                        fullName = "Nguyễn Minh An",
+                        dateOfBirth = "1995-04-18",
+                        gender = "Nữ",
+                        phone = "0900000001",
+                        address = null
+                    ),
                     allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
                     encounters = listOf(Encounter(1L, "ENC-DEMO-001", 1L, 1L, 1L, "2026-12-08T09:15:00", "Theo dõi sức khỏe", "Bệnh nhân mẫu")),
                     orders = emptyList(),
@@ -156,6 +187,111 @@ fun DoctorExamScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            MedCareCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Hàng đợi khám",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        IconButton(
+                            onClick = { queueReloadKey++ },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Làm mới hàng đợi")
+                        }
+                    }
+                    queueError?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    queueActionMessage?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (queueEntries.isEmpty() && queueError == null) {
+                        Text(
+                            text = "Chưa có bệnh nhân trong hàng đợi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        queueEntries.take(5).forEach { entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "#${entry.queueNumber} • ${entry.patientName}",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "${entry.appointmentCode} • ${entry.timeRange} • ${entry.roomName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = entry.status.replace('_', ' '),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                val nextStatus = if (entry.status == "DANG_KHAM") "HOAN_THANH" else "DANG_KHAM"
+                                TextButton(
+                                    enabled = accountId > 0L,
+                                    onClick = {
+                                        scope.launch {
+                                            queueActionMessage = null
+                                            try {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    BookingCheckInRepository(context).advanceQueueStatus(
+                                                        requestingAccountId = accountId,
+                                                        appointmentId = entry.appointmentId,
+                                                        nextStatus = nextStatus
+                                                    )
+                                                }
+                                                when (result) {
+                                                    is BookingActionResult.Success -> {
+                                                        queueActionMessage = result.message
+                                                        queueReloadKey++
+                                                    }
+                                                    is BookingActionResult.Error -> {
+                                                        queueActionMessage = result.message
+                                                    }
+                                                }
+                                            } catch (exception: Exception) {
+                                                queueActionMessage = exception.message
+                                                    ?: "Không thể cập nhật hàng đợi."
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(if (entry.status == "DANG_KHAM") "Hoàn tất" else "Gọi khám")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             MedCareStateContent(
                 state = uiState,
                 loadingMessage = "Đang tải bệnh án điện tử...",

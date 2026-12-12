@@ -1015,7 +1015,6 @@ class MedCareRepository(
         val index = getColumnIndexOrThrow(columnName)
         return if (isNull(index)) null else getLong(index)
     }
-}
 
     fun canManagePatients(accountId: Long): Boolean {
         return hasPermission(accountId, Permission.VIEW_PATIENT_RECORDS) ||

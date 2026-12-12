@@ -40,9 +40,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,8 +57,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.AppointmentDetails
+import com.example.medcare.data.BookingActionResult
+import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
+import com.example.medcare.data.PatientBookingItem
 import com.example.medcare.data.Prescription
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
@@ -70,12 +75,14 @@ import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class PatientHomeData(
     val patient: Patient,
     val nextAppointment: AppointmentDetails?,
-    val prescriptions: List<Prescription>
+    val prescriptions: List<Prescription>,
+    val bookings: List<PatientBookingItem> = emptyList()
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -88,15 +95,18 @@ fun PatientHomeScreen(
     onNavigateToBooking: () -> Unit = {},
     onNavigateToLabResults: () -> Unit = {},
     onOpenTelehealthChat: () -> Unit = {}
-    patientName: String,
-    medicalRecordCode: String,
-    onProfileClick: () -> Unit = {}
 ) {
     var uiState by remember(accountId) { mutableStateOf<UiState<PatientHomeData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showPrescriptionsDialog by remember(accountId) { mutableStateOf(false) }
     var showCardQrDialog by remember(accountId) { mutableStateOf(false) }
     var notificationMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var selectedBookingForQr by remember(accountId) { mutableStateOf<PatientBookingItem?>(null) }
+    var bookingActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var isCheckingIn by remember(accountId) { mutableStateOf(false) }
+    var resolvedPatientId by remember(accountId) { mutableStateOf<Long?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
@@ -116,11 +126,14 @@ fun PatientHomeScreen(
                 } else {
                     val appointments = repository.getAppointmentDetailsForPatient(patient.id, accountId)
                     val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                    val bookings = BookingCheckInRepository(context)
+                        .getPatientBookings(patient.id, accountId)
                     UiState.Success(
                         PatientHomeData(
                             patient = patient,
                             nextAppointment = appointments.firstOrNull(),
-                            prescriptions = prescriptions
+                            prescriptions = prescriptions,
+                            bookings = bookings
                         )
                     )
                 }
@@ -163,62 +176,7 @@ fun PatientHomeScreen(
                 onRetry = { reloadKey++ }
             ) { homeData ->
                 val patient = homeData.patient
-            // Patient Welcome Card
-            Card(
-                onClick = onProfileClick,
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(56.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFE2E2EC)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color(0xFF006194))
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF006A61))
-                                    .align(Alignment.BottomEnd)
-                            )
-                        }
-                        Column {
-                            Text("Xin chào,", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                            Text(patientName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                            Text("Mã BN: $medicalRecordCode", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
-                        }
-                    }
-                    Button(
-                        onClick = { },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.QrCode, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Thẻ KCB", color = Color(0xFF006194), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                    }
-                }
-            }
-
+                resolvedPatientId = patient.id
                 // Patient Welcome Card
                 MedCareCard(onClick = onProfileClick) {
                     Row(
@@ -372,6 +330,64 @@ fun PatientHomeScreen(
                     )
                 }
 
+                val activeBooking = homeData.bookings.firstOrNull {
+                    it.status !in setOf("DA_HUY", "HOAN_THANH")
+                }
+                if (activeBooking != null) {
+                    MedCareCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                MedCareSectionHeader(title = "Đặt khám & hàng đợi")
+                                MedCareStatusBadge(
+                                    text = when (activeBooking.status) {
+                                        "DA_CHECK_IN" -> "Đã check-in"
+                                        "DANG_KHAM" -> "Đang khám"
+                                        else -> "Đã xác nhận"
+                                    }
+                                )
+                            }
+                            Text(
+                                text = "${activeBooking.specialty} • ${activeBooking.doctorName}",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "${activeBooking.dateLabel} • ${activeBooking.timeRange} • ${activeBooking.roomName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (activeBooking.queueNumber != null) {
+                                Text(
+                                    text = "Số thứ tự #${activeBooking.queueNumber} • Còn ${activeBooking.aheadCount} người phía trước",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            bookingActionMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            MedCareTonalButton(
+                                text = if (activeBooking.queueNumber == null) "Mở QR check-in" else "Xem mã QR",
+                                icon = Icons.Default.QrCode,
+                                onClick = { selectedBookingForQr = activeBooking },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
                 // Quick Utilities (wraps nicely on small screens & large text)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     MedCareSectionHeader(title = "Tiện ích nhanh")
@@ -504,6 +520,73 @@ fun PatientHomeScreen(
                                         )
                                     }
                                 }
+                            }
+
+                            selectedBookingForQr?.let { booking ->
+                                AlertDialog(
+                                    onDismissRequest = {
+                                        if (!isCheckingIn) selectedBookingForQr = null
+                                    },
+                                    icon = { Icon(Icons.Default.QrCode, contentDescription = "Mã QR check-in") },
+                                    title = { Text("Check-in lịch ${booking.appointmentCode}") },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(booking.qrPayload, style = MaterialTheme.typography.bodySmall)
+                                            Text(
+                                                text = "Bản demo hiển thị mã check-in; xác nhận bên dưới sẽ mô phỏng thao tác quét tại kiosk.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            enabled = !isCheckingIn && booking.queueNumber == null,
+                                            onClick = {
+                                                scope.launch {
+                                                    isCheckingIn = true
+                                                    bookingActionMessage = null
+                                                    try {
+                                                        val patientId = resolvedPatientId
+                                                            ?: throw IllegalStateException("Không tìm thấy hồ sơ bệnh nhân.")
+                                                        val result = withContext(Dispatchers.IO) {
+                                                            BookingCheckInRepository(context).checkInWithQr(
+                                                                appointmentId = booking.appointmentId,
+                                                                patientId = patientId,
+                                                                requestingAccountId = accountId
+                                                            )
+                                                        }
+                                                        when (result) {
+                                                            is BookingActionResult.Success -> {
+                                                                bookingActionMessage = result.message
+                                                                selectedBookingForQr = null
+                                                                reloadKey++
+                                                            }
+                                                            is BookingActionResult.Error -> {
+                                                                bookingActionMessage = result.message
+                                                            }
+                                                        }
+                                                    } catch (exception: Exception) {
+                                                        bookingActionMessage = exception.message
+                                                            ?: "Không thể hoàn tất check-in. Vui lòng thử lại."
+                                                    } finally {
+                                                        isCheckingIn = false
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text(if (isCheckingIn) "Đang check-in..." else "Xác nhận check-in")
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(
+                                            enabled = !isCheckingIn,
+                                            onClick = { selectedBookingForQr = null }
+                                        ) {
+                                            Text("Đóng")
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -812,7 +895,8 @@ private fun previewPatientHomeData() = PatientHomeData(
         address = "123 Hư cấu, Quận 1, TP.HCM"
     ),
     nextAppointment = null,
-    prescriptions = emptyList()
+    prescriptions = emptyList(),
+    bookings = emptyList()
 )
 
 @Preview(showBackground = true)
@@ -821,8 +905,4 @@ fun PatientHomeScreenPreview() {
     MedCareTheme {
         PatientHomeScreen()
     }
-    PatientHomeScreen(
-        patientName = "Nguyễn Minh An",
-        medicalRecordCode = "MR-DEMO-001"
-    )
 }

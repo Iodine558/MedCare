@@ -90,7 +90,16 @@ fun DoctorPrescriptionScreen(
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(
                 DoctorPrescriptionData(
-                    patient = Patient(1L, 1L, "MR-DEMO-001", "Nguyễn Minh An", "1995-04-18", "Nữ", "0900000001", null),
+                    patient = Patient(
+                        id = 1L,
+                        accountId = 1L,
+                        medicalRecordCode = "MR-DEMO-001",
+                        fullName = "Nguyễn Minh An",
+                        dateOfBirth = "1995-04-18",
+                        gender = "Nữ",
+                        phone = "0900000001",
+                        address = null
+                    ),
                     allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
                     prescriptions = listOf(
                         Prescription(1L, "RX-DEMO-001", 1L, 1L, 1L, "Vitamin C", "500mg/ngày", "Uống sau bữa sáng")
