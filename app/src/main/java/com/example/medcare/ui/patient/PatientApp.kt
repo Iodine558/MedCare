@@ -16,9 +16,6 @@ import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.MedCareRoleScaffold
 import com.example.medcare.ui.components.PatientDestination
-import androidx.compose.ui.unit.sp
-import com.example.medcare.data.Patient
-
 import com.example.medcare.ui.theme.MedCareTheme
 
 @Composable
@@ -38,24 +35,6 @@ fun PatientApp(
     var openAiChatSignal by remember(account.accountId) {
         mutableStateOf(0)
     }
-    patient: Patient?,
-    onLogout: () -> Unit = {}
-) {
-    if (patient == null) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text("Không tìm thấy hồ sơ bệnh nhân cho tài khoản này.")
-            Button(onClick = onLogout, modifier = Modifier.padding(top = 16.dp)) {
-                Text("Đăng xuất")
-            }
-        }
-        return
-    }
-
-    var selectedTab by remember { mutableStateOf(0) } // 0: Home, 1: Lab, 2: Booking, 3: Profile
 
     BackHandler(enabled = showHelpScreen || selectedDestination != PatientDestination.HOME) {
         if (showHelpScreen) {
@@ -73,31 +52,6 @@ fun PatientApp(
         )
         return
     }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .padding(innerPadding)
-                .statusBarsPadding()
-        ) {
-            val navigateToProfile = { selectedTab = 3 }
-            when (selectedTab) {
-                0 -> PatientHomeScreen(
-                    patientName = patient.fullName,
-                    medicalRecordCode = patient.medicalRecordCode,
-                    onProfileClick = navigateToProfile
-                )
-                1 -> LabResultsScreen(onProfileClick = navigateToProfile)
-                2 -> BookingScreen(
-                    patientName = patient.fullName,
-                    onProfileClick = navigateToProfile
-                )
-                3 -> PatientProfileScreen(
-                    patientName = patient.fullName,
-                    medicalRecordCode = patient.medicalRecordCode,
-                    onProfileClick = navigateToProfile,
-                    onLogout = onLogout
-                )
-            }
 
     MedCareRoleScaffold(
         destinations = PatientDestination.entries,
@@ -154,17 +108,6 @@ fun PatientApp(
 @Composable
 fun PatientAppPreview() {
     MedCareTheme {
-        PatientApp(
-            patient = Patient(
-                id = 1,
-                accountId = 1,
-                medicalRecordCode = "MR-DEMO-001",
-                fullName = "Nguyễn Minh An",
-                dateOfBirth = "1995-04-18",
-                gender = "Nữ",
-                phone = "0900000001",
-                address = "123 Hư cấu, Quận 1, TP.HCM"
-            )
-        )
+        PatientApp()
     }
 }
