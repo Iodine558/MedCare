@@ -1,81 +1,105 @@
 package com.example.medcare.data
 
 import android.content.Context
-import java.security.MessageDigest
+import android.content.SharedPreferences
 
 class AuthSessionManager(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun create(account: AuthenticatedAccount, nowMillis: Long = System.currentTimeMillis()) {
-        preferences.edit()
+    private val prefs: SharedPreferences = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun create(
+        account: AuthenticatedAccount,
+        accessToken: String? = null,
+        isDemo: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        prefs.edit()
             .putLong(KEY_ACCOUNT_ID, account.accountId)
-            .putString(KEY_ROLE, account.role.code)
+            .putString(KEY_ROLE_CODE, account.role.code)
+            .putString(KEY_ACCESS_TOKEN, accessToken.orEmpty())
+            .putBoolean(KEY_IS_DEMO, isDemo)
             .putLong(KEY_EXPIRES_AT, nowMillis + SESSION_DURATION_MILLIS)
             .apply()
     }
 
     fun restore(nowMillis: Long = System.currentTimeMillis()): AuthenticatedAccount? {
-        val accountId = preferences.getLong(KEY_ACCOUNT_ID, -1L)
-        val roleCode = preferences.getString(KEY_ROLE, null)
-        val expiresAt = preferences.getLong(KEY_EXPIRES_AT, 0L)
-        if (accountId < 0L || expiresAt <= nowMillis) {
+        val accountId = prefs.getLong(KEY_ACCOUNT_ID, -1L)
+        val roleCode = prefs.getString(KEY_ROLE_CODE, null) ?: return null
+        val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
+
+        if (accountId <= 0L || nowMillis >= expiresAt) {
             revoke()
             return null
         }
-        val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: return null
-        return AuthenticatedAccount(accountId, role)
+
+        val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: run {
+            revoke()
+            return null
+        }
+
+        return AuthenticatedAccount(accountId = accountId, role = role)
     }
 
+    fun getAccessToken(nowMillis: Long = System.currentTimeMillis()): String? {
+        if (restore(nowMillis) == null) return null
+        return prefs.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun isDemoSession(): Boolean = prefs.getBoolean(KEY_IS_DEMO, false)
+
     fun revoke() {
-        preferences.edit()
+        prefs.edit()
             .remove(KEY_ACCOUNT_ID)
-            .remove(KEY_ROLE)
+            .remove(KEY_ROLE_CODE)
+            .remove(KEY_ACCESS_TOKEN)
+            .remove(KEY_IS_DEMO)
             .remove(KEY_EXPIRES_AT)
             .apply()
     }
 
     fun isLocked(identifier: String, nowMillis: Long = System.currentTimeMillis()): Long? {
-        val key = hashIdentifier(identifier)
-        val lockUntil = preferences.getLong("${KEY_LOCK_PREFIX}$key", 0L)
-        return if (lockUntil > nowMillis) lockUntil else null
+        val key = identifier.trim().lowercase()
+        val lockedUntil = prefs.getLong(lockUntilKey(key), 0L)
+        return if (lockedUntil > nowMillis) {
+            lockedUntil
+        } else {
+            if (lockedUntil > 0L) clearFailedAttempts(identifier)
+            null
+        }
     }
 
     fun registerFailedAttempt(identifier: String, nowMillis: Long = System.currentTimeMillis()) {
-        val key = hashIdentifier(identifier)
-        val attemptsKey = "${KEY_ATTEMPTS_PREFIX}$key"
-        val attempts = preferences.getInt(attemptsKey, 0) + 1
-        preferences.edit().apply {
-            putInt(attemptsKey, attempts)
-            if (attempts >= MAX_FAILED_ATTEMPTS) {
-                putLong("${KEY_LOCK_PREFIX}$key", nowMillis + LOCK_DURATION_MILLIS)
-                remove(attemptsKey)
-            }
-        }.apply()
+        val key = identifier.trim().lowercase()
+        val attempts = prefs.getInt(attemptsKey(key), 0) + 1
+        val editor = prefs.edit().putInt(attemptsKey(key), attempts)
+        if (attempts >= MAX_FAILED_ATTEMPTS) {
+            editor.putLong(lockUntilKey(key), nowMillis + LOCK_DURATION_MILLIS)
+        }
+        editor.apply()
     }
 
     fun clearFailedAttempts(identifier: String) {
-        val key = hashIdentifier(identifier)
-        preferences.edit()
-            .remove("${KEY_ATTEMPTS_PREFIX}$key")
-            .remove("${KEY_LOCK_PREFIX}$key")
+        val key = identifier.trim().lowercase()
+        prefs.edit()
+            .remove(attemptsKey(key))
+            .remove(lockUntilKey(key))
             .apply()
     }
 
-    private fun hashIdentifier(identifier: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(identifier.trim().lowercase().toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+    private fun attemptsKey(id: String) = "login_attempts_$id"
+    private fun lockUntilKey(id: String) = "login_locked_until_$id"
 
     companion object {
-        const val SESSION_DURATION_MILLIS = 30 * 60 * 1000L
-        const val LOCK_DURATION_MILLIS = 15 * 60 * 1000L
-        const val MAX_FAILED_ATTEMPTS = 5
-
-        private const val PREFERENCES_NAME = "medcare_auth"
+        private const val PREFS_NAME = "medcare_auth_session"
         private const val KEY_ACCOUNT_ID = "account_id"
-        private const val KEY_ROLE = "role"
+        private const val KEY_ROLE_CODE = "role_code"
+        private const val KEY_ACCESS_TOKEN = "access_token"
+        private const val KEY_IS_DEMO = "is_demo_session"
         private const val KEY_EXPIRES_AT = "expires_at"
-        private const val KEY_ATTEMPTS_PREFIX = "failed_attempts:"
-        private const val KEY_LOCK_PREFIX = "locked_until:"
+
+        const val SESSION_DURATION_MILLIS = 30 * 60 * 1000L // 30 phút
+        private const val LOCK_DURATION_MILLIS = 5 * 60 * 1000L // Khóa 5 phút
+        private const val MAX_FAILED_ATTEMPTS = 5
     }
 }
