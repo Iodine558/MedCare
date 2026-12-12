@@ -1,0 +1,137 @@
+package com.example.medcare.data
+
+import com.example.medcare.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+
+sealed class ApiException(message: String) : IOException(message) {
+    class OfflineException(message: String = "Không có kết nối mạng.") : ApiException(message)
+    class UnauthorizedException(message: String = "Phiên đăng nhập đã hết hạn.") : ApiException(message)
+    class ServerException(val code: Int, message: String) : ApiException(message)
+}
+
+data class ApiAuthResponse(
+    val accountId: Long,
+    val role: UserRole,
+    val accessToken: String,
+    val requiresOtp: Boolean = false
+)
+
+class MedCareApiClient(
+    private val baseUrl: String = BuildConfig.MEDCARE_API_BASE_URL.trimEnd('/'),
+    private val tokenProvider: () -> String? = { null },
+    private val onUnauthorized: () -> Unit = {}
+) {
+    val isConfigured: Boolean
+        get() = baseUrl.startsWith("http://") || baseUrl.startsWith("https://")
+
+    suspend fun login(identifier: String, password: String, roleCode: String): ApiAuthResponse =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                put("identifier", identifier.trim())
+                put("password", password)
+                put("role", roleCode)
+            }
+            val response = requestJson("POST", "/auth/login", payload, requireAuth = false)
+            val data = response.optJSONObject("data") ?: response
+            val role = UserRole.entries.firstOrNull {
+                it.code.equals(data.optString("role", roleCode), ignoreCase = true)
+            } ?: UserRole.PATIENT
+            ApiAuthResponse(
+                accountId = data.getLong("account_id"),
+                role = role,
+                accessToken = data.optString("access_token", ""),
+                requiresOtp = data.optBoolean("requires_otp", role != UserRole.PATIENT)
+            )
+        }
+
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        runCatching {
+            requestJson("POST", "/auth/logout", JSONObject(), requireAuth = true)
+        }
+    }
+
+    suspend fun fetchJsonObject(path: String): JSONObject = withContext(Dispatchers.IO) {
+        requestJson("GET", path, null, requireAuth = true)
+    }
+
+    suspend fun fetchJsonArray(path: String): JSONArray = withContext(Dispatchers.IO) {
+        val obj = requestJson("GET", path, null, requireAuth = true)
+        obj.optJSONArray("items") ?: obj.optJSONArray("data") ?: JSONArray()
+    }
+
+    suspend fun postJsonObject(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        requestJson("POST", path, body, requireAuth = true)
+    }
+
+    private fun requestJson(
+        method: String,
+        path: String,
+        body: JSONObject?,
+        requireAuth: Boolean
+    ): JSONObject {
+        if (!isConfigured) {
+            throw ApiException.OfflineException("Chưa cấu hình MEDCARE_API_BASE_URL trong local.properties.")
+        }
+        val normalizedPath = if (path.startsWith("/")) path else "/$path"
+        val connection = (URL("$baseUrl$normalizedPath").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 12_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                doOutput = true
+            }
+            if (requireAuth) {
+                val token = tokenProvider()?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        onUnauthorized()
+                        throw ApiException.UnauthorizedException()
+                    }
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+        }
+
+        return try {
+            if (body != null) {
+                connection.outputStream.use { os ->
+                    os.write(body.toString().toByteArray(Charsets.UTF_8))
+                }
+            }
+            val statusCode = connection.responseCode
+            val stream = if (statusCode in 200..299) connection.inputStream else connection.errorStream
+            val rawText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+            if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                onUnauthorized()
+                throw ApiException.UnauthorizedException()
+            }
+            if (statusCode !in 200..299) {
+                val errMsg = runCatching { JSONObject(rawText).optString("message") }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Lỗi máy chủ (HTTP $statusCode)."
+                throw ApiException.ServerException(statusCode, errMsg)
+            }
+
+            if (rawText.isBlank()) JSONObject()
+            else if (rawText.trimStart().startsWith("[")) JSONObject().put("items", JSONArray(rawText))
+            else JSONObject(rawText)
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw ApiException.OfflineException("Hết thời gian kết nối tới máy chủ thử nghiệm.")
+        } catch (e: IOException) {
+            throw ApiException.OfflineException("Mất kết nối mạng hoặc không thể truy cập máy chủ.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+}

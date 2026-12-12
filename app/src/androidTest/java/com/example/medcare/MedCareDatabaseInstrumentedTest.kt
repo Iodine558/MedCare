@@ -181,6 +181,62 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
+    fun roleBasedOperationsEnforceRbacAndAuditLogs() {
+        val patientAccount = requireNotNull(
+            repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT")
+        )
+        val doctorAccount = requireNotNull(
+            repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR")
+        )
+        val adminAccount = requireNotNull(
+            repository.authenticate("QT-DEMO-001", "medcare123", "ADMIN")
+        )
+
+        // Patient & Doctor cannot access Admin endpoints
+        assertTrue(repository.getAllAccountsForAdmin(patientAccount).isEmpty())
+        assertTrue(repository.getAllAccountsForAdmin(doctorAccount).isEmpty())
+        assertTrue(repository.getAuditLogsForAdmin(patientAccount).isEmpty())
+        assertFalse(repository.setAccountActive(patientAccount, doctorAccount, false))
+
+        // Admin cannot lock own account, but can lock/unlock another account and see audit logs
+        assertFalse(repository.setAccountActive(adminAccount, adminAccount, false))
+        assertTrue(repository.setAccountActive(adminAccount, patientAccount, false))
+        assertNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        assertTrue(repository.setAccountActive(adminAccount, patientAccount, true))
+        assertNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+
+        // Patient can book appointment; Doctor can add encounter & prescription
+        val doctor = repository.getDoctorsList().first()
+        val appointment = repository.createAppointment(
+            requestingAccountId = patientAccount,
+            doctorId = doctor.id,
+            appointmentTime = "2026-12-20T09:00",
+            reason = "Khám định kỳ"
+        )
+        assertNotNull(appointment)
+
+        val patient = requireNotNull(repository.getPatientByAccountId(patientAccount))
+        val encounter = repository.addEncounterNote(
+            requestingAccountId = doctorAccount,
+            patientId = patient.id,
+            diagnosis = "Ổn định",
+            notes = "Theo dõi tiếp"
+        )
+        assertNotNull(encounter)
+
+        val rx = repository.createPrescription(
+            requestingAccountId = doctorAccount,
+            patientId = patient.id,
+            medicine = "Vitamin C 500mg",
+            dosage = "1 viên/ngày",
+            instructions = "Uống sau ăn sáng"
+        )
+        assertNotNull(rx)
+
+        val logs = repository.getAuditLogsForAdmin(adminAccount)
+        assertTrue(logs.any { it.action == "BOOK_APPOINTMENT" })
+        assertTrue(logs.any { it.action == "CREATE_PRESCRIPTION" })
+        assertTrue(logs.any { it.action == "LOCK_ACCOUNT" })
     fun searchPatientsByCodeCccdOrName() {
         val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
 

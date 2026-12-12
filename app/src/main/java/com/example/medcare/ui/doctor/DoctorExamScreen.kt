@@ -1,86 +1,154 @@
 package com.example.medcare.ui.doctor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.medcare.data.Allergy
+import com.example.medcare.data.Encounter
+import com.example.medcare.data.LabOrderWithResult
+import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.Patient
+import com.example.medcare.data.Prescription
+import com.example.medcare.ui.components.MedCareAlertBanner
+import com.example.medcare.ui.components.MedCareCard
+import com.example.medcare.ui.components.MedCareEmptyState
+import com.example.medcare.ui.components.MedCareFilterChip
+import com.example.medcare.ui.components.MedCarePrimaryButton
+import com.example.medcare.ui.components.MedCareSectionHeader
+import com.example.medcare.ui.components.MedCareStateContent
+import com.example.medcare.ui.components.MedCareStatusBadge
+import com.example.medcare.ui.components.MedCareTonalButton
+import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.ui.theme.medCareColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+data class DoctorExamData(
+    val patient: Patient,
+    val allergies: List<Allergy>,
+    val encounters: List<Encounter>,
+    val orders: List<LabOrderWithResult>,
+    val prescriptions: List<Prescription>
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DoctorExamScreen(
-    onProfileClick: () -> Unit = {}
+    accountId: Long = -1L,
+    selectedPatientId: Long? = null,
+    repository: MedCareRepository? = null,
+    onProfileClick: () -> Unit = {},
+    onNavigateToPrescription: (Long) -> Unit = {}
 ) {
-    var selectedTab by remember { mutableStateOf(0) } // 0: Lịch sử khám, 1: Dịch vụ, 2: Đơn thuốc, 3: Tóm tắt bệnh án
+    var selectedTab by remember(accountId) { mutableIntStateOf(0) } // 0: Lịch sử khám, 1: CLS, 2: Đơn thuốc
+    var uiState by remember(accountId, selectedPatientId) { mutableStateOf<UiState<DoctorExamData>>(UiState.Loading) }
+    var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var showAddNoteDialog by remember(accountId) { mutableStateOf(false) }
+    var diagnosisInput by remember(accountId) { mutableStateOf("") }
+    var notesInput by remember(accountId) { mutableStateOf("") }
+
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(accountId, selectedPatientId, reloadKey) {
+        if (repository == null || accountId < 0L) {
+            uiState = UiState.Success(
+                DoctorExamData(
+                    patient = Patient(1L, 1L, "MR-DEMO-001", "Nguyễn Minh An", "1995-04-18", "Nữ", "0900000001", null),
+                    allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
+                    encounters = listOf(Encounter(1L, "ENC-DEMO-001", 1L, 1L, 1L, "2026-12-08T09:15:00", "Theo dõi sức khỏe", "Bệnh nhân mẫu")),
+                    orders = emptyList(),
+                    prescriptions = emptyList()
+                )
+            )
+            return@LaunchedEffect
+        }
+        uiState = UiState.Loading
+        uiState = withContext(Dispatchers.IO) {
+            runCatching {
+                val targetId = selectedPatientId
+                    ?: repository.getPatientOverviewsForDoctor(accountId).firstOrNull()?.patient?.id
+                val patient = targetId?.let { repository.getPatientForRequest(accountId, it) }
+                if (patient == null) {
+                    UiState.Empty(
+                        title = "Chưa chọn bệnh nhân",
+                        message = "Vui lòng chọn bệnh nhân từ danh sách Hồ sơ BN để bắt đầu khám."
+                    )
+                } else {
+                    UiState.Success(
+                        DoctorExamData(
+                            patient = patient,
+                            allergies = repository.getAllergiesForPatient(patient.id, accountId),
+                            encounters = repository.getEncountersForPatient(patient.id, accountId),
+                            orders = repository.getLabOrdersWithResultsForPatient(patient.id, accountId),
+                            prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                        )
+                    )
+                }
+            }.getOrElse {
+                UiState.Error(
+                    title = "Không thể tải dữ liệu khám",
+                    message = "Vui lòng thử lại sau."
+                )
+            }
+        }
+    }
+
     val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(scrollState)
             .padding(bottom = 24.dp)
     ) {
-        // Top App Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("MedCare", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Color(0xFF006194))
-                        Surface(
-                            color = Color(0xFF86F2E4),
-                            shape = RoundedCornerShape(99.dp)
-                        ) {
-                            Text("Bác sĩ CKI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006F66), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                        }
-                    }
-                    Text("Khám Bệnh", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF3F4850))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFFBA1A1A))
-                }
-                Surface(
-                    onClick = onProfileClick,
-                    shape = CircleShape,
-                    color = Color(0xFF006194),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Hồ sơ cá nhân",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        MedCareTopBar(
+            roleSubtitle = "Khám Bệnh",
+            roleBadge = "Bác sĩ",
+            hasAlertNotifications = true,
+            notificationContentDescription = "Thông báo khẩn cấp",
+            onProfileClick = onProfileClick
+        )
 
         Column(
             modifier = Modifier
@@ -88,351 +156,309 @@ fun DoctorExamScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Allergy Alert Banner
-            Surface(
-                color = Color(0xFFFFDAD6),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFBA1A1A)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("LƯU Ý HỒ SƠ • Đã ghi nhận", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBA1A1A))
-                        Text("Có thông tin dị ứng", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF93000A))
-                        Text("Xem thông tin dị ứng trong hồ sơ trước khi kê đơn.", fontSize = 13.sp, color = Color(0xFF93000A).copy(alpha = 0.9f))
-                    }
-                }
-            }
+            MedCareStateContent(
+                state = uiState,
+                loadingMessage = "Đang tải bệnh án điện tử...",
+                onRetry = { reloadKey++ }
+            ) { data ->
+                val patient = data.patient
 
-            // Patient Master Profile Card
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                if (data.allergies.isNotEmpty()) {
+                    MedCareAlertBanner(
+                        icon = Icons.Default.Warning,
+                        title = "CẢNH BÁO DỊ ỨNG ĐÃ GHI NHẬN",
+                        message = data.allergies.joinToString("; ") {
+                            "${it.substance} — ${it.reaction ?: "Dị ứng"} (${it.severity})"
+                        }
+                    )
+                }
+
+                // Patient Master Card
+                MedCareCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFEAEDFF)),
-                                contentAlignment = Alignment.Center
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(52.dp)
                             ) {
-                                Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(32.dp))
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
                             }
                             Column {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Trần Văn An", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                                    Text("54T · Nam", fontSize = 13.sp, color = Color(0xFF3F4850))
-                                }
-                                Text("PID: BN-2024-0891", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF006194))
-                                Text("BHYT: GD-4-79-02-8821", fontSize = 12.sp, color = Color(0xFF3F4850))
+                                Text(
+                                    text = patient.fullName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${patient.medicalRecordCode} • ${patient.gender ?: "-"} • ${patient.dateOfBirth ?: "-"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
-                    }
 
-                    // Vital signs grid ( Thông tin đo )
-                    Surface(
-                        color = Color(0xFFF2F3FF),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            color = MaterialTheme.medCareColors.surfaceSubtle,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("THÔNG TIN ĐO (09:15)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                                Text("Đã cập nhật", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006A61))
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                VitalMiniCard(title = "Huyết áp", value = "135/85", unit = "mmHg", modifier = Modifier.weight(1f))
-                                VitalMiniCard(title = "Nhịp tim", value = "78", unit = "bpm", status = "Đã cập nhật", modifier = Modifier.weight(1f))
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                VitalMiniCard(title = "SpO2", value = "98", unit = "%", status = "Đã cập nhật", modifier = Modifier.weight(1f))
-                                VitalMiniCard(title = "Nhiệt độ", value = "36.8", unit = "°C", status = "Đã cập nhật", modifier = Modifier.weight(1f))
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                VitalMiniCard(title = "BMI", value = "23.4", unit = "68kg / 170cm", modifier = Modifier.weight(1f))
-                                VitalMiniCard(title = "Nhịp thở", value = "18", unit = "l/ph", status = "Đã cập nhật", modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-
-                    // Current Visit Info (Đợt khám hiện tại)
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE2E7FF)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Đợt khám hiện tại", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                                Surface(
-                                    color = Color(0xFF006194),
-                                    shape = RoundedCornerShape(99.dp)
-                                ) {
-                                    Text("Phòng 204 • Khám Nội", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                Column {
+                                    Text("Huyết áp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("125/80 mmHg", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Column {
+                                    Text("Nhịp tim", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("76 bpm", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Column {
+                                    Text("SpO2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("98%", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.medCareColors.success)
                                 }
                             }
-                            Text("09:30, 18/10/2024 • BS. CKI Nguyễn Văn Quang", fontSize = 12.sp, color = Color(0xFF3F4850))
-
-                            Text("LÝ DO ĐẾN KHÁM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
-                            Text("Ho khan kéo dài 1 tuần, kèm sốt nhẹ.", fontSize = 13.sp, color = Color(0xFF131B2E))
-
-                            Text("GHI CHÚ ĐỢT KHÁM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
-                            Text("Bác sĩ đang cập nhật nội dung khám.", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
                         }
                     }
                 }
-            }
 
-            // Sub-tabs: Lịch sử khám, Dịch vụ, Đơn thuốc, Tóm tắt bệnh án
-            val doctorExamTabScrollState = rememberScrollState()
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(doctorExamTabScrollState),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DoctorSubTab(title = "Lịch sử khám", selected = selectedTab == 0, onClick = { selectedTab = 0 })
-                DoctorSubTab(title = "Dịch vụ (2)", selected = selectedTab == 1, onClick = { selectedTab = 1 })
-                DoctorSubTab(title = "Đơn thuốc", selected = selectedTab == 2, onClick = { selectedTab = 2 })
-                DoctorSubTab(title = "Tóm tắt bệnh án", selected = selectedTab == 3, onClick = { selectedTab = 3 })
-            }
-
-            // Timeline history section
-            Text("Lịch sử khám bệnh", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-
-            TimelineItem(
-                date = "Hôm nay • 18/10/2024 (09:30)",
-                status = "Đang thực hiện dịch vụ",
-                title = "Khám Nội Tổng Quát - Bệnh viện Đa khoa MedCare",
-                doctor = "BS. CKI Nguyễn Văn Quang • Phòng 204",
-                services = listOf("X-Quang Ngực (Chờ chụp)", "Xét nghiệm máu (Đã lấy máu)")
-            )
-
-            TimelineItem(
-                date = "12/06/2024 (4 tháng trước)",
-                status = "Hoàn thành",
-                title = "Khám Chuyên khoa Tim Mạch & Huyết áp",
-                doctor = "BS. Trần Minh Châu • Mã hồ sơ: DT-2024-4410",
-                note = "Đã lưu nội dung khám và đơn thuốc. Xem hồ sơ để biết chi tiết."
-            )
-
-            // Quick Actions Hub
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Thao tác nhanh", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-                    Text("Phiên làm việc BS. Quang", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006A61))
+                    MedCareFilterChip(
+                        title = "Lịch sử khám",
+                        count = data.encounters.size,
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 }
+                    )
+                    MedCareFilterChip(
+                        title = "Dịch vụ CLS",
+                        count = data.orders.size,
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 }
+                    )
+                    MedCareFilterChip(
+                        title = "Đơn thuốc",
+                        count = data.prescriptions.size,
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 }
+                    )
+                }
 
-                    Button(
-                        onClick = { },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.EditNote, contentDescription = null, tint = Color(0xFF131B2E), modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("+ Cập nhật ghi chú khám", color = Color(0xFF131B2E), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    }
-
-                    Button(
-                        onClick = { },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kê đơn & Chỉ định xét nghiệm", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF86F2E4)),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Kết thúc đợt khám", color = Color(0xFF006F66), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                when (selectedTab) {
+                    0 -> {
+                        MedCareSectionHeader(title = "Lịch sử khám bệnh")
+                        if (data.encounters.isEmpty()) {
+                            MedCareEmptyState(
+                                title = "Chưa có đợt khám",
+                                message = "Thêm ghi chú đợt khám đầu tiên cho bệnh nhân này."
+                            )
+                        } else {
+                            data.encounters.forEach { enc ->
+                                MedCareCard {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = enc.time.replace("T", " "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            MedCareStatusBadge(text = enc.code)
+                                        }
+                                        Text(
+                                            text = enc.diagnosis ?: "Chưa có chẩn đoán",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (!enc.notes.isNullOrBlank()) {
+                                            Text(
+                                                text = enc.notes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E7FF)),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Chuyển viện", color = Color(0xFF3F4850), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    1 -> {
+                        MedCareSectionHeader(title = "Chỉ định & Kết quả CLS")
+                        if (data.orders.isEmpty()) {
+                            MedCareEmptyState(
+                                title = "Chưa có chỉ định CLS",
+                                message = "Chưa có phiếu xét nghiệm hoặc chụp chiếu nào."
+                            )
+                        } else {
+                            data.orders.forEach { ord ->
+                                MedCareCard {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(ord.description, style = MaterialTheme.typography.titleSmall)
+                                            MedCareStatusBadge(text = ord.orderStatus)
+                                        }
+                                        Text(
+                                            text = "Kết quả: ${ord.result?.value ?: "Đang chờ"} ${ord.result?.unit ?: ""}".trim(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        MedCareSectionHeader(title = "Đơn thuốc đã kê")
+                        if (data.prescriptions.isEmpty()) {
+                            MedCareEmptyState(
+                                title = "Chưa có đơn thuốc",
+                                message = "Nhấn 'Kê đơn thuốc' bên dưới để tạo đơn thuốc mới."
+                            )
+                        } else {
+                            data.prescriptions.forEach { rx ->
+                                MedCareCard {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${rx.medicine} (${rx.dosage ?: "-"})",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = rx.instructions ?: "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-    }
-}
 
-@Composable
-fun VitalMiniCard(title: String, value: String, unit: String, status: String? = null, modifier: Modifier = Modifier) {
-    Surface(
-        color = Color.White,
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(title, fontSize = 11.sp, color = Color(0xFF3F4850))
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                Text(unit, fontSize = 11.sp, color = Color(0xFF3F4850), modifier = Modifier.padding(bottom = 2.dp))
-            }
-            if (status != null) {
-                Text(status, fontSize = 10.sp, color = Color(0xFF006A61), fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-}
-
-@Composable
-fun DoctorSubTab(title: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) Color(0xFF006194) else Color(0xFFEAEDFF),
-        shape = RoundedCornerShape(99.dp)
-    ) {
-        Text(
-            title,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else Color(0xFF006194),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
-    }
-}
-
-@Composable
-fun TimelineItem(date: String, status: String, title: String, doctor: String, services: List<String>? = null, note: String? = null) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(date, fontSize = 11.sp, color = Color(0xFF3F4850), fontWeight = FontWeight.Medium)
-                Surface(
-                    color = Color(0xFFEAEDFF),
-                    shape = RoundedCornerShape(99.dp)
-                ) {
-                    Text(status, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                }
-            }
-
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-            Text(doctor, fontSize = 13.sp, color = Color(0xFF3F4850))
-
-            if (services != null) {
-                Surface(
-                    color = Color(0xFFF2F3FF),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                // Quick Actions
+                MedCareCard {
                     Column(
-                        modifier = Modifier.padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("DỊCH VỤ ĐƯỢC YÊU CẦU:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                        services.forEach { service ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(service.substringBefore("(").trim(), fontSize = 12.sp, color = Color(0xFF131B2E))
-                                Surface(
-                                    color = Color(0xFFE2E7FF),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(service.substringAfter("(").substringBefore(")"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                }
-                            }
-                        }
+                        Text(
+                            text = "Thao tác lâm sàng",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        MedCareTonalButton(
+                            text = "+ Cập nhật ghi chú & chẩn đoán",
+                            icon = Icons.Default.EditNote,
+                            onClick = { showAddNoteDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        MedCarePrimaryButton(
+                            text = "Kê đơn thuốc cho bệnh nhân",
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                            onClick = { onNavigateToPrescription(patient.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
-            }
 
-            if (note != null) {
-                Surface(
-                    color = Color(0xFFF2F3FF),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(note, fontSize = 13.sp, color = Color(0xFF3F4850), modifier = Modifier.padding(8.dp))
+                if (showAddNoteDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showAddNoteDialog = false },
+                        title = { Text("Thêm chẩn đoán đợt khám") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = diagnosisInput,
+                                    onValueChange = { diagnosisInput = it },
+                                    label = { Text("Chẩn đoán") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = notesInput,
+                                    onValueChange = { notesInput = it },
+                                    label = { Text("Ghi chú lâm sàng") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    if (repository != null && diagnosisInput.isNotBlank()) {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                repository.addEncounterNote(
+                                                    accountId,
+                                                    patient.id,
+                                                    diagnosisInput,
+                                                    notesInput
+                                                )
+                                            }
+                                            diagnosisInput = ""
+                                            notesInput = ""
+                                            showAddNoteDialog = false
+                                            reloadKey++
+                                        }
+                                    } else {
+                                        showAddNoteDialog = false
+                                    }
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Lưu")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { showAddNoteDialog = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Hủy")
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -442,6 +468,7 @@ fun TimelineItem(date: String, status: String, title: String, doctor: String, se
 @Preview(showBackground = true)
 @Composable
 fun DoctorExamScreenPreview() {
-    DoctorExamScreen()
+    MedCareTheme {
+        DoctorExamScreen()
+    }
 }
-

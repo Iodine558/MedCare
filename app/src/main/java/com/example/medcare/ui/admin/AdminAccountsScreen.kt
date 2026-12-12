@@ -1,87 +1,136 @@
 package com.example.medcare.ui.admin
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.medcare.data.AccountSummary
+import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.UserRole
+import com.example.medcare.ui.components.MedCareAlertBanner
+import com.example.medcare.ui.components.MedCareCard
+import com.example.medcare.ui.components.MedCareDangerButton
+import com.example.medcare.ui.components.MedCareEmptyState
+import com.example.medcare.ui.components.MedCareFilterChip
+import com.example.medcare.ui.components.MedCareModuleRegistry
+import com.example.medcare.ui.components.MedCarePrimaryButton
+import com.example.medcare.ui.components.MedCareSearchField
+import com.example.medcare.ui.components.MedCareSectionHeader
+import com.example.medcare.ui.components.MedCareStateContent
+import com.example.medcare.ui.components.MedCareStatusBadge
+import com.example.medcare.ui.components.MedCareTonalButton
+import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.ui.components.brandIcon
+import com.example.medcare.ui.components.displayBadge
+import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.ui.theme.medCareColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminAccountsScreen(
+    accountId: Long = -1L,
+    repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {}
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(0) } // 0: Tất cả, 1: Bác sĩ, 2: Bệnh nhân
+    var searchQuery by remember(accountId) { mutableStateOf("") }
+    var selectedFilter by remember(accountId) { mutableIntStateOf(0) } // 0: Tất cả, 1: Bác sĩ, 2: Bệnh nhân, 3: Quản trị
+    var uiState by remember(accountId) { mutableStateOf<UiState<List<AccountSummary>>>(UiState.Loading) }
+    var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var pendingToggleAccount by remember(accountId) { mutableStateOf<AccountSummary?>(null) }
+    var showRbacDialog by remember(accountId) { mutableStateOf(false) }
+    var feedbackMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
-    val scrollState = rememberScrollState()
+    LaunchedEffect(accountId, reloadKey) {
+        if (repository == null || accountId < 0L) {
+            uiState = UiState.Success(previewAccounts())
+            return@LaunchedEffect
+        }
+        uiState = UiState.Loading
+        uiState = withContext(Dispatchers.IO) {
+            runCatching {
+                val accounts = repository.getAllAccountsForAdmin(accountId)
+                if (accounts.isEmpty()) {
+                    UiState.Empty(
+                        title = "Chưa có tài khoản nào",
+                        message = "Không tìm thấy tài khoản trong hệ thống hoặc bạn không có quyền Quản trị."
+                    )
+                } else {
+                    UiState.Success(accounts)
+                }
+            }.getOrElse {
+                UiState.Error(
+                    title = "Không thể tải danh sách tài khoản",
+                    message = "Đã xảy ra lỗi khi truy vấn cơ sở dữ liệu quản trị."
+                )
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
-            .verticalScroll(scrollState)
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
-        // Top App Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF006194)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color.White)
-                }
-                Column {
-                    Text("MedCare", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF006194))
-                    Text("Quản Trị / Super Admin", fontWeight = FontWeight.Medium, fontSize = 11.sp, color = Color(0xFF3F4850))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.Notifications, contentDescription = "Thông báo", tint = Color(0xFFBA1A1A))
-                }
-                Surface(
-                    onClick = onProfileClick,
-                    shape = CircleShape,
-                    color = Color(0xFF006194),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Hồ sơ cá nhân",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        MedCareTopBar(
+            roleSubtitle = "Quản Trị / Super Admin",
+            brandIcon = UserRole.ADMIN.brandIcon(),
+            roleBadge = UserRole.ADMIN.displayBadge(),
+            roleBadgeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            roleBadgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            onNotificationClick = {
+                feedbackMessage = "Hệ thống phân quyền RBAC đang giám sát mọi phiên truy cập theo tài khoản."
+            },
+            onProfileClick = onProfileClick
+        )
 
         Column(
             modifier = Modifier
@@ -89,277 +138,374 @@ fun AdminAccountsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header Context & Stat Callout
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        color = Color(0xFFE2E7FF),
-                        shape = RoundedCornerShape(99.dp)
-                    ) {
-                        Text("HỆ THỐNG TUÂN THỦ BỘ Y TẾ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194), modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF006A61))
-                        )
-                        Text("142 nhân sự online", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                    }
+                    MedCareStatusBadge(
+                        text = "TUÂN THỦ RBAC & BỘ Y TẾ",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    MedCareStatusBadge(
+                        text = "Zero Trust Active",
+                        containerColor = MaterialTheme.medCareColors.successContainer,
+                        contentColor = MaterialTheme.medCareColors.onSuccessContainer
+                    )
                 }
-
-                Text("QUẢN TRỊ TÀI KHOẢN & PHÂN QUYỀN", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                Text("Kiểm soát truy cập phân tầng RBAC • 142 tài khoản nội bộ đang hoạt động", fontSize = 13.sp, color = Color(0xFF3F4850))
+                Text(
+                    text = "Quản trị Tài khoản & Phân quyền",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Text(
+                    text = "Kiểm soát truy cập theo vai trò Bệnh nhân, Bác sĩ và Quản trị (KAN-23 / KAN-25)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            // Primary Operations Buttons
-            Button(
-                onClick = { },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Icon(Icons.Default.PersonAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Cấp mới tài khoản", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (feedbackMessage != null) {
+                MedCareAlertBanner(
+                    icon = Icons.Default.Security,
+                    title = "Thông báo quản trị",
+                    message = feedbackMessage.orEmpty(),
+                    containerColor = MaterialTheme.medCareColors.infoContainer,
+                    contentColor = MaterialTheme.medCareColors.onInfoContainer,
+                    accentColor = MaterialTheme.colorScheme.primary
+                )
             }
 
-            Button(
-                onClick = { },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF86F2E4)),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Icon(Icons.Default.GridOn, contentDescription = null, tint = Color(0xFF006F66), modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Ma trận quyền", color = Color(0xFF006F66), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-
-            // Security Indices Cards
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("CHỈ SỐ AN TOÀN PHIÊN & XÁC THỰC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                        Surface(
-                            color = Color(0xFFE0F8F4),
-                            shape = RoundedCornerShape(99.dp)
-                        ) {
-                            Text("Zero Trust", color = Color(0xFF006A61), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecurityMiniMetric(title = "139", label = "Đã bật 2FA", percentage = "98%", modifier = Modifier.weight(1f))
-                        SecurityMiniMetric(title = "34", label = "Phiên đồng thời", status = "●", modifier = Modifier.weight(1f))
-                        SecurityMiniMetric(title = "03", label = "Cảnh báo bảo mật", alert = "Chú ý", modifier = Modifier.weight(1f))
-                    }
-
-                    Surface(
-                        color = Color(0xFFFFDAD6),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(16.dp))
-                                Text("3 tài khoản chưa đổi mật khẩu", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBA1A1A))
-                            }
-                            Button(
-                                onClick = { },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A)),
-                                shape = RoundedCornerShape(4.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("Xác thực ngay", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // User Search and Category Filters
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Tìm theo Tên, Email, Mã NV hoặc Khoa...", fontSize = 14.sp, color = Color(0xFF707881)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF707881)) },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = Color.White,
-                    focusedContainerColor = Color.White,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedBorderColor = Color(0xFF006194)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AdminRoleChip(title = "Tất cả (3)", selected = selectedFilter == 0, onClick = { selectedFilter = 0 })
-                AdminRoleChip(title = "Bác sĩ (1)", selected = selectedFilter == 1, onClick = { selectedFilter = 1 })
-                AdminRoleChip(title = "Bệnh nhân (2)", selected = selectedFilter == 2, onClick = { selectedFilter = 2 })
+                MedCarePrimaryButton(
+                    text = "Ma trận quyền & Module",
+                    icon = Icons.Default.GridOn,
+                    onClick = { showRbacDialog = true },
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                MedCareTonalButton(
+                    text = "Cấp tài khoản (KAN-25)",
+                    icon = Icons.Default.PersonAdd,
+                    onClick = {
+                        feedbackMessage = "Quy trình tạo tài khoản mới và phân quyền nâng cao đang được theo dõi tại KAN-25."
+                    }
+                )
             }
 
-            // User Card 1: BS. CKI Nguyễn Văn Quang
-            AdminUserCard(
-                name = "BS. CKI Nguyễn Văn Quang",
-                department = "Khoa Nội Hô hấp • NV-DOC-0102",
-                roleBadge = "DOCTOR_FULL",
-                authBadge = "2FA Bật",
-                permissions = "Phạm vi tác vụ: Khám bệnh, Xem toàn bộ EMR, Kê đơn, Chỉ định CLS",
-                lastAccess = "Truy cập: 2 phút trước (Phòng khám 202)",
-                isOnline = true
-            )
+            MedCareStateContent(
+                state = uiState,
+                loadingMessage = "Đang tải danh sách tài khoản...",
+                onRetry = { reloadKey++ }
+            ) { accounts ->
+                val activeCount = accounts.count { it.active }
+                val lockedCount = accounts.count { !it.active }
+                val doctorCount = accounts.count { it.roleCode == UserRole.DOCTOR.code }
+                val patientCount = accounts.count { it.roleCode == UserRole.PATIENT.code }
+                val adminCount = accounts.count { it.roleCode == UserRole.ADMIN.code }
 
-            // User Card 2: Patient demo
-            AdminUserCard(
-                name = "Nguyễn Minh An",
-                department = "Bệnh nhân • BN-DEMO-001",
-                roleBadge = "PATIENT",
-                authBadge = "2FA Không áp dụng",
-                permissions = "Chỉ xem hồ sơ, lịch khám và kết quả của chính mình",
-                isOnline = true
-            )
+                MedCareCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        MedCareSectionHeader(title = "Chỉ số an toàn tài khoản")
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AdminMetricTile(
+                                value = accounts.size.toString(),
+                                label = "Tổng tài khoản",
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminMetricTile(
+                                value = activeCount.toString(),
+                                label = "Đang hoạt động",
+                                isPositive = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminMetricTile(
+                                value = lockedCount.toString(),
+                                label = "Đang tạm khóa",
+                                isAlert = lockedCount > 0,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (lockedCount > 0) {
+                            MedCareAlertBanner(
+                                icon = Icons.Default.Warning,
+                                title = "Có $lockedCount tài khoản đang bị khóa",
+                                message = "Tài khoản bị khóa sẽ không thể đăng nhập cho đến khi Quản trị viên mở lại."
+                            )
+                        }
+                    }
+                }
 
-            // Least Privilege Principle Box
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFF2F3FF)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                MedCareSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Tìm theo tên, tên đăng nhập hoặc mã định danh..."
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(18.dp))
-                            Column {
-                                Text("Nguyên tắc Phân quyền Tối thiểu (Least Privilege)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                                Text("Chiếu theo Thông tư 46/2018/TT-BYT & 54/2017/TT-BYT", fontSize = 11.sp, color = Color(0xFF3F4850))
-                            }
-                        }
-                    }
+                    MedCareFilterChip(
+                        title = "Tất cả",
+                        count = accounts.size,
+                        selected = selectedFilter == 0,
+                        onClick = { selectedFilter = 0 }
+                    )
+                    MedCareFilterChip(
+                        title = "Bác sĩ",
+                        count = doctorCount,
+                        selected = selectedFilter == 1,
+                        onClick = { selectedFilter = 1 }
+                    )
+                    MedCareFilterChip(
+                        title = "Bệnh nhân",
+                        count = patientCount,
+                        selected = selectedFilter == 2,
+                        onClick = { selectedFilter = 2 }
+                    )
+                    MedCareFilterChip(
+                        title = "Quản trị",
+                        count = adminCount,
+                        selected = selectedFilter == 3,
+                        onClick = { selectedFilter = 3 }
+                    )
+                }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Dữ liệu Lâm sàng", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006A61))
-                                Text("Chỉ Bác sĩ điều trị & Điều dưỡng được gán ca trực mới có quyền đọc hồ sơ bệnh án.", fontSize = 11.sp, color = Color(0xFF3F4850))
-                            }
+                val filtered = accounts.filter { account ->
+                    val matchesRole = when (selectedFilter) {
+                        1 -> account.roleCode == UserRole.DOCTOR.code
+                        2 -> account.roleCode == UserRole.PATIENT.code
+                        3 -> account.roleCode == UserRole.ADMIN.code
+                        else -> true
+                    }
+                    val query = searchQuery.trim()
+                    val matchesQuery = query.isEmpty() ||
+                        account.displayName.contains(query, ignoreCase = true) ||
+                        account.identifier.contains(query, ignoreCase = true) ||
+                        account.username.contains(query, ignoreCase = true) ||
+                        account.roleName.contains(query, ignoreCase = true)
+                    matchesRole && matchesQuery
+                }
+
+                if (filtered.isEmpty()) {
+                    MedCareEmptyState(
+                        title = "Không tìm thấy tài khoản",
+                        message = "Không có tài khoản nào khớp với bộ lọc hoặc từ khóa tìm kiếm.",
+                        actionLabel = "Xóa bộ lọc",
+                        onAction = {
+                            searchQuery = ""
+                            selectedFilter = 0
                         }
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Hồ sơ BHYT & Viện phí", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                                Text("Chỉ tài khoản Bệnh nhân, Bác sĩ và Quản trị được phép truy cập hệ thống.", fontSize = 11.sp, color = Color(0xFF3F4850))
-                            }
-                        }
+                    )
+                } else {
+                    filtered.forEach { account ->
+                        AdminAccountCard(
+                            account = account,
+                            isCurrentSession = account.accountId == accountId,
+                            onToggleActive = { pendingToggleAccount = account },
+                            onInspectPermissions = { showRbacDialog = true }
+                        )
                     }
                 }
             }
         }
     }
+
+    val target = pendingToggleAccount
+    if (target != null) {
+        val willActivate = !target.active
+        AlertDialog(
+            onDismissRequest = { pendingToggleAccount = null },
+            title = {
+                Text(
+                    text = if (willActivate) "Mở khóa tài khoản" else "Khóa tạm thời tài khoản",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (willActivate) {
+                        "Xác nhận kích hoạt lại quyền đăng nhập cho ${target.displayName} (${target.identifier})?"
+                    } else {
+                        "Tạm khóa tài khoản ${target.displayName} (${target.identifier})? Người dùng này sẽ không thể đăng nhập cho đến khi được mở khóa."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingToggleAccount = null
+                        if (repository == null || accountId < 0L) {
+                            feedbackMessage = "Chế độ xem trước không thay đổi cơ sở dữ liệu."
+                            return@TextButton
+                        }
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                repository.setAccountActive(
+                                    requestingAccountId = accountId,
+                                    targetAccountId = target.accountId,
+                                    active = willActivate
+                                )
+                            }
+                            if (updated) {
+                                feedbackMessage = if (willActivate) {
+                                    "Đã mở khóa tài khoản ${target.identifier}."
+                                } else {
+                                    "Đã tạm khóa tài khoản ${target.identifier}."
+                                }
+                                reloadKey++
+                            } else {
+                                feedbackMessage = "Không thể thay đổi trạng thái tài khoản này (không thể tự khóa tài khoản đang đăng nhập)."
+                            }
+                        }
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = if (willActivate) "Mở khóa" else "Xác nhận khóa",
+                        color = if (willActivate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingToggleAccount = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+
+    if (showRbacDialog) {
+        AlertDialog(
+            onDismissRequest = { showRbacDialog = false },
+            title = {
+                Text(
+                    text = "Ma trận phân quyền & Tiến độ Module",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "• Bệnh nhân: Chỉ xem hồ sơ, lịch hẹn, đơn thuốc, CLS của chính mình.\n" +
+                            "• Bác sĩ: Xem hồ sơ bệnh nhân được phân công, cập nhật chẩn đoán & kê đơn.\n" +
+                            "• Quản trị: Quản lý tài khoản, khóa/mở quyền truy cập và xem Audit Log.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MedCareModuleRegistry.trackedModules.forEach { module ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "[${module.ticket}] ${module.role.displayBadge()} • ${module.status}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = module.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showRbacDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Đóng")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-fun SecurityMiniMetric(title: String, label: String, percentage: String? = null, status: String? = null, alert: String? = null, modifier: Modifier = Modifier) {
+private fun AdminMetricTile(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    isPositive: Boolean = false,
+    isAlert: Boolean = false
+) {
     Surface(
-        color = Color(0xFFF2F3FF),
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier
+        color = MaterialTheme.medCareColors.surfaceSubtle,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "$label: $value"
+        }
     ) {
         Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (alert != null) Color(0xFFBA1A1A) else Color(0xFF131B2E))
-                if (percentage != null) Text(percentage, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006A61))
-                if (alert != null) Text(alert, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBA1A1A))
-            }
-            Text(label, fontSize = 10.sp, color = Color(0xFF3F4850))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = when {
+                    isAlert -> MaterialTheme.colorScheme.error
+                    isPositive -> MaterialTheme.medCareColors.success
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AdminRoleChip(title: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) Color(0xFF006194) else Color(0xFFF2F3FF),
-        shape = RoundedCornerShape(99.dp)
-    ) {
-        Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White else Color(0xFF3F4850), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-    }
-}
-
-@Composable
-fun AdminUserCard(
-    name: String,
-    department: String,
-    roleBadge: String,
-    authBadge: String,
-    authAlert: Boolean = false,
-    permissions: String,
-    extraWarning: String? = null,
-    lastAccess: String? = null,
-    isOnline: Boolean = true
+private fun AdminAccountCard(
+    account: AccountSummary,
+    isCurrentSession: Boolean,
+    onToggleActive: () -> Unit,
+    onInspectPermissions: () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val permissionSummary = when (account.roleCode) {
+        UserRole.DOCTOR.code -> "Quyền hạn: Xem hồ sơ bệnh án, cập nhật đợt khám và kê đơn thuốc."
+        UserRole.ADMIN.code -> "Quyền hạn: Quản lý tài khoản RBAC, giám sát Audit Log và bảo mật hệ thống."
+        else -> "Quyền hạn: Chỉ xem hồ sơ sức khỏe, lịch khám và kết quả CLS của chính mình."
+    }
+
+    MedCareCard {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -367,100 +513,141 @@ fun AdminUserCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.size(40.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(modifier = Modifier.size(42.dp)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = account.displayName.take(2).uppercase(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(11.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFEAEDFF)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(name.substringBefore(" ").take(2), color = Color(0xFF006194), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
-                        if (isOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF006A61))
-                                    .align(Alignment.BottomEnd)
-                            )
-                        }
+                                .background(
+                                    if (account.active) {
+                                        MaterialTheme.medCareColors.success
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    }
+                                )
+                                .align(Alignment.BottomEnd)
+                        )
                     }
-                    Column {
-                        Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                        Text(department, fontSize = 12.sp, color = Color(0xFF3F4850))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = Color(0xFFE2E7FF),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(roleBadge, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194), modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-                            }
-                            Surface(
-                                color = if (authAlert) Color(0xFFFFE0B2) else Color(0xFF86F2E4),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(authBadge, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (authAlert) Color(0xFF825100) else Color(0xFF006F66), modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-                            }
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = account.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${account.roleName} • ${account.identifier} (@${account.username})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = null, tint = Color(0xFF3F4850))
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MedCareStatusBadge(
+                    text = account.roleCode,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                MedCareStatusBadge(
+                    text = if (account.active) "Đang hoạt động" else "Đã tạm khóa",
+                    containerColor = if (account.active) {
+                        MaterialTheme.medCareColors.successContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    contentColor = if (account.active) {
+                        MaterialTheme.medCareColors.onSuccessContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    }
+                )
+                if (isCurrentSession) {
+                    MedCareStatusBadge(
+                        text = "Phiên hiện tại",
+                        containerColor = MaterialTheme.medCareColors.infoContainer,
+                        contentColor = MaterialTheme.medCareColors.onInfoContainer
+                    )
                 }
             }
 
             Surface(
-                color = Color(0xFFF2F3FF),
-                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.medCareColors.surfaceSubtle,
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(permissions, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF131B2E))
-                    if (extraWarning != null) {
-                        Text(extraWarning, fontSize = 11.sp, color = Color(0xFFBA1A1A), fontWeight = FontWeight.Medium)
-                    }
-                    if (lastAccess != null) {
-                        Text(lastAccess, fontSize = 11.sp, color = Color(0xFF707881))
-                    }
-                }
+                Text(
+                    text = permissionSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp)
+                )
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = { },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("Khóa tạm thời", color = Color(0xFF131B2E), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                if (!isCurrentSession) {
+                    if (account.active) {
+                        MedCareDangerButton(
+                            text = "Khóa tạm thời",
+                            icon = Icons.Default.Lock,
+                            onClick = onToggleActive
+                        )
+                    } else {
+                        MedCareTonalButton(
+                            text = "Mở khóa",
+                            icon = Icons.Default.LockOpen,
+                            onClick = onToggleActive
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = { },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("Phân quyền", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                MedCarePrimaryButton(
+                    text = "Xem quyền RBAC",
+                    icon = Icons.Default.AdminPanelSettings,
+                    onClick = onInspectPermissions
+                )
             }
         }
     }
 }
 
+private fun previewAccounts() = listOf(
+    AccountSummary(1L, "minhan", "BN-DEMO-001", "PATIENT", "Bệnh nhân", "Nguyễn Minh An", true),
+    AccountSummary(2L, "giabao", "BN-DEMO-002", "PATIENT", "Bệnh nhân", "Trần Gia Bảo", true),
+    AccountSummary(3L, "bs.thuha", "BS-DEMO-001", "DOCTOR", "Bác sĩ", "BS. Lê Thu Hà", true),
+    AccountSummary(4L, "admin", "QT-DEMO-001", "ADMIN", "Quản trị", "Quản trị viên hệ thống", true)
+)
+
 @Preview(showBackground = true)
 @Composable
 fun AdminAccountsScreenPreview() {
-    AdminAccountsScreen()
+    MedCareTheme {
+        AdminAccountsScreen()
+    }
 }
-
