@@ -15,18 +15,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.medcare.data.BookingCheckInRepository
+import com.example.medcare.data.QueueEntry
 
 @Composable
 fun DoctorExamScreen(
     onProfileClick: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableStateOf(0) } // 0: Lịch sử khám, 1: Dịch vụ, 2: Đơn thuốc, 3: Tóm tắt bệnh án
+    val context = LocalContext.current
+    val repo = remember(context) { BookingCheckInRepository(context) }
+
+    var selectedTab by remember { mutableStateOf(0) }
+    var queueEntries by remember { mutableStateOf<List<QueueEntry>>(emptyList()) }
+    var queueRefreshTick by remember { mutableStateOf(0) }
     val scrollState = rememberScrollState()
+
+    LaunchedEffect(queueRefreshTick) {
+        queueEntries = repo.getClinicQueueForStaff()
+    }
 
     Column(
         modifier = Modifier
@@ -57,12 +69,12 @@ fun DoctorExamScreen(
                             Text("Bác sĩ CKI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006F66), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     }
-                    Text("Khám Bệnh", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF3F4850))
+                    Text("Khám Bệnh & Hàng đợi KAN-17", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF3F4850))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFFBA1A1A))
+                IconButton(onClick = { queueRefreshTick++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Làm mới hàng đợi", tint = Color(0xFF006194))
                 }
                 Surface(
                     onClick = onProfileClick,
@@ -88,6 +100,110 @@ fun DoctorExamScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // KAN-17 Staff Queue Monitor Card
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(18.dp))
+                            Text("Hàng đợi tiếp nhận (KAN-17)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
+                        }
+                        Surface(
+                            color = Color(0xFFEAEDFF),
+                            shape = RoundedCornerShape(99.dp)
+                        ) {
+                            Text(
+                                "${queueEntries.size} lượt chờ",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF006194),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    if (queueEntries.isEmpty()) {
+                        Text(
+                            "Chưa có bệnh nhân check-in trong hàng đợi hiện tại.",
+                            fontSize = 12.sp,
+                            color = Color(0xFF3F4850)
+                        )
+                    } else {
+                        queueEntries.take(4).forEach { entry ->
+                            Surface(
+                                color = Color(0xFFF2F3FF),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                "STT #${entry.queueNumber}",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF006194)
+                                            )
+                                            Text(
+                                                entry.patientName,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp,
+                                                color = Color(0xFF131B2E)
+                                            )
+                                        }
+                                        Text(
+                                            "${entry.appointmentCode} • ${entry.timeRange} • ${entry.roomName}",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF3F4850)
+                                        )
+                                    }
+                                    val isCalling = entry.status == "DANG_KHAM"
+                                    Button(
+                                        onClick = {
+                                            val next = if (isCalling) "HOAN_THANH" else "DANG_KHAM"
+                                            repo.advanceQueueStatus(entry.appointmentId, next)
+                                            queueRefreshTick++
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isCalling) Color(0xFF006A61) else Color(0xFF006194)
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isCalling) "Hoàn tất" else "Gọi khám",
+                                            fontSize = 11.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Allergy Alert Banner
             Surface(
                 color = Color(0xFFFFDAD6),
@@ -156,8 +272,6 @@ fun DoctorExamScreen(
                             }
                         }
                     }
-
-                    // Vital signs grid ( Thông tin đo )
                     Surface(
                         color = Color(0xFFF2F3FF),
                         shape = RoundedCornerShape(8.dp),
@@ -184,55 +298,15 @@ fun DoctorExamScreen(
                                 VitalMiniCard(title = "SpO2", value = "98", unit = "%", status = "Đã cập nhật", modifier = Modifier.weight(1f))
                                 VitalMiniCard(title = "Nhiệt độ", value = "36.8", unit = "°C", status = "Đã cập nhật", modifier = Modifier.weight(1f))
                             }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                VitalMiniCard(title = "BMI", value = "23.4", unit = "68kg / 170cm", modifier = Modifier.weight(1f))
-                                VitalMiniCard(title = "Nhịp thở", value = "18", unit = "l/ph", status = "Đã cập nhật", modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-
-                    // Current Visit Info (Đợt khám hiện tại)
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE2E7FF)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Đợt khám hiện tại", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E))
-                                Surface(
-                                    color = Color(0xFF006194),
-                                    shape = RoundedCornerShape(99.dp)
-                                ) {
-                                    Text("Phòng 204 • Khám Nội", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                                }
-                            }
-                            Text("09:30, 18/10/2024 • BS. CKI Nguyễn Văn Quang", fontSize = 12.sp, color = Color(0xFF3F4850))
-
-                            Text("LÝ DO ĐẾN KHÁM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
-                            Text("Ho khan kéo dài 1 tuần, kèm sốt nhẹ.", fontSize = 13.sp, color = Color(0xFF131B2E))
-
-                            Text("GHI CHÚ ĐỢT KHÁM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF707881))
-                            Text("Bác sĩ đang cập nhật nội dung khám.", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF006194))
                         }
                     }
                 }
             }
 
-            // Sub-tabs: Lịch sử khám, Dịch vụ, Đơn thuốc, Tóm tắt bệnh án
+            // Sub-tabs
             val doctorExamTabScrollState = rememberScrollState()
             Row(
-                modifier = Modifier
-                    .horizontalScroll(doctorExamTabScrollState),
+                modifier = Modifier.horizontalScroll(doctorExamTabScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DoctorSubTab(title = "Lịch sử khám", selected = selectedTab == 0, onClick = { selectedTab = 0 })
@@ -241,9 +315,7 @@ fun DoctorExamScreen(
                 DoctorSubTab(title = "Tóm tắt bệnh án", selected = selectedTab == 3, onClick = { selectedTab = 3 })
             }
 
-            // Timeline history section
             Text("Lịch sử khám bệnh", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
-
             TimelineItem(
                 date = "Hôm nay • 18/10/2024 (09:30)",
                 status = "Đang thực hiện dịch vụ",
@@ -251,7 +323,6 @@ fun DoctorExamScreen(
                 doctor = "BS. CKI Nguyễn Văn Quang • Phòng 204",
                 services = listOf("X-Quang Ngực (Chờ chụp)", "Xét nghiệm máu (Đã lấy máu)")
             )
-
             TimelineItem(
                 date = "12/06/2024 (4 tháng trước)",
                 status = "Hoàn thành",
@@ -275,7 +346,6 @@ fun DoctorExamScreen(
                 ) {
                     Text("Thao tác nhanh", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
                     Text("Phiên làm việc BS. Quang", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006A61))
-
                     Button(
                         onClick = { },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF)),
@@ -286,7 +356,6 @@ fun DoctorExamScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("+ Cập nhật ghi chú khám", color = Color(0xFF131B2E), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     }
-
                     Button(
                         onClick = { },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
@@ -296,25 +365,6 @@ fun DoctorExamScreen(
                         Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Kê đơn & Chỉ định xét nghiệm", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF86F2E4)),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Kết thúc đợt khám", color = Color(0xFF006F66), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE2E7FF)),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Chuyển viện", color = Color(0xFF3F4850), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
                     }
                 }
             }
@@ -392,10 +442,8 @@ fun TimelineItem(date: String, status: String, title: String, doctor: String, se
                     Text(status, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF131B2E), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                 }
             }
-
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF131B2E))
             Text(doctor, fontSize = 13.sp, color = Color(0xFF3F4850))
-
             if (services != null) {
                 Surface(
                     color = Color(0xFFF2F3FF),
@@ -425,7 +473,6 @@ fun TimelineItem(date: String, status: String, title: String, doctor: String, se
                     }
                 }
             }
-
             if (note != null) {
                 Surface(
                     color = Color(0xFFF2F3FF),
@@ -444,4 +491,3 @@ fun TimelineItem(date: String, status: String, title: String, doctor: String, se
 fun DoctorExamScreenPreview() {
     DoctorExamScreen()
 }
-

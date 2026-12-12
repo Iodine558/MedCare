@@ -1,3 +1,4 @@
+
 package com.example.medcare.ui.patient
 
 import androidx.compose.foundation.layout.*
@@ -14,7 +15,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.medcare.data.Patient
-
 import com.example.medcare.ui.theme.MedCareTheme
 
 @Composable
@@ -24,19 +24,27 @@ fun PatientApp(
 ) {
     if (patient == null) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Text("Không tìm thấy hồ sơ bệnh nhân cho tài khoản này.")
-            Button(onClick = onLogout, modifier = Modifier.padding(top = 16.dp)) {
+
+            Button(
+                onClick = onLogout,
+                modifier = Modifier.padding(top = 16.dp)
+            ) {
                 Text("Đăng xuất")
             }
         }
         return
     }
 
-    var selectedTab by remember { mutableStateOf(0) } // 0: Home, 1: Lab, 2: Booking, 3: Profile
+    var selectedTab by remember {
+        mutableStateOf(0)
+    }
 
     Scaffold(
         bottomBar = {
@@ -47,7 +55,12 @@ fun PatientApp(
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = "Trang chủ") },
+                    icon = {
+                        Icon(
+                            Icons.Default.Home,
+                            contentDescription = "Trang chủ"
+                        )
+                    },
                     label = {
                         Text(
                             text = "Trang chủ",
@@ -58,10 +71,16 @@ fun PatientApp(
                         )
                     }
                 )
+
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Science, contentDescription = "Kết quả CLS") },
+                    icon = {
+                        Icon(
+                            Icons.Default.Science,
+                            contentDescription = "Kết quả CLS"
+                        )
+                    },
                     label = {
                         Text(
                             text = "Kết quả CLS",
@@ -72,10 +91,16 @@ fun PatientApp(
                         )
                     }
                 )
+
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.CalendarToday, contentDescription = "Đặt khám") },
+                    icon = {
+                        Icon(
+                            Icons.Default.CalendarToday,
+                            contentDescription = "Đặt khám"
+                        )
+                    },
                     label = {
                         Text(
                             text = "Đặt khám",
@@ -86,10 +111,16 @@ fun PatientApp(
                         )
                     }
                 )
+
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Person, contentDescription = "Cá nhân") },
+                    icon = {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = "Cá nhân"
+                        )
+                    },
                     label = {
                         Text(
                             text = "Cá nhân",
@@ -103,23 +134,44 @@ fun PatientApp(
             }
         }
     ) { innerPadding ->
+
         Box(
             modifier = Modifier
                 .padding(innerPadding)
                 .statusBarsPadding()
         ) {
-            val navigateToProfile = { selectedTab = 3 }
+
+            val navigateToProfile = {
+                selectedTab = 3
+            }
+
             when (selectedTab) {
+
+                // Trang chủ
                 0 -> PatientHomeScreen(
                     patientName = patient.fullName,
                     medicalRecordCode = patient.medicalRecordCode,
+                    patientId = patient.id,
+                    requestingAccountId = patient.accountId,
+                    onProfileClick = navigateToProfile,
+                    onNavigateToBooking = { selectedTab = 2 }
+                )
+
+                // Kết quả cận lâm sàng
+                1 -> LabResultsScreen(
                     onProfileClick = navigateToProfile
                 )
-                1 -> LabResultsScreen(onProfileClick = navigateToProfile)
+
+                // Đặt khám
                 2 -> BookingScreen(
                     patientName = patient.fullName,
-                    onProfileClick = navigateToProfile
+                    patientId = patient.id,
+                    requestingAccountId = patient.accountId,
+                    onProfileClick = navigateToProfile,
+                    onBookingConfirmed = { selectedTab = 0 }
                 )
+
+                // Hồ sơ cá nhân
                 3 -> PatientProfileScreen(
                     patientName = patient.fullName,
                     medicalRecordCode = patient.medicalRecordCode,
@@ -128,11 +180,14 @@ fun PatientApp(
                 )
             }
 
-            // Floating AI Chatbox — always visible above all tabs
+            // Floating AI Chatbox - luôn hiển thị trên tất cả các tab
             AiChatBox(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
+                    .padding(
+                        end = 16.dp,
+                        bottom = 16.dp
+                    )
             )
         }
     }
@@ -156,4 +211,3 @@ fun PatientAppPreview() {
         )
     }
 }
-
