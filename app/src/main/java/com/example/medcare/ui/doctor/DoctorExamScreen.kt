@@ -157,10 +157,11 @@ fun DoctorExamScreen(
                         )
                     )
                 }
-            }.getOrElse {
+            }.getOrElse { exception ->
                 UiState.Error(
                     title = "Không thể tải dữ liệu khám",
-                    message = "Vui lòng thử lại sau."
+                    message = exception.message?.takeIf { it.isNotBlank() }
+                        ?: "Vui lòng thử lại sau."
                 )
             }
         }

@@ -212,8 +212,10 @@ class MedCareRepository(
 
     fun getEncountersForPatient(patientId: Long): List<Encounter> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/encounters") }
-            return arr.mapObjects { it.toEncounter() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/encounters") }
+                arr.mapObjects { it.toEncounter() }
+            }.getOrDefault(emptyList())
         }
         return queryList(
             """
@@ -267,8 +269,10 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<LabOrderWithResult> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/lab-orders") }
-            return arr.mapObjects { it.toLabOrderWithResult() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/lab-orders") }
+                arr.mapObjects { it.toLabOrderWithResult() }
+            }.getOrDefault(emptyList())
         }
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(
@@ -370,8 +374,10 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<Prescription> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/prescriptions") }
-            return arr.mapObjects { it.toPrescription() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/prescriptions") }
+                arr.mapObjects { it.toPrescription() }
+            }.getOrDefault(emptyList())
         }
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(
@@ -392,8 +398,10 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<Allergy> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/allergies") }
-            return arr.mapObjects { it.toAllergy() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/allergies") }
+                arr.mapObjects { it.toAllergy() }
+            }.getOrDefault(emptyList())
         }
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(

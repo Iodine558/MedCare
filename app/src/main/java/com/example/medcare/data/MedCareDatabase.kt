@@ -380,6 +380,7 @@ class MedCareDatabase private constructor(
         try {
             val db = writableDatabase
             db.execSQL("DELETE FROM audit_logs")
+            db.execSQL("DELETE FROM encounter_history")
             db.execSQL("DELETE FROM charges")
             db.execSQL("DELETE FROM results")
             db.execSQL("DELETE FROM orders")
