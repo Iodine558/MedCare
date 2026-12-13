@@ -136,6 +136,21 @@ data class AccountSummary(
     val active: Boolean
 )
 
+data class AccountProvisionRequest(
+    val username: String,
+    val identifier: String,
+    val password: String,
+    val role: UserRole,
+    val displayName: String,
+    val profileCode: String? = null,
+    val specialty: String? = null
+)
+
+sealed interface AccountProvisionResult {
+    data class Success(val account: AccountSummary) : AccountProvisionResult
+    data class Error(val message: String) : AccountProvisionResult
+}
+
 data class AuditLogEntry(
     val id: Long,
     val accountId: Long?,

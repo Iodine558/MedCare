@@ -1025,6 +1025,130 @@ class MedCareRepository(
         return rows > 0
     }
 
+    fun provisionAccount(
+        requestingAccountId: Long,
+        request: AccountProvisionRequest
+    ): AccountProvisionResult {
+        val username = request.username.trim()
+        val identifier = request.identifier.trim()
+        val password = request.password
+        val displayName = request.displayName.trim()
+        val profileCode = request.profileCode?.trim().orEmpty()
+        val specialty = request.specialty?.trim().orEmpty()
+
+        if (username.isBlank() || identifier.isBlank() || password.isBlank() || displayName.isBlank()) {
+            return AccountProvisionResult.Error("Vui lòng nhập đầy đủ họ tên, tên đăng nhập, mã định danh và mật khẩu.")
+        }
+        if (password.length < 8) {
+            return AccountProvisionResult.Error("Mật khẩu phải có ít nhất 8 ký tự.")
+        }
+        if (request.role == UserRole.DOCTOR && (profileCode.isBlank() || specialty.isBlank())) {
+            return AccountProvisionResult.Error("Tài khoản bác sĩ cần có mã hành nghề và chuyên khoa.")
+        }
+
+        if (useRemoteApi) {
+            return runCatching {
+                val body = JSONObject().apply {
+                    put("username", username)
+                    put("identifier", identifier)
+                    put("password", password)
+                    put("role", request.role.code)
+                    put("display_name", displayName)
+                    if (profileCode.isNotBlank()) put("profile_code", profileCode)
+                    if (specialty.isNotBlank()) put("specialty", specialty)
+                }
+                val response = runBlocking {
+                    apiClient!!.postJsonObject("/admin/accounts", body)
+                }
+                val data = response.optJSONObject("data") ?: response
+                AccountProvisionResult.Success(data.toAccountSummary())
+            }.getOrElse {
+                AccountProvisionResult.Error("Không thể cấp tài khoản trên máy chủ. Vui lòng kiểm tra dữ liệu và thử lại.")
+            }
+        }
+
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_ACCOUNTS)) {
+            return AccountProvisionResult.Error("Bạn không có quyền cấp tài khoản.")
+        }
+
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val roleId = db.rawQuery(
+                "SELECT id FROM roles WHERE code = ?",
+                arrayOf(request.role.code)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    return AccountProvisionResult.Error("Vai trò tài khoản không hợp lệ.")
+                }
+                cursor.getLong(0)
+            }
+
+            val accountId = db.insertOrThrow(
+                "accounts",
+                null,
+                ContentValues().apply {
+                    put("role_id", roleId)
+                    put("username", username)
+                    put("identifier", identifier)
+                    put("password_hash", MedCareDatabase.sha256(password))
+                    put("active", 1)
+                }
+            )
+
+            when (request.role) {
+                UserRole.PATIENT -> {
+                    val medicalRecordCode = profileCode.ifBlank { "MR-$identifier" }
+                    db.insertOrThrow(
+                        "patients",
+                        null,
+                        ContentValues().apply {
+                            put("account_id", accountId)
+                            put("medical_record_code", medicalRecordCode)
+                            put("full_name", displayName)
+                        }
+                    )
+                }
+                UserRole.DOCTOR -> {
+                    db.insertOrThrow(
+                        "doctors",
+                        null,
+                        ContentValues().apply {
+                            put("account_id", accountId)
+                            put("license_code", profileCode)
+                            put("full_name", displayName)
+                            put("specialty", specialty)
+                        }
+                    )
+                }
+                UserRole.ADMIN -> Unit
+            }
+
+            insertAuditLog(
+                accountId = requestingAccountId,
+                action = "CREATE_ACCOUNT",
+                entityType = "ACCOUNT",
+                entityId = accountId.toString(),
+                details = "Cấp tài khoản ${request.role.label}: $identifier"
+            )
+            db.setTransactionSuccessful()
+
+            val account = getAccountSummary(accountId)
+                ?: return AccountProvisionResult.Error("Đã tạo tài khoản nhưng không thể tải lại thông tin tài khoản.")
+            return AccountProvisionResult.Success(account)
+        } catch (exception: Exception) {
+            return AccountProvisionResult.Error(
+                when {
+                    exception.message?.contains("UNIQUE", ignoreCase = true) == true ->
+                        "Tên đăng nhập, mã định danh hoặc mã hồ sơ đã tồn tại."
+                    else -> "Không thể tạo tài khoản. Vui lòng kiểm tra dữ liệu và thử lại."
+                }
+            )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getAuditLogsForAdmin(requestingAccountId: Long): List<AuditLogEntry> {
         if (useRemoteApi) {
             val arr = runBlocking { apiClient!!.fetchJsonArray("/admin/audit-logs") }
