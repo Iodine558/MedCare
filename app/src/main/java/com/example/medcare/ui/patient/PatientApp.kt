@@ -93,6 +93,11 @@ fun PatientApp(
                 onProfileClick = navigateToProfile,
                 onBookingCompleted = { selectedDestination = PatientDestination.HOME }
             )
+            PatientDestination.APPOINTMENTS -> PatientAppointmentsScreen(
+                accountId = account.accountId,
+                repository = repository,
+                onProfileClick = navigateToProfile
+            )
             PatientDestination.PROFILE -> PatientProfileScreen(
                 accountId = account.accountId,
                 repository = repository,
