@@ -1,6 +1,7 @@
 package com.example.medcare.ui.patient
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,6 +79,10 @@ import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.graphics.Bitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 
 data class PatientHomeData(
     val patient: Patient,
@@ -530,10 +536,28 @@ fun PatientHomeScreen(
                                     icon = { Icon(Icons.Default.QrCode, contentDescription = "Mã QR check-in") },
                                     title = { Text("Check-in lịch ${booking.appointmentCode}") },
                                     text = {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(booking.qrPayload, style = MaterialTheme.typography.bodySmall)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            val qrBitmap = remember(booking.qrPayload) {
+                                                createQrBitmap(booking.qrPayload, sizePx = 512)
+                                            }
+                                            if (qrBitmap != null) {
+                                                Image(
+                                                    bitmap = qrBitmap.asImageBitmap(),
+                                                    contentDescription = "Mã QR check-in lịch ${booking.appointmentCode}",
+                                                    modifier = Modifier
+                                                        .size(220.dp)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "Không thể tạo mã QR.",
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                             Text(
-                                                text = "Bản demo hiển thị mã check-in; xác nhận bên dưới sẽ mô phỏng thao tác quét tại kiosk.",
+                                                text = "Dùng mã QR này tại kiosk tiếp đón để check-in.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -734,6 +758,24 @@ fun PatientHomeScreen(
             }
         )
     }
+}
+
+private fun createQrBitmap(payload: String, sizePx: Int): Bitmap? {
+    return runCatching {
+        val hints = mapOf(
+            EncodeHintType.MARGIN to 2,
+            EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M
+        )
+        val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.WHITE)
+            for (x in 0 until matrix.width) {
+                for (y in 0 until matrix.height) {
+                    if (matrix[x, y]) setPixel(x, y, android.graphics.Color.BLACK)
+                }
+            }
+        }
+    }.getOrNull()
 }
 
 @Composable
