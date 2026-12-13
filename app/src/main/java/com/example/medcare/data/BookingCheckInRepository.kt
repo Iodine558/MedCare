@@ -12,6 +12,7 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 data class BookingSlot(
     val slotId: String,
@@ -78,9 +79,10 @@ sealed class BookingActionResult<out T> {
     data class Error(val message: String, val isNetworkError: Boolean = false) : BookingActionResult<Nothing>()
 }
 
-class BookingCheckInRepository(private val context: Context) {
-
-    private val database = MedCareDatabase.getInstance(context.applicationContext)
+class BookingCheckInRepository(
+    private val context: Context,
+    private val database: MedCareDatabase = MedCareDatabase.getInstance(context.applicationContext)
+) {
     private val baseUrl: String by lazy {
         runCatching {
             val clazz = Class.forName("com.example.medcare.BuildConfig")
@@ -392,7 +394,7 @@ class BookingCheckInRepository(private val context: Context) {
                 val dateLabel = parts.getOrElse(0) { rawTime }
                 val timeRange = parts.getOrElse(1) { "08:00 - 08:30" }
 
-                val aheadCount = if (qNum != null) countAheadInQueue(qNum) else 0
+                val aheadCount = if (qNum != null) countAheadInQueue(qNum, rawTime, room) else 0
 
                 list.add(
                     PatientBookingItem(
@@ -427,41 +429,126 @@ class BookingCheckInRepository(private val context: Context) {
             return BookingActionResult.Error("Không có quyền check-in hồ sơ này.")
         }
         delay(200)
+        return checkInTransaction(
+            appointmentId = appointmentId,
+            patientId = patientId,
+            validateQrToken = null
+        )
+    }
+
+    /**
+     * Check-in từ nội dung mã QR đã quét. Nội dung QR chỉ chứa token không kèm thông tin bệnh án.
+     */
+    suspend fun checkInWithQr(
+        qrPayload: String,
+        requestingAccountId: Long? = null
+    ): BookingActionResult<PatientBookingItem> {
+        val token = qrPayload.trim().removePrefix("MEDCARE-QR|T:")
+            .takeIf { it != qrPayload.trim() }
+            ?.takeIf { it.isNotBlank() }
+            ?: return BookingActionResult.Error("Mã QR không hợp lệ.")
+
+        val now = System.currentTimeMillis()
         val db = database.writableDatabase
-
-        // Kiểm tra nếu đã check-in rồi thì trả về luôn số thứ tự cũ (chống tạo lượt khám trùng)
-        val existing = getPatientBookings(patientId).firstOrNull { it.appointmentId == appointmentId }
-            ?: return BookingActionResult.Error("Không tìm thấy lịch khám hợp lệ để check-in.")
-
-        if (existing.status == "DA_HUY") {
-            return BookingActionResult.Error("Lịch khám đã bị hủy, không thể check-in.")
+        var appointmentId: Long? = null
+        var patientId: Long? = null
+        db.rawQuery(
+            """
+            SELECT id, patient_id
+            FROM appointments
+            WHERE checkin_qr_token = ?
+              AND checkin_qr_expires_at IS NOT NULL
+              AND CAST(checkin_qr_expires_at AS INTEGER) >= ?
+            """.trimIndent(),
+            arrayOf(token, now.toString())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                appointmentId = c.getLong(0)
+                patientId = c.getLong(1)
+            }
         }
-        if (existing.queueNumber != null && existing.status in setOf("DA_CHECK_IN", "DANG_KHAM", "HOAN_THANH")) {
-            return BookingActionResult.Success(
-                data = existing,
-                message = "Lịch khám ${existing.appointmentCode} đã check-in trước đó (STT #${existing.queueNumber})."
+        val foundAppointmentId = appointmentId
+            ?: return BookingActionResult.Error("Mã QR không hợp lệ hoặc đã hết hạn.")
+        val foundPatientId = patientId
+            ?: return BookingActionResult.Error("Mã QR không hợp lệ.")
+
+        if (requestingAccountId != null &&
+            !canViewPatientRecord(requestingAccountId, foundPatientId)
+        ) {
+            return BookingActionResult.Error("Không có quyền check-in hồ sơ này.")
+        }
+
+        return checkInTransaction(
+            appointmentId = foundAppointmentId,
+            patientId = foundPatientId,
+            validateQrToken = token
+        )
+    }
+
+    private fun checkInTransaction(
+        appointmentId: Long,
+        patientId: Long,
+        validateQrToken: String?
+    ): BookingActionResult<PatientBookingItem> {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val existing = getPatientBookings(patientId)
+                .firstOrNull { it.appointmentId == appointmentId }
+                ?: return BookingActionResult.Error("Không tìm thấy lịch khám hợp lệ để check-in.")
+
+            if (validateQrToken != null) {
+                db.rawQuery(
+                    "SELECT checkin_qr_token FROM appointments WHERE id = ?",
+                    arrayOf(appointmentId.toString())
+                ).use { c ->
+                    if (!c.moveToFirst() || c.getString(0) != validateQrToken) {
+                        return BookingActionResult.Error("Mã QR không hợp lệ.")
+                    }
+                }
+            }
+
+            if (existing.status == "DA_HUY") {
+                return BookingActionResult.Error("Lịch khám đã bị hủy, không thể check-in.")
+            }
+            if (existing.queueNumber != null &&
+                existing.status in setOf("DA_CHECK_IN", "DANG_KHAM", "HOAN_THANH")
+            ) {
+                db.setTransactionSuccessful()
+                return BookingActionResult.Success(
+                    data = existing,
+                    message = "Lịch khám ${existing.appointmentCode} đã check-in trước đó (STT #${existing.queueNumber})."
+                )
+            }
+            if (existing.status !in setOf("DA_XAC_NHAN", "CHO_KHAM")) {
+                return BookingActionResult.Error("Trạng thái lịch khám không cho phép check-in.")
+            }
+
+            val nextQueueNum = getNextQueueNumberForAppointment(appointmentId)
+            val nowStr = SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.getDefault()).format(Date())
+            val rows = db.update(
+                "appointments",
+                ContentValues().apply {
+                    put("status", "DA_CHECK_IN")
+                    put("queue_number", nextQueueNum)
+                    put("checked_in_at", nowStr)
+                },
+                "id = ? AND patient_id = ? AND status IN ('DA_XAC_NHAN', 'CHO_KHAM')",
+                arrayOf(appointmentId.toString(), patientId.toString())
             )
+            if (rows != 1) {
+                return BookingActionResult.Error("Lượt khám đã được check-in hoặc trạng thái đã thay đổi.")
+            }
+
+            db.setTransactionSuccessful()
+            val updated = getPatientBookings(patientId).first { it.appointmentId == appointmentId }
+            return BookingActionResult.Success(
+                data = updated,
+                message = "Check-in QR thành công! Số thứ tự của bạn là #$nextQueueNum tại ${updated.roomName}."
+            )
+        } finally {
+            db.endTransaction()
         }
-
-        val nextQueueNum = getNextQueueNumber()
-        val nowStr = SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.getDefault()).format(Date())
-
-        db.update(
-            "appointments",
-            ContentValues().apply {
-                put("status", "DA_CHECK_IN")
-                put("queue_number", nextQueueNum)
-                put("checked_in_at", nowStr)
-            },
-            "id = ?",
-            arrayOf(appointmentId.toString())
-        )
-
-        val updated = getPatientBookings(patientId).first { it.appointmentId == appointmentId }
-        return BookingActionResult.Success(
-            data = updated,
-            message = "Check-in QR thành công! Số thứ tự của bạn là #$nextQueueNum tại ${updated.roomName}."
-        )
     }
 
     /**
@@ -495,7 +582,33 @@ class BookingCheckInRepository(private val context: Context) {
      */
     fun getClinicQueueForStaff(requestingAccountId: Long? = null): List<QueueEntry> {
         if (requestingAccountId == null || !hasStaffAccess(requestingAccountId)) return emptyList()
+        return getClinicQueueForStaff(requestingAccountId, null, null, null)
+    }
+
+    fun getClinicQueueForStaff(
+        requestingAccountId: Long,
+        dateIso: String?,
+        roomName: String?,
+        status: String?
+    ): List<QueueEntry> {
+        if (!hasStaffAccess(requestingAccountId)) return emptyList()
         val list = mutableListOf<QueueEntry>()
+        val clauses = mutableListOf(
+            "a.status IN ('DA_XAC_NHAN', 'CHO_KHAM', 'DA_CHECK_IN', 'DANG_KHAM')"
+        )
+        val args = mutableListOf<String>()
+        dateIso?.takeIf { it.isNotBlank() }?.let {
+            clauses.add("a.appointment_time LIKE ?")
+            args.add("$it%")
+        }
+        roomName?.takeIf { it.isNotBlank() }?.let {
+            clauses.add("COALESCE(a.room_name, 'Phòng khám 204') = ?")
+            args.add(it)
+        }
+        status?.takeIf { it.isNotBlank() }?.let {
+            clauses.add("a.status = ?")
+            args.add(it)
+        }
         database.readableDatabase.rawQuery(
             """
             SELECT a.id, a.appointment_code, a.queue_number, a.appointment_time, a.status,
@@ -505,17 +618,24 @@ class BookingCheckInRepository(private val context: Context) {
             FROM appointments a
             JOIN patients p ON p.id = a.patient_id
             LEFT JOIN doctors d ON d.id = a.doctor_id
-            WHERE a.status IN ('DA_XAC_NHAN', 'CHO_KHAM', 'DA_CHECK_IN', 'DANG_KHAM')
+            WHERE ${clauses.joinToString(" AND ")}
             ORDER BY CASE WHEN a.queue_number IS NULL THEN 1 ELSE 0 END,
                      a.queue_number ASC,
                      a.id ASC
             """.trimIndent(),
-            null
+            args.toTypedArray().takeIf { it.isNotEmpty() }
         ).use { c ->
             while (c.moveToNext()) {
                 val qNum = if (c.isNull(2)) 100 + list.size + 1 else c.getInt(2)
                 val rawTime = c.getString(3)
                 val timeRange = rawTime.split(" ").getOrElse(1) { rawTime }
+                val appointmentStatus = c.getString(4)
+                val queueStatus = when (appointmentStatus) {
+                    "DA_XAC_NHAN", "CHO_KHAM" -> "CHO_CHECK_IN"
+                    "DA_CHECK_IN" -> "DANG_CHO_KHAM"
+                    "DANG_KHAM" -> "DANG_KHAM"
+                    else -> appointmentStatus
+                }
                 list.add(
                     QueueEntry(
                         appointmentId = c.getLong(0),
@@ -526,7 +646,7 @@ class BookingCheckInRepository(private val context: Context) {
                         specialty = c.getString(9),
                         roomName = c.getString(6),
                         timeRange = timeRange,
-                        status = c.getString(4),
+                        status = queueStatus,
                         checkedInAt = c.getString(5)
                     )
                 )
@@ -546,25 +666,52 @@ class BookingCheckInRepository(private val context: Context) {
         if (!hasStaffAccess(requestingAccountId)) {
             return BookingActionResult.Error("Không có quyền cập nhật hàng đợi.")
         }
-        if (nextStatus !in setOf("DA_CHECK_IN", "DANG_KHAM", "HOAN_THANH")) {
+        if (nextStatus !in setOf("DA_CHECK_IN", "DANG_KHAM", "HOAN_THANH", "DA_HUY")) {
             return BookingActionResult.Error("Trạng thái hàng đợi không hợp lệ.")
         }
-        val values = ContentValues().apply {
-            put("status", nextStatus)
-            if (nextStatus == "DA_CHECK_IN" || nextStatus == "DANG_KHAM") {
-                put("checked_in_at", SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            var currentStatus: String? = null
+            db.rawQuery(
+                "SELECT status FROM appointments WHERE id = ?",
+                arrayOf(appointmentId.toString())
+            ).use { c ->
+                if (c.moveToFirst()) currentStatus = c.getString(0)
             }
-        }
-        val updatedRows = database.writableDatabase.update(
-            "appointments",
-            values,
-            "id = ? AND status IN ('CHO_KHAM', 'DA_XAC_NHAN', 'DA_CHECK_IN', 'DANG_KHAM')",
-            arrayOf(appointmentId.toString())
-        )
-        return if (updatedRows > 0) {
-            BookingActionResult.Success(Unit, "Đã cập nhật hàng đợi.")
-        } else {
-            BookingActionResult.Error("Không tìm thấy lịch khám đang chờ.")
+            val allowed = when (nextStatus) {
+                "DA_CHECK_IN" -> currentStatus in setOf("DA_XAC_NHAN", "CHO_KHAM")
+                "DANG_KHAM" -> currentStatus == "DA_CHECK_IN"
+                "HOAN_THANH" -> currentStatus == "DANG_KHAM"
+                "DA_HUY" -> currentStatus in setOf("DA_XAC_NHAN", "CHO_KHAM", "DA_CHECK_IN", "DANG_KHAM")
+                else -> false
+            }
+            if (!allowed) {
+                return BookingActionResult.Error("Chuyển trạng thái không hợp lệ.")
+            }
+
+            val values = ContentValues().apply {
+                put("status", nextStatus)
+                if (nextStatus == "DA_CHECK_IN" || nextStatus == "DANG_KHAM") {
+                    put("checked_in_at", SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+                }
+                if (nextStatus == "DA_HUY") {
+                    putNull("queue_number")
+                }
+            }
+            val updatedRows = db.update(
+                "appointments",
+                values,
+                "id = ?",
+                arrayOf(appointmentId.toString())
+            )
+            if (updatedRows != 1) {
+                return BookingActionResult.Error("Không tìm thấy lịch khám đang chờ.")
+            }
+            db.setTransactionSuccessful()
+            return BookingActionResult.Success(Unit, "Đã cập nhật hàng đợi.")
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -589,7 +736,40 @@ class BookingCheckInRepository(private val context: Context) {
         }
     }
 
-    private fun countAheadInQueue(myQueueNumber: Int): Int {
+    private fun getNextQueueNumberForAppointment(appointmentId: Long): Int {
+        val db = database.readableDatabase
+        var appointmentTime = ""
+        var roomName = "Phòng khám 204"
+        db.rawQuery(
+            "SELECT appointment_time, COALESCE(room_name, 'Phòng khám 204') FROM appointments WHERE id = ?",
+            arrayOf(appointmentId.toString())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                appointmentTime = c.getString(0)
+                roomName = c.getString(1)
+            }
+        }
+        val datePrefix = appointmentTime.substringBefore(' ')
+        db.rawQuery(
+            """
+            SELECT COALESCE(MAX(queue_number), 100)
+            FROM appointments
+            WHERE appointment_time LIKE ?
+              AND COALESCE(room_name, 'Phòng khám 204') = ?
+              AND status IN ('DA_CHECK_IN', 'DANG_KHAM')
+            """.trimIndent(),
+            arrayOf("$datePrefix%", roomName)
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) + 1 else 101
+        }
+    }
+
+    private fun countAheadInQueue(
+        myQueueNumber: Int,
+        appointmentTime: String,
+        roomName: String
+    ): Int {
+        val datePrefix = appointmentTime.substringBefore(' ')
         database.readableDatabase.rawQuery(
             """
             SELECT COUNT(*)
@@ -597,15 +777,76 @@ class BookingCheckInRepository(private val context: Context) {
             WHERE status IN ('DA_CHECK_IN', 'DANG_KHAM')
               AND queue_number IS NOT NULL
               AND queue_number < ?
+              AND appointment_time LIKE ?
+              AND COALESCE(room_name, 'Phòng khám 204') = ?
             """.trimIndent(),
-            arrayOf(myQueueNumber.toString())
+            arrayOf(myQueueNumber.toString(), "$datePrefix%", roomName)
         ).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
         }
     }
 
-    private fun buildQrPayload(appointmentCode: String, patientId: Long): String =
-        "MEDCARE-QR|APT:$appointmentCode|PID:$patientId|KAN17"
+    private fun buildQrPayload(appointmentCode: String, patientId: Long): String {
+        val db = database.writableDatabase
+        var appointmentId: Long = -1L
+        var existingToken: String? = null
+        var expiryMillis: Long? = null
+        var appointmentTime: String? = null
+
+        db.rawQuery(
+            """
+            SELECT id, checkin_qr_token, checkin_qr_expires_at, appointment_time
+            FROM appointments
+            WHERE appointment_code = ? AND patient_id = ?
+            """.trimIndent(),
+            arrayOf(appointmentCode, patientId.toString())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                appointmentId = c.getLong(0)
+                existingToken = c.getString(1)
+                expiryMillis = if (c.isNull(2)) null else c.getString(2).toLongOrNull()
+                appointmentTime = c.getString(3)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val existingExpiry = expiryMillis
+        val appointmentDateTime = appointmentTime
+        val expiresAt = when {
+            existingExpiry != null && existingExpiry > now -> existingExpiry
+            appointmentDateTime != null -> calculateQrExpiry(appointmentDateTime)
+            else -> now + 24L * 60L * 60L * 1000L
+        }
+        val token = existingToken?.takeIf { existingExpiry != null && existingExpiry > now }
+            ?: UUID.randomUUID().toString().replace("-", "")
+
+        if (appointmentId > 0L) {
+            db.update(
+                "appointments",
+                ContentValues().apply {
+                    put("checkin_qr_token", token)
+                    put("checkin_qr_expires_at", expiresAt.toString())
+                },
+                "id = ?",
+                arrayOf(appointmentId.toString())
+            )
+        }
+        return "MEDCARE-QR|T:$token"
+    }
+
+    private fun calculateQrExpiry(appointmentTime: String): Long {
+        return try {
+            val dateTime = appointmentTime.substringBefore(" ")
+            val timeRange = appointmentTime.substringAfter(" ", "")
+            val endTime = timeRange.substringAfter("-", "").trim()
+            val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            val parsed = format.parse("$dateTime $endTime")
+            parsed?.time?.coerceAtLeast(System.currentTimeMillis())
+                ?: (System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
+        } catch (_: Exception) {
+            System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+        }
+    }
 
     private fun tryFetchSlotsFromApi(doctorId: Long, dateIso: String): List<BookingSlot>? {
         if (baseUrl.isBlank()) return null
