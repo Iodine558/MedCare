@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.net.URLEncoder
 
 class MedCareRepository(
     private val database: MedCareDatabase,
@@ -1019,6 +1020,150 @@ class MedCareRepository(
         }
     }
 
+    fun getAuditLogsForAdmin(
+        requestingAccountId: Long,
+        accountId: Long? = null,
+        from: String? = null,
+        to: String? = null,
+        action: String? = null
+    ): List<AuditLogEntry> {
+        if (useRemoteApi) {
+            val params = mutableListOf<String>()
+            accountId?.let { params += "account_id=$it" }
+            from?.takeIf { it.isNotBlank() }?.let {
+                params += "from=${URLEncoder.encode(it, Charsets.UTF_8.name())}"
+            }
+            to?.takeIf { it.isNotBlank() }?.let {
+                params += "to=${URLEncoder.encode(it, Charsets.UTF_8.name())}"
+            }
+            action?.takeIf { it.isNotBlank() }?.let {
+                params += "action=${URLEncoder.encode(it, Charsets.UTF_8.name())}"
+            }
+            val path = buildString {
+                append("/admin/audit-logs")
+                if (params.isNotEmpty()) append("?").append(params.joinToString("&"))
+            }
+            val arr = runBlocking { apiClient!!.fetchJsonArray(path) }
+            return arr.mapObjects { it.toAuditLogEntry() }
+        }
+        if (!hasPermission(requestingAccountId, Permission.VIEW_AUDIT_LOG)) return emptyList()
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        accountId?.let {
+            clauses += "l.account_id = ?"
+            args += it.toString()
+        }
+        from?.takeIf { it.isNotBlank() }?.let {
+            clauses += "l.created_at >= ?"
+            args += it
+        }
+        to?.takeIf { it.isNotBlank() }?.let {
+            clauses += "l.created_at <= ?"
+            args += it
+        }
+        action?.takeIf { it.isNotBlank() }?.let {
+            clauses += "l.action LIKE ?"
+            args += "%$it%"
+        }
+        val where = if (clauses.isEmpty()) "" else "WHERE ${clauses.joinToString(" AND ")}"
+        return queryList(
+            """
+            SELECT l.id, l.account_id,
+                   COALESCE(p.full_name, d.full_name, a.identifier, 'Hệ thống') AS actor_name,
+                   l.action, l.entity_type, l.entity_id, l.details, l.created_at
+            FROM audit_logs l
+            LEFT JOIN accounts a ON a.id = l.account_id
+            LEFT JOIN patients p ON p.account_id = a.id
+            LEFT JOIN doctors d ON d.account_id = a.id
+            $where
+            ORDER BY l.id DESC
+            """.trimIndent(),
+            args.toTypedArray()
+        ) { cursor ->
+            AuditLogEntry(
+                id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                accountId = cursor.getNullableLong("account_id"),
+                actorName = cursor.getNullableString("actor_name"),
+                action = cursor.getString(cursor.getColumnIndexOrThrow("action")),
+                entityType = cursor.getString(cursor.getColumnIndexOrThrow("entity_type")),
+                entityId = cursor.getNullableString("entity_id"),
+                details = cursor.getNullableString("details"),
+                createdAt = cursor.getString(cursor.getColumnIndexOrThrow("created_at"))
+            )
+        }
+    }
+
+    fun getAccountSessionsForAdmin(
+        requestingAccountId: Long,
+        targetAccountId: Long
+    ): List<AccountSession> {
+        if (!useRemoteApi) {
+            return if (hasPermission(requestingAccountId, Permission.MANAGE_ACCOUNTS)) emptyList() else emptyList()
+        }
+        val arr = runBlocking {
+            apiClient!!.fetchJsonArray("/admin/accounts/$targetAccountId/sessions")
+        }
+        return arr.mapObjects { it.toAccountSession() }
+    }
+
+    fun revokeAccountSessionForAdmin(
+        requestingAccountId: Long,
+        targetAccountId: Long,
+        sessionId: String
+    ): Boolean {
+        if (sessionId.isBlank()) return false
+        if (!useRemoteApi) {
+            if (!hasPermission(requestingAccountId, Permission.MANAGE_ACCOUNTS)) return false
+            insertAuditLog(
+                accountId = requestingAccountId,
+                action = "REVOKE_SESSION",
+                entityType = "SESSION",
+                entityId = sessionId,
+                details = "Yêu cầu thu hồi phiên $sessionId cho tài khoản #$targetAccountId"
+            )
+            return false
+        }
+        val body = JSONObject().apply { put("confirmed", true) }
+        val response = runBlocking {
+            apiClient!!.postJsonObject(
+                "/admin/accounts/$targetAccountId/sessions/$sessionId/revoke",
+                body
+            )
+        }
+        val data = response.optJSONObject("data") ?: response
+        return data.optBoolean("revoked", false)
+    }
+
+    fun getBackupStatusForAdmin(requestingAccountId: Long): BackupStatus? {
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_ACCOUNTS)) return null
+        if (!useRemoteApi) return null
+        val obj = runBlocking { apiClient!!.fetchJsonObject("/admin/backups/status") }
+        val data = obj.optJSONObject("data") ?: obj
+        return data.toBackupStatus()
+    }
+
+    fun runBackupForAdmin(requestingAccountId: Long, confirmed: Boolean): BackupRestoreResult? {
+        if (!confirmed || !hasPermission(requestingAccountId, Permission.MANAGE_ACCOUNTS)) return null
+        if (!useRemoteApi) return null
+        val obj = runBlocking {
+            apiClient!!.postJsonObject("/admin/backups/run", JSONObject().put("confirmed", true))
+        }
+        val data = obj.optJSONObject("data") ?: obj
+        return data.toBackupRestoreResult()
+    }
+
+    fun testRestoreForAdmin(requestingAccountId: Long, confirmed: Boolean): BackupRestoreResult? {
+        if (!confirmed || !hasPermission(requestingAccountId, Permission.MANAGE_ACCOUNTS)) return null
+        if (!useRemoteApi) return null
+        val body = JSONObject().apply {
+            put("confirmed", true)
+            put("environment", "test")
+        }
+        val obj = runBlocking { apiClient!!.postJsonObject("/admin/backups/test-restore", body) }
+        val data = obj.optJSONObject("data") ?: obj
+        return data.toBackupRestoreResult()
+    }
+
     fun countActiveSeedPatients(): Int {
         database.readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM patients",
@@ -1231,6 +1376,29 @@ class MedCareRepository(
         entityId = optNullableString("entity_id"),
         details = optNullableString("details"),
         createdAt = optString("created_at", "")
+    )
+
+    private fun JSONObject.toAccountSession() = AccountSession(
+        sessionId = optString("session_id", optString("id", "")),
+        accountId = optLong("account_id", 0L),
+        deviceName = optNullableString("device_name"),
+        ipAddress = optNullableString("ip_address"),
+        createdAt = optNullableString("created_at"),
+        expiresAt = optNullableString("expires_at"),
+        active = optBoolean("active", true)
+    )
+
+    private fun JSONObject.toBackupStatus() = BackupStatus(
+        verified = optBoolean("verified", false),
+        environment = optNullableString("environment"),
+        lastBackupAt = optNullableString("last_backup_at"),
+        result = optNullableString("result")
+    )
+
+    private fun JSONObject.toBackupRestoreResult() = BackupRestoreResult(
+        success = optBoolean("success", false),
+        environment = optNullableString("environment"),
+        message = optString("message", "")
     )
 
     // --- SQLite Cursor Mappers cho Demo / Test ---
