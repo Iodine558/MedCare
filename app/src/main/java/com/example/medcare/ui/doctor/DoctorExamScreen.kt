@@ -1,11 +1,13 @@
 package com.example.medcare.ui.doctor
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -20,10 +22,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,7 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.Allergy
@@ -812,16 +821,40 @@ private fun QueueSummaryCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QueuePatientCard(
     entry: QueueEntry,
     accountId: Long,
     onAdvance: (QueueEntry, String) -> Unit
 ) {
-    val containerColor = if (entry.status == "DANG_KHAM") {
+    val isInProgress = entry.status == "DANG_KHAM"
+    val containerColor = if (isInProgress) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surface
+    }
+    val cardBorder = BorderStroke(
+        width = 1.dp,
+        color = if (isInProgress) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        }
+    )
+    val badgeContainerColor = when (entry.status) {
+        "DANG_KHAM" -> MaterialTheme.colorScheme.primary
+        "DANG_CHO_KHAM" -> MaterialTheme.colorScheme.secondaryContainer
+        "CHO_CHECK_IN" -> MaterialTheme.medCareColors.warningContainer
+        "HOAN_THANH" -> MaterialTheme.medCareColors.successContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val badgeContentColor = when (entry.status) {
+        "DANG_KHAM" -> MaterialTheme.colorScheme.onPrimary
+        "DANG_CHO_KHAM" -> MaterialTheme.colorScheme.onSecondaryContainer
+        "CHO_CHECK_IN" -> MaterialTheme.medCareColors.onWarningContainer
+        "HOAN_THANH" -> MaterialTheme.medCareColors.onSuccessContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val (actionLabel, nextStatus) = when (entry.status) {
         "CHO_CHECK_IN" -> "Check-in" to "DA_CHECK_IN"
@@ -829,34 +862,52 @@ private fun QueuePatientCard(
         "DANG_KHAM" -> "Hoàn tất" to "HOAN_THANH"
         else -> null to null
     }
+    val formattedTime = remember(entry.timeRange) { formatQueueTimeDisplay(entry.timeRange) }
+    val primaryTextColor = if (isInProgress) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val secondaryTextColor = if (isInProgress) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
-    MedCareCard(containerColor = containerColor) {
+    MedCareCard(
+        containerColor = containerColor,
+        border = cardBorder
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = if (entry.status == "DANG_KHAM") {
+                    color = if (isInProgress) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.secondaryContainer
                     },
                     shape = CircleShape,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = "Số thứ tự ${entry.queueNumber}"
+                        }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = entry.queueNumber.toString(),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (entry.status == "DANG_KHAM") {
+                            color = if (isInProgress) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -865,69 +916,156 @@ private fun QueuePatientCard(
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = entry.patientName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = entry.appointmentCode,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                MedCareStatusBadge(
-                    text = queueStatusLabel(entry.status),
-                    containerColor = when (entry.status) {
-                        "DANG_KHAM" -> MaterialTheme.colorScheme.primary
-                        "DANG_CHO_KHAM" -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = when (entry.status) {
-                        "DANG_KHAM" -> MaterialTheme.colorScheme.onPrimary
-                        "DANG_CHO_KHAM" -> MaterialTheme.colorScheme.onSecondaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MedCareStatusBadge(
+                            text = queueStatusLabel(entry.status),
+                            containerColor = badgeContainerColor,
+                            contentColor = badgeContentColor
+                        )
+                        Text(
+                            text = entry.appointmentCode,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = secondaryTextColor
+                        )
                     }
-                )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${entry.timeRange} • ${entry.roomName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = if (isInProgress) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = entry.specialty,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = formattedTime,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryTextColor
                     )
                 }
 
-                if (actionLabel != null && nextStatus != null) {
-                    TextButton(
-                        enabled = accountId > 0L,
-                        onClick = { onAdvance(entry, nextStatus) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Text(
-                            text = actionLabel,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = Icons.Default.MedicalServices,
+                            contentDescription = null,
+                            tint = secondaryTextColor,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(16.dp)
                         )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = entry.roomName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = primaryTextColor
+                            )
+                            Text(
+                                text = entry.specialty,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = secondaryTextColor
+                            )
+                        }
+                    }
+
+                    if (actionLabel != null && nextStatus != null) {
+                        Button(
+                            enabled = accountId > 0L,
+                            onClick = { onAdvance(entry, nextStatus) },
+                            shape = MaterialTheme.shapes.medium,
+                            colors = if (isInProgress) {
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .semantics {
+                                    contentDescription = "$actionLabel cho ${entry.patientName}"
+                                }
+                        ) {
+                            Text(
+                                text = actionLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private val ISO_DATE_TIME_REGEX = Regex(
+    """^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$"""
+)
+private val DATE_AND_RANGE_REGEX = Regex("""^(\d{4})-(\d{2})-(\d{2})\s+(.+)$""")
+
+private fun formatQueueTimeDisplay(rawTime: String): String {
+    val trimmed = rawTime.trim()
+    if (trimmed.isEmpty()) return "Chưa có giờ hẹn"
+
+    ISO_DATE_TIME_REGEX.matchEntire(trimmed)?.let { match ->
+        val (year, month, day, time) = match.destructured
+        return "$time • $day/$month/$year"
+    }
+
+    DATE_AND_RANGE_REGEX.matchEntire(trimmed)?.let { match ->
+        val (year, month, day, range) = match.destructured
+        return "$range • $day/$month/$year"
+    }
+
+    return trimmed
 }
 
 private fun queueStatusLabel(status: String): String = when (status) {
@@ -936,6 +1074,52 @@ private fun queueStatusLabel(status: String): String = when (status) {
     "DANG_KHAM" -> "Đang khám"
     "HOAN_THANH" -> "Hoàn thành"
     else -> status.replace('_', ' ')
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun QueuePatientCardPreview() {
+    MedCareTheme {
+        Column(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            QueuePatientCard(
+                entry = QueueEntry(
+                    appointmentId = 2L,
+                    appointmentCode = "APT-DEMO-002",
+                    queueNumber = 101,
+                    patientName = "Trần Gia Bảo",
+                    medicalRecordCode = "MR-002",
+                    specialty = "Nội tổng quát",
+                    roomName = "Phòng khám 204",
+                    timeRange = "2026-12-09T10:30:00",
+                    status = "CHO_CHECK_IN",
+                    checkedInAt = null
+                ),
+                accountId = 1L,
+                onAdvance = { _, _ -> }
+            )
+            QueuePatientCard(
+                entry = QueueEntry(
+                    appointmentId = 3L,
+                    appointmentCode = "APT-DEMO-003",
+                    queueNumber = 102,
+                    patientName = "Nguyễn Hoàng Minh Anh",
+                    medicalRecordCode = "MR-003",
+                    specialty = "Nội Hô hấp",
+                    roomName = "Phòng khám 204",
+                    timeRange = "2026-12-09 08:00 - 08:30",
+                    status = "DANG_KHAM",
+                    checkedInAt = "08:05"
+                ),
+                accountId = 1L,
+                onAdvance = { _, _ -> }
+            )
+        }
+    }
 }
 
 @Preview(showBackground = true)
