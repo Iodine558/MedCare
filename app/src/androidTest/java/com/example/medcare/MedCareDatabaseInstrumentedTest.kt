@@ -74,6 +74,16 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
+    fun doctorPatientOverviewsIncludeIdentityCardForPatientMapper() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        val overviews = repository.getPatientOverviewsForDoctor(doctorAccountId)
+
+        assertEquals(3, overviews.size)
+        assertTrue(overviews.all { it.patient.id > 0L })
+    }
+
+    @Test
     fun upgradingPatientSchemaAddsIdentityCardWithoutLosingExistingPatient() {
         database.close()
         context.deleteDatabase(TEST_DATABASE)

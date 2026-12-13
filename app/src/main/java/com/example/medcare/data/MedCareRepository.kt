@@ -536,7 +536,7 @@ class MedCareRepository(
         val patients = queryList(
             """
             SELECT id, account_id, medical_record_code, full_name,
-                   date_of_birth, gender, phone, address
+                   identity_card, date_of_birth, gender, phone, address
             FROM patients
             ORDER BY id ASC
             """.trimIndent(),
