@@ -265,47 +265,83 @@ fun PatientHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Event,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Lịch khám sắp tới",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                                 Surface(
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
                                     shape = MaterialTheme.shapes.extraLarge
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.medCareColors.bannerDarkAccent)
+                                    Text(
+                                        text = appt.appointment.code,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Thời gian khám",
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f),
+                                            style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            text = appt.appointment.time.replace("T", " • ").take(18),
+                                            text = formatAppointmentDateTime(appt.appointment.time),
                                             color = MaterialTheme.colorScheme.onPrimary,
-                                            style = MaterialTheme.typography.labelSmall
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
-                                Text(
-                                    text = appt.appointment.code,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
                             }
 
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = appt.appointment.reason ?: "Lịch khám sắp tới",
+                                    text = appt.appointment.reason?.takeIf { it.isNotBlank() }
+                                        ?: "Khám theo lịch hẹn",
                                     color = MaterialTheme.colorScheme.onPrimary,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${appt.doctorName} • ${appt.doctorSpecialty ?: "Đa khoa"}",
+                                    text = "Bác sĩ: ${appt.doctorName}",
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Chuyên khoa: ${appt.doctorSpecialty ?: "Đa khoa"}",
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -899,6 +935,19 @@ private fun AppointmentDetailRow(
             modifier = Modifier.weight(1f)
         )
     }
+}
+
+private fun formatAppointmentDateTime(value: String): String {
+    val normalized = value.replace("T", " ")
+    val parts = normalized.split(" ", limit = 2)
+    val date = parts.firstOrNull()?.split("-")?.let { dateParts ->
+        if (dateParts.size == 3) {
+            "${dateParts[2]}/${dateParts[1]}/${dateParts[0]}"
+        } else {
+            dateParts.joinToString("-")
+        }
+    } ?: normalized
+    return if (parts.size > 1) "$date • ${parts[1]}" else date
 }
 
 @Composable
