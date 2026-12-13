@@ -92,6 +92,8 @@ fun DoctorExamScreen(
     var showAddNoteDialog by remember(accountId) { mutableStateOf(false) }
     var diagnosisInput by remember(accountId) { mutableStateOf("") }
     var notesInput by remember(accountId) { mutableStateOf("") }
+    var symptomsInput by remember(accountId) { mutableStateOf("") }
+    var vitalSignsInput by remember(accountId) { mutableStateOf("") }
     var queueEntries by remember(accountId) { mutableStateOf<List<QueueEntry>>(emptyList()) }
     var queueError by remember(accountId) { mutableStateOf<String?>(null) }
     var queueActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
@@ -427,13 +429,29 @@ fun DoctorExamScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            MedCareStatusBadge(text = enc.code)
+                                            MedCareStatusBadge(
+                                                text = if (enc.status == "COMPLETED") "Hoàn tất • ${enc.code}" else "Nháp • ${enc.code}"
+                                            )
                                         }
                                         Text(
                                             text = enc.diagnosis ?: "Chưa có chẩn đoán",
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
+                                        if (!enc.symptoms.isNullOrBlank()) {
+                                            Text(
+                                                text = "Triệu chứng: ${enc.symptoms}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!enc.vitalSigns.isNullOrBlank()) {
+                                            Text(
+                                                text = "Dấu hiệu sinh tồn: ${enc.vitalSigns}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         if (!enc.notes.isNullOrBlank()) {
                                             Text(
                                                 text = enc.notes,
@@ -546,6 +564,18 @@ fun DoctorExamScreen(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
+                                    value = symptomsInput,
+                                    onValueChange = { symptomsInput = it },
+                                    label = { Text("Triệu chứng") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = vitalSignsInput,
+                                    onValueChange = { vitalSignsInput = it },
+                                    label = { Text("Dấu hiệu sinh tồn") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
                                     value = diagnosisInput,
                                     onValueChange = { diagnosisInput = it },
                                     label = { Text("Chẩn đoán") },
@@ -569,11 +599,16 @@ fun DoctorExamScreen(
                                                     accountId,
                                                     patient.id,
                                                     diagnosisInput,
-                                                    notesInput
+                                                    notesInput,
+                                                    symptomsInput,
+                                                    vitalSignsInput,
+                                                    "COMPLETED"
                                                 )
                                             }
                                             diagnosisInput = ""
                                             notesInput = ""
+                                            symptomsInput = ""
+                                            vitalSignsInput = ""
                                             showAddNoteDialog = false
                                             reloadKey++
                                         }
@@ -587,11 +622,41 @@ fun DoctorExamScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(
-                                onClick = { showAddNoteDialog = false },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text("Hủy")
+                            Column(horizontalAlignment = Alignment.End) {
+                                TextButton(
+                                    onClick = {
+                                        if (repository != null) {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    repository.addEncounterNote(
+                                                        accountId,
+                                                        patient.id,
+                                                        diagnosisInput,
+                                                        notesInput,
+                                                        symptomsInput,
+                                                        vitalSignsInput,
+                                                        "DRAFT"
+                                                    )
+                                                }
+                                                diagnosisInput = ""
+                                                notesInput = ""
+                                                symptomsInput = ""
+                                                vitalSignsInput = ""
+                                                showAddNoteDialog = false
+                                                reloadKey++
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text("Lưu nháp")
+                                }
+                                TextButton(
+                                    onClick = { showAddNoteDialog = false },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text("Hủy")
+                                }
                             }
                         }
                     )

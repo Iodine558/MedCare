@@ -146,7 +146,7 @@ class MedCareDatabaseInstrumentedTest {
         val sessionManager = AuthSessionManager(context)
         val account = AuthenticatedAccount(requireNotNull(patientAccountId), UserRole.PATIENT)
         val now = 1_000L
-        sessionManager.create(account, now)
+        sessionManager.create(account, nowMillis = now)
         assertNotNull(sessionManager.restore(now + 1_000L))
         assertNull(sessionManager.restore(now + AuthSessionManager.SESSION_DURATION_MILLIS + 1L))
     }
@@ -173,7 +173,7 @@ class MedCareDatabaseInstrumentedTest {
         val identifier = "LOCK-DEMO"
         val now = 10_000L
 
-        repeat(AuthSessionManager.MAX_FAILED_ATTEMPTS) {
+        repeat(5) {
             sessionManager.registerFailedAttempt(identifier, now)
         }
 
@@ -237,6 +237,9 @@ class MedCareDatabaseInstrumentedTest {
         assertTrue(logs.any { it.action == "BOOK_APPOINTMENT" })
         assertTrue(logs.any { it.action == "CREATE_PRESCRIPTION" })
         assertTrue(logs.any { it.action == "LOCK_ACCOUNT" })
+    }
+
+    @Test
     fun searchPatientsByCodeCccdOrName() {
         val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
 
@@ -446,6 +449,88 @@ class MedCareDatabaseInstrumentedTest {
             status = AllergyStatus.DA_XAC_NHAN_DI_UNG
         )
         assertTrue(saveResult is com.example.medcare.data.AllergyOperationResult.Error)
+    }
+
+    @Test
+    fun doctorCanSaveDraftAndCompleteEncounterWithHistory() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val patientAccountId = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        val patient = requireNotNull(repository.getPatientByAccountId(patientAccountId))
+
+        val draft = repository.addEncounterNote(
+            requestingAccountId = doctorAccountId,
+            patientId = patient.id,
+            diagnosis = "",
+            notes = "Ghi chú nháp",
+            symptoms = "Đau đầu",
+            vitalSigns = "125/80 mmHg",
+            status = "DRAFT"
+        )
+        assertNotNull(draft)
+        assertEquals("DRAFT", draft!!.status)
+        assertEquals("Đau đầu", draft.symptoms)
+
+        val completed = repository.completeEncounter(
+            requestingAccountId = doctorAccountId,
+            encounterId = draft.id,
+            patientId = patient.id,
+            diagnosis = "Theo dõi sức khỏe",
+            notes = "Hoàn tất khám",
+            symptoms = "Đau đầu",
+            vitalSigns = "125/80 mmHg"
+        )
+        assertNotNull(completed)
+        assertEquals("COMPLETED", completed!!.status)
+
+        database.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM encounter_history WHERE encounter_id = ?",
+            arrayOf(draft.id.toString())
+        ).use { cursor ->
+            cursor.moveToFirst()
+            assertEquals(2, cursor.getInt(0))
+        }
+    }
+
+    @Test
+    fun encounterAndPrescriptionRejectWrongPatientAndUnauthorizedChanges() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val patientAccountId = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        val patient = requireNotNull(repository.getPatientByAccountId(patientAccountId))
+        val encounter = requireNotNull(repository.addEncounterNote(
+            doctorAccountId,
+            patient.id,
+            "Ổn định",
+            "Khám định kỳ"
+        ))
+
+        assertNull(repository.addEncounterNote(
+            patientAccountId,
+            patient.id,
+            "Tự chẩn đoán",
+            "Không hợp lệ"
+        ))
+        assertNull(repository.addEncounterNote(
+            doctorAccountId,
+            999999L,
+            "Bệnh nhân không tồn tại",
+            "Không hợp lệ"
+        ))
+
+        val prescription = requireNotNull(repository.createPrescription(
+            doctorAccountId,
+            patient.id,
+            "Vitamin C",
+            "500mg/ngày",
+            "Sau bữa sáng"
+        ))
+        assertEquals(encounter.patientId, prescription.patientId)
+        assertNull(repository.createPrescription(
+            doctorAccountId,
+            999999L,
+            "Thuốc sai bệnh nhân",
+            "1 lần/ngày",
+            ""
+        ))
     }
 
     companion object {

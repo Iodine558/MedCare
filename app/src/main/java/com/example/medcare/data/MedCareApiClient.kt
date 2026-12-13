@@ -70,6 +70,10 @@ class MedCareApiClient(
         requestJson("POST", path, body, requireAuth = true)
     }
 
+    suspend fun putJsonObject(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        requestJson("PUT", path, body, requireAuth = true)
+    }
+
     private fun requestJson(
         method: String,
         path: String,
