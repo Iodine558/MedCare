@@ -22,9 +22,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.PeopleAlt
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.VideoCall
@@ -261,44 +265,83 @@ fun PatientHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Event,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Lịch khám sắp tới",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                                 Surface(
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
                                     shape = MaterialTheme.shapes.extraLarge
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.medCareColors.bannerDarkAccent)
+                                    Text(
+                                        text = appt.appointment.code,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Thời gian khám",
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f),
+                                            style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            text = appt.appointment.time.replace("T", " • ").take(18),
+                                            text = formatAppointmentDateTime(appt.appointment.time),
                                             color = MaterialTheme.colorScheme.onPrimary,
-                                            style = MaterialTheme.typography.labelSmall
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
-                                Text(
-                                    text = appt.appointment.code,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = appt.appointment.reason ?: "Lịch khám sắp tới",
+                                    text = appt.appointment.reason?.takeIf { it.isNotBlank() }
+                                        ?: "Khám theo lịch hẹn",
                                     color = MaterialTheme.colorScheme.onPrimary,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${appt.doctorName} • ${appt.doctorSpecialty ?: "Đa khoa"}",
+                                    text = "Bác sĩ: ${appt.doctorName}",
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Chuyên khoa: ${appt.doctorSpecialty ?: "Đa khoa"}",
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -352,7 +395,19 @@ fun PatientHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                MedCareSectionHeader(title = "Đặt khám & hàng đợi")
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Lịch khám của bạn",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Thông tin lịch hẹn và check-in",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 MedCareStatusBadge(
                                     text = when (activeBooking.status) {
                                         "DA_CHECK_IN" -> "Đã check-in"
@@ -362,20 +417,90 @@ fun PatientHomeScreen(
                                 )
                             }
                             Text(
-                                text = "${activeBooking.specialty} • ${activeBooking.doctorName}",
-                                style = MaterialTheme.typography.titleSmall
+                                text = activeBooking.specialty,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                text = "${activeBooking.dateLabel} • ${activeBooking.timeRange} • ${activeBooking.roomName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (activeBooking.queueNumber != null) {
-                                Text(
-                                    text = "Số thứ tự #${activeBooking.queueNumber} • Còn ${activeBooking.aheadCount} người phía trước",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AppointmentDetailRow(
+                                    icon = Icons.Default.Person,
+                                    label = "Bác sĩ",
+                                    value = activeBooking.doctorName
                                 )
+                                AppointmentDetailRow(
+                                    icon = Icons.Default.CalendarMonth,
+                                    label = "Ngày khám",
+                                    value = activeBooking.dateLabel
+                                )
+                                AppointmentDetailRow(
+                                    icon = Icons.Default.AccessTime,
+                                    label = "Giờ khám",
+                                    value = activeBooking.timeRange
+                                )
+                                AppointmentDetailRow(
+                                    icon = Icons.Default.LocationOn,
+                                    label = "Phòng khám",
+                                    value = activeBooking.roomName
+                                )
+                            }
+                            Surface(
+                                color = if (activeBooking.queueNumber != null) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (activeBooking.queueNumber != null) {
+                                                    Icons.Default.PeopleAlt
+                                                } else {
+                                                    Icons.Default.QrCode
+                                                },
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (activeBooking.queueNumber != null) {
+                                                "Đang ở trong hàng đợi"
+                                            } else {
+                                                "Chưa lấy số thứ tự"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (activeBooking.queueNumber != null) {
+                                                "Số ${activeBooking.queueNumber} • Còn ${activeBooking.aheadCount} người phía trước"
+                                            } else {
+                                                "Check-in để nhận số và theo dõi lượt khám"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                             bookingActionMessage?.let { message ->
                                 Text(
@@ -385,7 +510,7 @@ fun PatientHomeScreen(
                                 )
                             }
                             MedCareTonalButton(
-                                text = if (activeBooking.queueNumber == null) "Mở QR check-in" else "Xem mã QR",
+                                text = if (activeBooking.queueNumber == null) "Check-in bằng QR" else "Mở mã QR",
                                 icon = Icons.Default.QrCode,
                                 onClick = { selectedBookingForQr = activeBooking },
                                 modifier = Modifier.fillMaxWidth()
@@ -776,6 +901,53 @@ private fun createQrBitmap(payload: String, sizePx: Int): Bitmap? {
             }
         }
     }.getOrNull()
+}
+
+@Composable
+private fun AppointmentDetailRow(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(min = 74.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+private fun formatAppointmentDateTime(value: String): String {
+    val normalized = value.replace("T", " ")
+    val parts = normalized.split(" ", limit = 2)
+    val date = parts.firstOrNull()?.split("-")?.let { dateParts ->
+        if (dateParts.size == 3) {
+            "${dateParts[2]}/${dateParts[1]}/${dateParts[0]}"
+        } else {
+            dateParts.joinToString("-")
+        }
+    } ?: normalized
+    return if (parts.size > 1) "$date • ${parts[1]}" else date
 }
 
 @Composable
