@@ -25,6 +25,7 @@ MedCare is an Android application built with **Jetpack Compose** and **Material 
 - Stage only files relevant to the task, inspect the staged diff, run relevant checks, and create a descriptive commit for the change. Never include unrelated existing changes or amend/rewrite commits unless explicitly requested.
 - For GitHub actions, verify the repository and target branch before publishing. Push branches or open/update pull requests only when requested or clearly required by the task.
 - If a safe task branch or isolated commit cannot be created, stop and explain the blocker rather than committing unrelated work.
+- Branch names must never contain Jira IDs. Use feature/description, fix/description, or docs/description; Do not use Jira IDs in anything related to commit
 
 ---
 *Add custom agent instructions and constructions below:*

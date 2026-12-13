@@ -632,7 +632,7 @@ class BookingCheckInRepository(
             while (c.moveToNext()) {
                 val qNum = if (c.isNull(2)) 100 + list.size + 1 else c.getInt(2)
                 val rawTime = c.getString(3)
-                val timeRange = rawTime.split(" ").getOrElse(1) { rawTime }
+                val timeRange = rawTime.split(" ", limit = 2).getOrElse(1) { rawTime }
                 val appointmentStatus = c.getString(4)
                 val queueStatus = when (appointmentStatus) {
                     "DA_XAC_NHAN", "CHO_KHAM" -> "CHO_CHECK_IN"
