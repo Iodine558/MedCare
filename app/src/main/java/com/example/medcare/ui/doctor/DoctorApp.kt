@@ -28,15 +28,42 @@ fun DoctorApp(
     var selectedPatientId by remember(account.accountId) {
         mutableStateOf<Long?>(null)
     }
+    var examReturnDestination by remember(account.accountId) {
+        mutableStateOf(DoctorDestination.RECORDS)
+    }
 
-    BackHandler(enabled = selectedDestination != DoctorDestination.RECORDS) {
-        selectedDestination = DoctorDestination.RECORDS
+    BackHandler(
+        enabled = selectedDestination != DoctorDestination.RECORDS ||
+            selectedPatientId != null
+    ) {
+        if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
+            selectedDestination = DoctorDestination.EXAM
+        } else if (selectedDestination == DoctorDestination.EXAM && selectedPatientId != null) {
+            selectedPatientId = null
+            if (examReturnDestination != DoctorDestination.EXAM) {
+                selectedDestination = examReturnDestination
+            }
+        } else {
+            selectedPatientId = null
+            selectedDestination = DoctorDestination.RECORDS
+        }
+    }
+
+    val selectedNavigationDestination = if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
+        DoctorDestination.EXAM
+    } else {
+        selectedDestination
     }
 
     MedCareRoleScaffold(
-        destinations = DoctorDestination.entries,
-        selectedDestination = selectedDestination,
-        onSelectDestination = { selectedDestination = it },
+        destinations = DoctorDestination.entries.filterNot {
+            it == DoctorDestination.PRESCRIPTIONS
+        },
+        selectedDestination = selectedNavigationDestination,
+        onSelectDestination = {
+            selectedDestination = it
+            selectedPatientId = null
+        },
         isOnline = isOnline,
         onRetryConnection = onRetryConnection
     ) {
@@ -47,6 +74,7 @@ fun DoctorApp(
                 repository = repository,
                 onProfileClick = navigateToProfile,
                 onOpenPatientExam = { patientId ->
+                    examReturnDestination = DoctorDestination.RECORDS
                     selectedPatientId = patientId
                     selectedDestination = DoctorDestination.EXAM
                 }
@@ -56,6 +84,11 @@ fun DoctorApp(
                 selectedPatientId = selectedPatientId,
                 repository = repository,
                 onProfileClick = navigateToProfile,
+                onOpenPatientExam = { patientId ->
+                    examReturnDestination = DoctorDestination.EXAM
+                    selectedPatientId = patientId
+                },
+                onBackToQueue = { selectedPatientId = null },
                 onNavigateToPrescription = { patientId ->
                     selectedPatientId = patientId
                     selectedDestination = DoctorDestination.PRESCRIPTIONS
