@@ -63,6 +63,7 @@ data class PatientBookingItem(
 
 data class QueueEntry(
     val appointmentId: Long,
+    val patientId: Long,
     val appointmentCode: String,
     val queueNumber: Int,
     val patientName: String,
@@ -615,7 +616,7 @@ class BookingCheckInRepository(
         }
         database.readableDatabase.rawQuery(
             """
-            SELECT a.id, a.appointment_code, a.queue_number, a.appointment_time, a.status,
+            SELECT a.id, a.patient_id, a.appointment_code, a.queue_number, a.appointment_time, a.status,
                    a.checked_in_at, COALESCE(a.room_name, 'Phòng khám 204') AS room_name,
                    p.full_name, p.medical_record_code,
                    COALESCE(d.specialty, 'Nội Hô hấp') AS specialty
@@ -630,10 +631,10 @@ class BookingCheckInRepository(
             args.toTypedArray().takeIf { it.isNotEmpty() }
         ).use { c ->
             while (c.moveToNext()) {
-                val qNum = if (c.isNull(2)) 100 + list.size + 1 else c.getInt(2)
-                val rawTime = c.getString(3)
+                val qNum = if (c.isNull(3)) 100 + list.size + 1 else c.getInt(3)
+                val rawTime = c.getString(4)
                 val timeRange = rawTime.split(" ", limit = 2).getOrElse(1) { rawTime }
-                val appointmentStatus = c.getString(4)
+                val appointmentStatus = c.getString(5)
                 val queueStatus = when (appointmentStatus) {
                     "DA_XAC_NHAN", "CHO_KHAM" -> "CHO_CHECK_IN"
                     "DA_CHECK_IN" -> "DANG_CHO_KHAM"
@@ -643,15 +644,16 @@ class BookingCheckInRepository(
                 list.add(
                     QueueEntry(
                         appointmentId = c.getLong(0),
-                        appointmentCode = c.getString(1),
+                        patientId = c.getLong(1),
+                        appointmentCode = c.getString(2),
                         queueNumber = qNum,
-                        patientName = c.getString(7),
-                        medicalRecordCode = c.getString(8),
-                        specialty = c.getString(9),
-                        roomName = c.getString(6),
+                        patientName = c.getString(8),
+                        medicalRecordCode = c.getString(9),
+                        specialty = c.getString(10),
+                        roomName = c.getString(7),
                         timeRange = timeRange,
                         status = queueStatus,
-                        checkedInAt = c.getString(5)
+                        checkedInAt = c.getString(6)
                     )
                 )
             }

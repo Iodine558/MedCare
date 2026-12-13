@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.MedicalServices
@@ -96,7 +97,9 @@ fun DoctorExamScreen(
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {},
-    onNavigateToPrescription: (Long) -> Unit = {}
+    onNavigateToPrescription: (Long) -> Unit = {},
+    onOpenPatientExam: (Long) -> Unit = {},
+    onBackToQueue: () -> Unit = {}
 ) {
     var selectedTab by remember(accountId) { mutableIntStateOf(0) } // 0: Lịch sử khám, 1: CLS, 2: Đơn thuốc
     var uiState by remember(accountId, selectedPatientId) { mutableStateOf<UiState<DoctorExamData>>(UiState.Loading) }
@@ -131,6 +134,13 @@ fun DoctorExamScreen(
     }
 
     LaunchedEffect(accountId, selectedPatientId, reloadKey) {
+        if (selectedPatientId == null) {
+            uiState = UiState.Empty(
+                title = "Chọn lượt khám",
+                message = "Chọn bệnh nhân trong hàng đợi để xem phiếu khám."
+            )
+            return@LaunchedEffect
+        }
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(
                 DoctorExamData(
@@ -155,9 +165,7 @@ fun DoctorExamScreen(
         uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
             runCatching {
-                val targetId = selectedPatientId
-                    ?: repository.getPatientOverviewsForDoctor(accountId).firstOrNull()?.patient?.id
-                val patient = targetId?.let { repository.getPatientForRequest(accountId, it) }
+                val patient = repository.getPatientForRequest(accountId, selectedPatientId)
                 if (patient == null) {
                     UiState.Empty(
                         title = "Chưa chọn bệnh nhân",
@@ -207,48 +215,56 @@ fun DoctorExamScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            DoctorQueueCard(
-                accountId = accountId,
-                entries = queueEntries,
-                isLoading = queueLoading,
-                errorMessage = queueError,
-                actionMessage = queueActionMessage,
-                selectedFilter = selectedQueueFilter,
-                onFilterChange = { selectedQueueFilter = it },
-                onRefresh = { queueReloadKey++ },
-                onAdvance = { entry, nextStatus ->
-                    scope.launch {
-                        queueActionMessage = null
-                        try {
-                            val result = withContext(Dispatchers.IO) {
-                                BookingCheckInRepository(context).advanceQueueStatus(
-                                    requestingAccountId = accountId,
-                                    appointmentId = entry.appointmentId,
-                                    nextStatus = nextStatus
-                                )
-                            }
-                            when (result) {
-                                is BookingActionResult.Success -> {
-                                    queueActionMessage = result.message
-                                    queueReloadKey++
+            if (selectedPatientId == null) {
+                DoctorQueueCard(
+                    accountId = accountId,
+                    entries = queueEntries,
+                    isLoading = queueLoading,
+                    errorMessage = queueError,
+                    actionMessage = queueActionMessage,
+                    selectedFilter = selectedQueueFilter,
+                    onFilterChange = { selectedQueueFilter = it },
+                    onRefresh = { queueReloadKey++ },
+                    onOpenPatientExam = onOpenPatientExam,
+                    onAdvance = { entry, nextStatus ->
+                        scope.launch {
+                            queueActionMessage = null
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    BookingCheckInRepository(context).advanceQueueStatus(
+                                        requestingAccountId = accountId,
+                                        appointmentId = entry.appointmentId,
+                                        nextStatus = nextStatus
+                                    )
                                 }
-                                is BookingActionResult.Error -> {
-                                    queueActionMessage = result.message
+                                when (result) {
+                                    is BookingActionResult.Success -> {
+                                        queueActionMessage = result.message
+                                        queueReloadKey++
+                                    }
+                                    is BookingActionResult.Error -> {
+                                        queueActionMessage = result.message
+                                    }
                                 }
+                            } catch (exception: Exception) {
+                                queueActionMessage = exception.message
+                                    ?: "Không thể cập nhật hàng đợi."
                             }
-                        } catch (exception: Exception) {
-                            queueActionMessage = exception.message
-                                ?: "Không thể cập nhật hàng đợi."
                         }
                     }
-                }
-            )
-
-            MedCareStateContent(
-                state = uiState,
-                loadingMessage = "Đang tải bệnh án điện tử...",
-                onRetry = { reloadKey++ }
-            ) { data ->
+                )
+            } else {
+                MedCareTonalButton(
+                    text = "Quay lại hàng đợi khám",
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onClick = onBackToQueue,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MedCareStateContent(
+                    state = uiState,
+                    loadingMessage = "Đang tải bệnh án điện tử...",
+                    onRetry = { reloadKey++ }
+                ) { data ->
                 val patient = data.patient
 
                 if (data.allergies.isNotEmpty()) {
@@ -612,6 +628,7 @@ fun DoctorExamScreen(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -626,6 +643,7 @@ private fun DoctorQueueCard(
     selectedFilter: Int,
     onFilterChange: (Int) -> Unit,
     onRefresh: () -> Unit,
+    onOpenPatientExam: (Long) -> Unit,
     onAdvance: (QueueEntry, String) -> Unit
 ) {
     val waitingCount = entries.count {
@@ -779,6 +797,7 @@ private fun DoctorQueueCard(
                     QueuePatientCard(
                         entry = entry,
                         accountId = accountId,
+                        onOpenPatientExam = onOpenPatientExam,
                         onAdvance = onAdvance
                     )
                     if (index != filteredEntries.lastIndex) {
@@ -826,6 +845,7 @@ private fun QueueSummaryCard(
 private fun QueuePatientCard(
     entry: QueueEntry,
     accountId: Long,
+    onOpenPatientExam: (Long) -> Unit = {},
     onAdvance: (QueueEntry, String) -> Unit
 ) {
     val isInProgress = entry.status == "DANG_KHAM"
@@ -875,8 +895,12 @@ private fun QueuePatientCard(
     }
 
     MedCareCard(
+        modifier = Modifier.semantics {
+            contentDescription = "Mở phiếu khám của ${entry.patientName}"
+        },
         containerColor = containerColor,
-        border = cardBorder
+        border = cardBorder,
+        onClick = { onOpenPatientExam(entry.patientId) }
     ) {
         Column(
             modifier = Modifier
@@ -1089,6 +1113,7 @@ private fun QueuePatientCardPreview() {
             QueuePatientCard(
                 entry = QueueEntry(
                     appointmentId = 2L,
+                    patientId = 2L,
                     appointmentCode = "APT-DEMO-002",
                     queueNumber = 101,
                     patientName = "Trần Gia Bảo",
@@ -1105,6 +1130,7 @@ private fun QueuePatientCardPreview() {
             QueuePatientCard(
                 entry = QueueEntry(
                     appointmentId = 3L,
+                    patientId = 3L,
                     appointmentCode = "APT-DEMO-003",
                     queueNumber = 102,
                     patientName = "Nguyễn Hoàng Minh Anh",
