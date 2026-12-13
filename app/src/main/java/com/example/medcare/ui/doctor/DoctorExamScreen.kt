@@ -108,7 +108,6 @@ fun DoctorExamScreen(
     var diagnosisInput by remember(accountId) { mutableStateOf("") }
     var notesInput by remember(accountId) { mutableStateOf("") }
     var symptomsInput by remember(accountId) { mutableStateOf("") }
-    var vitalSignsInput by remember(accountId) { mutableStateOf("") }
     var queueEntries by remember(accountId) { mutableStateOf<List<QueueEntry>>(emptyList()) }
     var queueError by remember(accountId) { mutableStateOf<String?>(null) }
     var queueActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
@@ -411,13 +410,6 @@ fun DoctorExamScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (!enc.vitalSigns.isNullOrBlank()) {
-                                            Text(
-                                                text = "Dấu hiệu sinh tồn: ${enc.vitalSigns}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
                                         if (!enc.notes.isNullOrBlank()) {
                                             Text(
                                                 text = enc.notes,
@@ -536,12 +528,6 @@ fun DoctorExamScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
-                                    value = vitalSignsInput,
-                                    onValueChange = { vitalSignsInput = it },
-                                    label = { Text("Dấu hiệu sinh tồn") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
                                     value = diagnosisInput,
                                     onValueChange = { diagnosisInput = it },
                                     label = { Text("Chẩn đoán") },
@@ -562,19 +548,17 @@ fun DoctorExamScreen(
                                         scope.launch {
                                             withContext(Dispatchers.IO) {
                                                 repository.addEncounterNote(
-                                                    accountId,
-                                                    patient.id,
-                                                    diagnosisInput,
-                                                    notesInput,
-                                                    symptomsInput,
-                                                    vitalSignsInput,
-                                                    "COMPLETED"
+                                                    requestingAccountId = accountId,
+                                                    patientId = patient.id,
+                                                    diagnosis = diagnosisInput,
+                                                    notes = notesInput,
+                                                    symptoms = symptomsInput,
+                                                    status = "COMPLETED"
                                                 )
                                             }
                                             diagnosisInput = ""
                                             notesInput = ""
                                             symptomsInput = ""
-                                            vitalSignsInput = ""
                                             showAddNoteDialog = false
                                             reloadKey++
                                         }
@@ -595,19 +579,17 @@ fun DoctorExamScreen(
                                             scope.launch {
                                                 withContext(Dispatchers.IO) {
                                                     repository.addEncounterNote(
-                                                        accountId,
-                                                        patient.id,
-                                                        diagnosisInput,
-                                                        notesInput,
-                                                        symptomsInput,
-                                                        vitalSignsInput,
-                                                        "DRAFT"
+                                                        requestingAccountId = accountId,
+                                                        patientId = patient.id,
+                                                        diagnosis = diagnosisInput,
+                                                        notes = notesInput,
+                                                        symptoms = symptomsInput,
+                                                        status = "DRAFT"
                                                     )
                                                 }
                                                 diagnosisInput = ""
                                                 notesInput = ""
                                                 symptomsInput = ""
-                                                vitalSignsInput = ""
                                                 showAddNoteDialog = false
                                                 reloadKey++
                                             }
