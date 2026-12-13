@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,18 +101,23 @@ fun DoctorExamScreen(
     var queueError by remember(accountId) { mutableStateOf<String?>(null) }
     var queueActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var queueReloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var queueLoading by remember(accountId) { mutableStateOf(false) }
+    var selectedQueueFilter by remember(accountId) { mutableIntStateOf(0) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
     LaunchedEffect(accountId, queueReloadKey) {
         queueError = null
+        queueLoading = true
         try {
             queueEntries = withContext(Dispatchers.IO) {
                 BookingCheckInRepository(context).getClinicQueueForStaff(accountId)
             }
         } catch (exception: Exception) {
             queueError = exception.message ?: "Không thể tải hàng đợi khám."
+        } finally {
+            queueLoading = false
         }
     }
 
@@ -190,110 +198,42 @@ fun DoctorExamScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            MedCareCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Hàng đợi khám",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        IconButton(
-                            onClick = { queueReloadKey++ },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Làm mới hàng đợi")
-                        }
-                    }
-                    queueError?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    queueActionMessage?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (queueEntries.isEmpty() && queueError == null) {
-                        Text(
-                            text = "Chưa có bệnh nhân trong hàng đợi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        queueEntries.take(5).forEach { entry ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "#${entry.queueNumber} • ${entry.patientName}",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = "${entry.appointmentCode} • ${entry.timeRange} • ${entry.roomName}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = entry.status.replace('_', ' '),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+            DoctorQueueCard(
+                accountId = accountId,
+                entries = queueEntries,
+                isLoading = queueLoading,
+                errorMessage = queueError,
+                actionMessage = queueActionMessage,
+                selectedFilter = selectedQueueFilter,
+                onFilterChange = { selectedQueueFilter = it },
+                onRefresh = { queueReloadKey++ },
+                onAdvance = { entry, nextStatus ->
+                    scope.launch {
+                        queueActionMessage = null
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                BookingCheckInRepository(context).advanceQueueStatus(
+                                    requestingAccountId = accountId,
+                                    appointmentId = entry.appointmentId,
+                                    nextStatus = nextStatus
+                                )
+                            }
+                            when (result) {
+                                is BookingActionResult.Success -> {
+                                    queueActionMessage = result.message
+                                    queueReloadKey++
                                 }
-                                val nextStatus = if (entry.status == "DANG_KHAM") "HOAN_THANH" else "DANG_KHAM"
-                                TextButton(
-                                    enabled = accountId > 0L,
-                                    onClick = {
-                                        scope.launch {
-                                            queueActionMessage = null
-                                            try {
-                                                val result = withContext(Dispatchers.IO) {
-                                                    BookingCheckInRepository(context).advanceQueueStatus(
-                                                        requestingAccountId = accountId,
-                                                        appointmentId = entry.appointmentId,
-                                                        nextStatus = nextStatus
-                                                    )
-                                                }
-                                                when (result) {
-                                                    is BookingActionResult.Success -> {
-                                                        queueActionMessage = result.message
-                                                        queueReloadKey++
-                                                    }
-                                                    is BookingActionResult.Error -> {
-                                                        queueActionMessage = result.message
-                                                    }
-                                                }
-                                            } catch (exception: Exception) {
-                                                queueActionMessage = exception.message
-                                                    ?: "Không thể cập nhật hàng đợi."
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Text(if (entry.status == "DANG_KHAM") "Hoàn tất" else "Gọi khám")
+                                is BookingActionResult.Error -> {
+                                    queueActionMessage = result.message
                                 }
                             }
+                        } catch (exception: Exception) {
+                            queueActionMessage = exception.message
+                                ?: "Không thể cập nhật hàng đợi."
                         }
                     }
                 }
-            }
+            )
 
             MedCareStateContent(
                 state = uiState,
@@ -665,6 +605,337 @@ fun DoctorExamScreen(
             }
         }
     }
+}
+
+@Composable
+private fun DoctorQueueCard(
+    accountId: Long,
+    entries: List<QueueEntry>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    actionMessage: String?,
+    selectedFilter: Int,
+    onFilterChange: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    onAdvance: (QueueEntry, String) -> Unit
+) {
+    val waitingCount = entries.count {
+        it.status == "CHO_CHECK_IN" || it.status == "DANG_CHO_KHAM"
+    }
+    val inProgressCount = entries.count { it.status == "DANG_KHAM" }
+    val filteredEntries = when (selectedFilter) {
+        1 -> entries.filter { it.status == "CHO_CHECK_IN" || it.status == "DANG_CHO_KHAM" }
+        2 -> entries.filter { it.status == "DANG_KHAM" }
+        else -> entries
+    }
+
+    MedCareCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Hàng đợi khám",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${entries.size} bệnh nhân đang trong danh sách",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Làm mới hàng đợi khám"
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QueueSummaryCard(
+                    modifier = Modifier.weight(1f),
+                    value = waitingCount,
+                    label = "Đang chờ"
+                )
+                QueueSummaryCard(
+                    modifier = Modifier.weight(1f),
+                    value = inProgressCount,
+                    label = "Đang khám"
+                )
+                QueueSummaryCard(
+                    modifier = Modifier.weight(1f),
+                    value = entries.size,
+                    label = "Tổng lượt"
+                )
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MedCareFilterChip(
+                    title = "Tất cả",
+                    selected = selectedFilter == 0,
+                    count = entries.size,
+                    onClick = { onFilterChange(0) }
+                )
+                MedCareFilterChip(
+                    title = "Đang chờ",
+                    selected = selectedFilter == 1,
+                    count = waitingCount,
+                    onClick = { onFilterChange(1) }
+                )
+                MedCareFilterChip(
+                    title = "Đang khám",
+                    selected = selectedFilter == 2,
+                    count = inProgressCount,
+                    onClick = { onFilterChange(2) }
+                )
+            }
+
+            errorMessage?.let {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    )
+                }
+            }
+
+            actionMessage?.let {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    )
+                }
+            }
+
+            if (isLoading && entries.isEmpty()) {
+                Text(
+                    text = "Đang tải hàng đợi...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp)
+                )
+            } else if (filteredEntries.isEmpty()) {
+                Text(
+                    text = if (entries.isEmpty()) {
+                        "Chưa có bệnh nhân trong hàng đợi."
+                    } else {
+                        "Không có bệnh nhân ở trạng thái này."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp)
+                )
+            } else {
+                filteredEntries.forEachIndexed { index, entry ->
+                    QueuePatientCard(
+                        entry = entry,
+                        accountId = accountId,
+                        onAdvance = onAdvance
+                    )
+                    if (index != filteredEntries.lastIndex) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueSummaryCard(
+    modifier: Modifier,
+    value: Int,
+    label: String
+) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueuePatientCard(
+    entry: QueueEntry,
+    accountId: Long,
+    onAdvance: (QueueEntry, String) -> Unit
+) {
+    val containerColor = if (entry.status == "DANG_KHAM") {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val (actionLabel, nextStatus) = when (entry.status) {
+        "CHO_CHECK_IN" -> "Check-in" to "DA_CHECK_IN"
+        "DANG_CHO_KHAM" -> "Gọi khám" to "DANG_KHAM"
+        "DANG_KHAM" -> "Hoàn tất" to "HOAN_THANH"
+        else -> null to null
+    }
+
+    MedCareCard(containerColor = containerColor) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = if (entry.status == "DANG_KHAM") {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = entry.queueNumber.toString(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (entry.status == "DANG_KHAM") {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            }
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.patientName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = entry.appointmentCode,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                MedCareStatusBadge(
+                    text = queueStatusLabel(entry.status),
+                    containerColor = when (entry.status) {
+                        "DANG_KHAM" -> MaterialTheme.colorScheme.primary
+                        "DANG_CHO_KHAM" -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = when (entry.status) {
+                        "DANG_KHAM" -> MaterialTheme.colorScheme.onPrimary
+                        "DANG_CHO_KHAM" -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${entry.timeRange} • ${entry.roomName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = entry.specialty,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (actionLabel != null && nextStatus != null) {
+                    TextButton(
+                        enabled = accountId > 0L,
+                        onClick = { onAdvance(entry, nextStatus) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun queueStatusLabel(status: String): String = when (status) {
+    "CHO_CHECK_IN" -> "Chờ check-in"
+    "DANG_CHO_KHAM" -> "Đang chờ khám"
+    "DANG_KHAM" -> "Đang khám"
+    "HOAN_THANH" -> "Hoàn thành"
+    else -> status.replace('_', ' ')
 }
 
 @Preview(showBackground = true)
