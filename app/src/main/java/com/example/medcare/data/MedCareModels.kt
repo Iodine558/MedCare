@@ -67,7 +67,12 @@ data class Encounter(
     val doctorId: Long,
     val time: String,
     val diagnosis: String?,
-    val notes: String?
+    val notes: String?,
+    val status: String = "DRAFT",
+    val symptoms: String? = null,
+    val vitalSigns: String? = null,
+    val completedAt: String? = null,
+    val updatedAt: String? = null
 )
 
 data class Prescription(

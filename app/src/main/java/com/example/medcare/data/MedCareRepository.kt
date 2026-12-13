@@ -212,13 +212,16 @@ class MedCareRepository(
 
     fun getEncountersForPatient(patientId: Long): List<Encounter> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/encounters") }
-            return arr.mapObjects { it.toEncounter() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/encounters") }
+                arr.mapObjects { it.toEncounter() }
+            }.getOrDefault(emptyList())
         }
         return queryList(
             """
             SELECT id, encounter_code, appointment_id, patient_id,
-                   doctor_id, encounter_time, diagnosis, notes
+                   doctor_id, encounter_time, diagnosis, notes, status,
+                   symptoms, vital_signs, completed_at, updated_at
             FROM encounters
             WHERE patient_id = ?
             ORDER BY encounter_time DESC
@@ -266,8 +269,10 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<LabOrderWithResult> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/lab-orders") }
-            return arr.mapObjects { it.toLabOrderWithResult() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/lab-orders") }
+                arr.mapObjects { it.toLabOrderWithResult() }
+            }.getOrDefault(emptyList())
         }
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(
@@ -311,13 +316,68 @@ class MedCareRepository(
         }
     }
 
+    fun createLabOrder(
+        requestingAccountId: Long,
+        patientId: Long,
+        encounterId: Long,
+        orderType: String,
+        description: String
+    ): Long? {
+        val cleanType = orderType.trim()
+        val cleanDescription = description.trim()
+        if (cleanType.isEmpty() || cleanDescription.isEmpty() || cleanDescription.length > 2000) return null
+        if (useRemoteApi) {
+            val body = JSONObject().apply {
+                put("encounter_id", encounterId)
+                put("order_type", cleanType)
+                put("description", cleanDescription)
+            }
+            val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/orders", body) }
+            val data = resp.optJSONObject("data") ?: resp
+            return data.optLong("id").takeIf { it > 0L }
+        }
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return null
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return null
+        val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
+        val db = database.writableDatabase
+        db.rawQuery(
+            "SELECT patient_id, doctor_id FROM encounters WHERE id = ?",
+            arrayOf(encounterId.toString())
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            if (cursor.getLong(0) != patientId || cursor.getLong(1) != doctor.id) return null
+        }
+        val code = "ORD-${System.currentTimeMillis().toString().takeLast(6)}"
+        val values = ContentValues().apply {
+            put("order_code", code)
+            put("encounter_id", encounterId)
+            put("patient_id", patientId)
+            put("doctor_id", doctor.id)
+            put("order_type", cleanType)
+            put("description", cleanDescription)
+            put("status", "CHO_KET_QUA")
+        }
+        val insertedId = db.insert("orders", null, values)
+        if (insertedId <= 0L) return null
+        insertAuditLog(
+            requestingAccountId,
+            "CREATE_LAB_ORDER",
+            "LAB_ORDER",
+            code,
+            "Chỉ định $cleanType cho BN #$patientId"
+        )
+        return insertedId
+    }
+
     fun getPrescriptionsForPatient(
         patientId: Long,
         requestingAccountId: Long
     ): List<Prescription> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/prescriptions") }
-            return arr.mapObjects { it.toPrescription() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/prescriptions") }
+                arr.mapObjects { it.toPrescription() }
+            }.getOrDefault(emptyList())
         }
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(
@@ -338,8 +398,10 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<Allergy> {
         if (useRemoteApi) {
-            val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/allergies") }
-            return arr.mapObjects { it.toAllergy() }
+            return runCatching {
+                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/allergies") }
+                arr.mapObjects { it.toAllergy() }
+            }.getOrDefault(emptyList())
         }
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(
@@ -474,7 +536,7 @@ class MedCareRepository(
         val patients = queryList(
             """
             SELECT id, account_id, medical_record_code, full_name,
-                   date_of_birth, gender, phone, address
+                   identity_card, date_of_birth, gender, phone, address
             FROM patients
             ORDER BY id ASC
             """.trimIndent(),
@@ -527,34 +589,70 @@ class MedCareRepository(
         requestingAccountId: Long,
         patientId: Long,
         diagnosis: String,
-        notes: String
+        notes: String,
+        symptoms: String = "",
+        vitalSigns: String = "",
+        status: String = "COMPLETED"
     ): Encounter? {
+        val normalizedStatus = if (status.uppercase() == "DRAFT") "DRAFT" else "COMPLETED"
         if (useRemoteApi) {
             val body = JSONObject().apply {
                 put("diagnosis", diagnosis.trim())
                 put("notes", notes.trim())
+                put("symptoms", symptoms.trim())
+                put("vital_signs", vitalSigns.trim())
+                put("status", normalizedStatus)
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/encounters", body) }
             val data = resp.optJSONObject("data") ?: resp
             return data.toEncounter()
         }
+        val cleanDiagnosis = diagnosis.trim()
+        if ((normalizedStatus == "COMPLETED" && cleanDiagnosis.isEmpty()) ||
+            notes.length > 5000 ||
+            symptoms.length > 5000 ||
+            vitalSigns.length > 1000
+        ) return null
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return null
         if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
         val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
         val db = database.writableDatabase
         val code = "ENC-${System.currentTimeMillis().toString().takeLast(6)}"
         val nowIso = currentIsoTimestamp()
-        val insertedId = db.insert(
-            "encounters",
-            null,
-            ContentValues().apply {
-                put("encounter_code", code)
-                put("patient_id", patientId)
-                put("doctor_id", doctor.id)
-                put("encounter_time", nowIso)
-                put("diagnosis", diagnosis.trim())
-                put("notes", notes.trim())
+        var insertedId = -1L
+        db.beginTransaction()
+        try {
+            insertedId = db.insert(
+                "encounters",
+                null,
+                ContentValues().apply {
+                    put("encounter_code", code)
+                    put("patient_id", patientId)
+                    put("doctor_id", doctor.id)
+                    put("encounter_time", nowIso)
+                    put("diagnosis", cleanDiagnosis)
+                    put("notes", notes.trim())
+                    put("symptoms", symptoms.trim().ifBlank { null })
+                    put("vital_signs", vitalSigns.trim().ifBlank { null })
+                    put("status", normalizedStatus)
+                    if (normalizedStatus == "COMPLETED") put("completed_at", nowIso)
+                    put("updated_at", nowIso)
+                }
+            )
+            if (insertedId > 0L) {
+                insertEncounterHistory(
+                    encounterId = insertedId,
+                    accountId = requestingAccountId,
+                    changeType = normalizedStatus,
+                    previousValue = null,
+                    newValue = "diagnosis=$cleanDiagnosis",
+                    createdAt = nowIso
+                )
+                db.setTransactionSuccessful()
             }
-        )
+        } finally {
+            db.endTransaction()
+        }
         if (insertedId <= 0L) return null
         insertAuditLog(
             accountId = requestingAccountId,
@@ -570,9 +668,129 @@ class MedCareRepository(
             patientId = patientId,
             doctorId = doctor.id,
             time = nowIso,
-            diagnosis = diagnosis.trim(),
-            notes = notes.trim()
+            diagnosis = cleanDiagnosis,
+            notes = notes.trim(),
+            status = normalizedStatus,
+            symptoms = symptoms.trim().ifBlank { null },
+            vitalSigns = vitalSigns.trim().ifBlank { null },
+            completedAt = if (normalizedStatus == "COMPLETED") nowIso else null,
+            updatedAt = nowIso
         )
+    }
+
+    fun saveEncounterDraft(
+        requestingAccountId: Long,
+        patientId: Long,
+        symptoms: String,
+        diagnosis: String,
+        notes: String,
+        vitalSigns: String
+    ): Encounter? {
+        if (useRemoteApi) {
+            val body = JSONObject().apply {
+                put("status", "DRAFT")
+                put("symptoms", symptoms.trim())
+                put("diagnosis", diagnosis.trim())
+                put("notes", notes.trim())
+                put("vital_signs", vitalSigns.trim())
+            }
+            val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/encounters/draft", body) }
+            val data = resp.optJSONObject("data") ?: resp
+            return data.toEncounter()
+        }
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return null
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
+        val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
+        val nowIso = currentIsoTimestamp()
+        val code = "ENC-${System.currentTimeMillis().toString().takeLast(6)}"
+        val db = database.writableDatabase
+        val insertedId = db.insert(
+            "encounters",
+            null,
+            ContentValues().apply {
+                put("encounter_code", code)
+                put("patient_id", patientId)
+                put("doctor_id", doctor.id)
+                put("encounter_time", nowIso)
+                put("diagnosis", diagnosis.trim().ifBlank { null })
+                put("notes", notes.trim().ifBlank { null })
+                put("status", "DRAFT")
+                put("symptoms", symptoms.trim().ifBlank { null })
+                put("vital_signs", vitalSigns.trim().ifBlank { null })
+                put("updated_at", nowIso)
+            }
+        )
+        if (insertedId <= 0L) return null
+        insertEncounterHistory(insertedId, requestingAccountId, "DRAFT", null, "draft saved", nowIso)
+        insertAuditLog(requestingAccountId, "SAVE_ENCOUNTER_DRAFT", "ENCOUNTER", code, "Lưu nháp phiếu khám BN #$patientId")
+        return Encounter(
+            id = insertedId,
+            code = code,
+            appointmentId = null,
+            patientId = patientId,
+            doctorId = doctor.id,
+            time = nowIso,
+            diagnosis = diagnosis.trim().ifBlank { null },
+            notes = notes.trim().ifBlank { null },
+            status = "DRAFT",
+            symptoms = symptoms.trim().ifBlank { null },
+            vitalSigns = vitalSigns.trim().ifBlank { null },
+            updatedAt = nowIso
+        )
+    }
+
+    fun completeEncounter(
+        requestingAccountId: Long,
+        encounterId: Long,
+        patientId: Long,
+        diagnosis: String,
+        notes: String,
+        symptoms: String,
+        vitalSigns: String
+    ): Encounter? {
+        val cleanDiagnosis = diagnosis.trim()
+        if (cleanDiagnosis.isEmpty()) return null
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return null
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
+        val nowIso = currentIsoTimestamp()
+        val db = database.writableDatabase
+        db.beginTransaction()
+        val success = try {
+            val existing = db.rawQuery(
+                "SELECT patient_id, doctor_id, status FROM encounters WHERE id = ?",
+                arrayOf(encounterId.toString())
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null
+                else Triple(
+                    cursor.getLong(0),
+                    cursor.getLong(1),
+                    cursor.getString(2)
+                )
+            } ?: return null
+            val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
+            if (existing.first != patientId || existing.second != doctor.id) return null
+            if (existing.third == "COMPLETED") return null
+            val values = ContentValues().apply {
+                put("diagnosis", cleanDiagnosis)
+                put("notes", notes.trim())
+                put("symptoms", symptoms.trim())
+                put("vital_signs", vitalSigns.trim())
+                put("status", "COMPLETED")
+                put("completed_at", nowIso)
+                put("updated_at", nowIso)
+            }
+            val updated = db.update("encounters", values, "id = ? AND status != 'COMPLETED'", arrayOf(encounterId.toString()))
+            if (updated == 1) {
+                insertEncounterHistory(encounterId, requestingAccountId, "COMPLETED", "DRAFT", "diagnosis=$cleanDiagnosis", nowIso)
+                db.setTransactionSuccessful()
+            }
+            updated == 1
+        } finally {
+            db.endTransaction()
+        }
+        if (!success) return null
+        insertAuditLog(requestingAccountId, "COMPLETE_ENCOUNTER", "ENCOUNTER", encounterId.toString(), "Hoàn tất phiếu khám BN #$patientId")
+        return getEncountersForPatient(patientId, requestingAccountId).firstOrNull { it.id == encounterId }
     }
 
     fun createPrescription(
@@ -582,16 +800,21 @@ class MedCareRepository(
         dosage: String,
         instructions: String
     ): Prescription? {
+        val cleanMedicine = medicine.trim()
+        val cleanDosage = dosage.trim()
+        val cleanInstructions = instructions.trim()
+        if (cleanMedicine.isEmpty() || cleanMedicine.length > 300 || cleanDosage.length > 300 || cleanInstructions.length > 2000) return null
         if (useRemoteApi) {
             val body = JSONObject().apply {
-                put("medicine", medicine.trim())
-                put("dosage", dosage.trim())
-                put("instructions", instructions.trim())
+                put("medicine", cleanMedicine)
+                put("dosage", cleanDosage)
+                put("instructions", cleanInstructions)
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/prescriptions", body) }
             val data = resp.optJSONObject("data") ?: resp
             return data.toPrescription()
         }
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return null
         if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
         val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
         val encounterId = getEncountersForPatient(patientId).firstOrNull()?.id
@@ -634,6 +857,81 @@ class MedCareRepository(
             medicine = medicine.trim(),
             dosage = dosage.trim(),
             instructions = instructions.trim(),
+            doctorName = doctor.fullName
+        )
+    }
+
+    fun updatePrescription(
+        requestingAccountId: Long,
+        prescriptionId: Long,
+        patientId: Long,
+        medicine: String,
+        dosage: String,
+        instructions: String
+    ): Prescription? {
+        val cleanMedicine = medicine.trim()
+        val cleanDosage = dosage.trim()
+        val cleanInstructions = instructions.trim()
+        if (cleanMedicine.isEmpty() || cleanMedicine.length > 300 || cleanDosage.length > 300 || cleanInstructions.length > 2000) return null
+        if (useRemoteApi) {
+            val body = JSONObject().apply {
+                put("patient_id", patientId)
+                put("medicine", cleanMedicine)
+                put("dosage", cleanDosage)
+                put("instructions", cleanInstructions)
+            }
+            val resp = runBlocking { apiClient!!.putJsonObject("/prescriptions/$prescriptionId", body) }
+            val data = resp.optJSONObject("data") ?: resp
+            return data.toPrescription()
+        }
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return null
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
+        val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
+        val db = database.writableDatabase
+        val existing = db.rawQuery(
+            """
+            SELECT pr.encounter_id, pr.patient_id, pr.doctor_id, pr.prescription_code,
+                   pr.medicine, pr.dosage, pr.instructions
+            FROM prescriptions pr
+            WHERE pr.id = ?
+            """.trimIndent(),
+            arrayOf(prescriptionId.toString())
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null
+            else arrayOf(
+                cursor.getLong(0).toString(),
+                cursor.getLong(1).toString(),
+                cursor.getLong(2).toString(),
+                cursor.getString(3),
+                cursor.getString(4),
+                cursor.getNullableString("dosage").orEmpty(),
+                cursor.getNullableString("instructions").orEmpty()
+            )
+        } ?: return null
+        if (existing[1].toLong() != patientId || existing[2].toLong() != doctor.id) return null
+        val values = ContentValues().apply {
+            put("medicine", cleanMedicine)
+            put("dosage", cleanDosage)
+            put("instructions", cleanInstructions)
+        }
+        val updated = db.update("prescriptions", values, "id = ? AND patient_id = ? AND doctor_id = ?", arrayOf(prescriptionId.toString(), patientId.toString(), doctor.id.toString()))
+        if (updated != 1) return null
+        insertAuditLog(
+            requestingAccountId,
+            "UPDATE_PRESCRIPTION",
+            "PRESCRIPTION",
+            existing[3],
+            "Cập nhật đơn thuốc cho BN #$patientId: ${existing[4]} -> $cleanMedicine"
+        )
+        return Prescription(
+            id = prescriptionId,
+            code = existing[3],
+            encounterId = existing[0].toLong(),
+            patientId = patientId,
+            doctorId = doctor.id,
+            medicine = cleanMedicine,
+            dosage = cleanDosage,
+            instructions = cleanInstructions,
             doctorName = doctor.fullName
         )
     }
@@ -740,6 +1038,25 @@ class MedCareRepository(
         }
     }
 
+    private fun insertEncounterHistory(
+        encounterId: Long,
+        accountId: Long,
+        changeType: String,
+        previousValue: String?,
+        newValue: String?,
+        createdAt: String
+    ) {
+        val values = ContentValues().apply {
+            put("encounter_id", encounterId)
+            put("changed_by_account_id", accountId)
+            put("change_type", changeType)
+            previousValue?.let { put("previous_value", it) }
+            newValue?.let { put("new_value", it) }
+            put("created_at", createdAt)
+        }
+        database.writableDatabase.insert("encounter_history", null, values)
+    }
+
     private fun insertAuditLog(
         accountId: Long,
         action: String,
@@ -843,7 +1160,12 @@ class MedCareRepository(
         doctorId = optLong("doctor_id", 0L),
         time = optString("encounter_time", optString("time", "")),
         diagnosis = optNullableString("diagnosis"),
-        notes = optNullableString("notes")
+        notes = optNullableString("notes"),
+        status = optString("status", "DRAFT"),
+        symptoms = optNullableString("symptoms"),
+        vitalSigns = optNullableString("vital_signs") ?: optNullableString("vitalSigns"),
+        completedAt = optNullableString("completed_at"),
+        updatedAt = optNullableString("updated_at")
     )
 
     private fun JSONObject.toPrescription() = Prescription(
@@ -959,7 +1281,12 @@ class MedCareRepository(
         doctorId = getLong(getColumnIndexOrThrow("doctor_id")),
         time = getString(getColumnIndexOrThrow("encounter_time")),
         diagnosis = getNullableString("diagnosis"),
-        notes = getNullableString("notes")
+        notes = getNullableString("notes"),
+        status = getNullableString("status") ?: "DRAFT",
+        symptoms = getNullableString("symptoms"),
+        vitalSigns = getNullableString("vital_signs"),
+        completedAt = getNullableString("completed_at"),
+        updatedAt = getNullableString("updated_at")
     )
 
     private fun Cursor.toPrescription() = Prescription(
