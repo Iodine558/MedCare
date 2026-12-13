@@ -146,6 +146,29 @@ data class AuditLogEntry(
     val details: String?,
     val createdAt: String
 )
+
+data class AccountSession(
+    val sessionId: String,
+    val accountId: Long,
+    val deviceName: String?,
+    val ipAddress: String?,
+    val createdAt: String?,
+    val expiresAt: String?,
+    val active: Boolean
+)
+
+data class BackupStatus(
+    val verified: Boolean,
+    val environment: String?,
+    val lastBackupAt: String?,
+    val result: String?
+)
+
+data class BackupRestoreResult(
+    val success: Boolean,
+    val environment: String?,
+    val message: String
+)
 data class Medicine(
     val id: Long,
     val code: String,
