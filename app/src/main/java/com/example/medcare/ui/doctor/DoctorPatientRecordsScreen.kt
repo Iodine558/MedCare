@@ -15,16 +15,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import com.example.medcare.data.DuplicatePatientGroup
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MergePatientResult
 import com.example.medcare.data.Patient
 import com.example.medcare.data.PatientOperationResult
+import com.example.medcare.data.BookingActionResult
+import com.example.medcare.data.BookingCheckInRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DoctorPatientRecordsScreen(
@@ -34,6 +45,8 @@ fun DoctorPatientRecordsScreen(
     onOpenPatientExam: (Long) -> Unit = {}
 ) {
     val requestingAccountId = accountId
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var searchQuery by remember(accountId) { mutableStateOf("") }
     var selectedFilter by remember(accountId) { mutableStateOf(0) } // 0: Tất cả, 1: Nội trú, 2: Ngoại trú, 3: Cấp cứu
 
@@ -44,6 +57,18 @@ fun DoctorPatientRecordsScreen(
 
     var statusMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var errorMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var showQrScanner by remember(accountId) { mutableStateOf(false) }
+    var isCheckingIn by remember(accountId) { mutableStateOf(false) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showQrScanner = true
+        } else {
+            errorMessage = "Cần cấp quyền camera để quét mã QR check-in."
+        }
+    }
 
     val dbPatients = remember(searchQuery, refreshTrigger, repository) {
         repository?.searchPatients(searchQuery, requestingAccountId) ?: emptyList()
@@ -187,7 +212,16 @@ fun DoctorPatientRecordsScreen(
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
-                    onClick = { },
+                    onClick = {
+                        if (isCheckingIn) return@Surface
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            showQrScanner = true
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
                     color = Color.White,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.size(48.dp),
@@ -456,6 +490,47 @@ fun DoctorPatientRecordsScreen(
                         is PatientOperationResult.Error -> {
                             errorMessage = result.message
                         }
+                    }
+                }
+            }
+        )
+    }
+
+    if (showQrScanner) {
+        QrCheckInScannerDialog(
+            isCheckingIn = isCheckingIn,
+            onDismiss = {
+                if (!isCheckingIn) showQrScanner = false
+            },
+            onQrPayload = { qrPayload ->
+                scope.launch {
+                    isCheckingIn = true
+                    errorMessage = null
+                    statusMessage = null
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            BookingCheckInRepository(context).checkInWithQr(
+                                qrPayload = qrPayload,
+                                requestingAccountId = requestingAccountId
+                            )
+                        }
+                        when (result) {
+                            is BookingActionResult.Success -> {
+                                statusMessage = result.message
+                                errorMessage = null
+                            }
+                            is BookingActionResult.Error -> {
+                                errorMessage = result.message
+                                statusMessage = null
+                            }
+                        }
+                    } catch (exception: Exception) {
+                        errorMessage = exception.message
+                            ?: "Không thể hoàn tất QR check-in. Vui lòng thử lại."
+                    } finally {
+                        isCheckingIn = false
+                        showQrScanner = false
+                        refreshTrigger++
                     }
                 }
             }
