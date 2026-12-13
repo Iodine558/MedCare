@@ -344,6 +344,14 @@ class MedCareDatabase private constructor(
                 """.trimIndent()
             )
         }
+        if (oldVersion < 7) {
+            if (!hasColumn(db, "patients", "identity_card")) {
+                db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+            }
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
+            )
+        }
     }
 
     private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean {
@@ -848,7 +856,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 6
+        const val DATABASE_VERSION = 7
 
         @Volatile
         private var instance: MedCareDatabase? = null

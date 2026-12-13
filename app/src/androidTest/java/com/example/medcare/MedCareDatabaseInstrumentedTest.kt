@@ -123,6 +123,52 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
+    fun upgradingVersionSixDatabaseRepairsMissingIdentityCardColumn() {
+        database.close()
+        context.deleteDatabase(TEST_DATABASE)
+        val legacyDatabase = context.openOrCreateDatabase(
+            TEST_DATABASE,
+            android.content.Context.MODE_PRIVATE,
+            null
+        )
+        try {
+            legacyDatabase.execSQL(
+                """
+                CREATE TABLE patients (
+                    id INTEGER PRIMARY KEY,
+                    account_id INTEGER UNIQUE,
+                    medical_record_code TEXT NOT NULL,
+                    full_name TEXT NOT NULL,
+                    date_of_birth TEXT,
+                    gender TEXT,
+                    phone TEXT,
+                    address TEXT
+                )
+                """.trimIndent()
+            )
+            legacyDatabase.execSQL(
+                """
+                INSERT INTO patients(id, account_id, medical_record_code, full_name)
+                VALUES(1, 100, 'MR-OLD-002', 'Trần Gia Bảo')
+                """.trimIndent()
+            )
+            legacyDatabase.version = 6
+        } finally {
+            legacyDatabase.close()
+        }
+
+        database = MedCareDatabase.forTesting(context, TEST_DATABASE)
+        database.readableDatabase.rawQuery(
+            "SELECT full_name, identity_card FROM patients WHERE id = 1",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Trần Gia Bảo", cursor.getString(0))
+            assertTrue(cursor.isNull(1))
+        }
+    }
+
+    @Test
     fun resetRestoresSeedDataAndRemovesExtraData() {
         database.writableDatabase.execSQL(
             "INSERT INTO audit_logs(account_id, `action`, entity_type, details, created_at) " +
