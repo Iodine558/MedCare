@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.Home
@@ -62,6 +63,7 @@ enum class PatientDestination(
     HOME("patient/home", "Trang chủ", "Trang chủ", "Tab Trang chủ bệnh nhân", Icons.Default.Home),
     LAB_RESULTS("patient/labs", "Kết quả CLS", "Kết quả", "Tab Kết quả cận lâm sàng", Icons.Default.Science),
     BOOKING("patient/booking", "Đặt khám", "Đặt khám", "Tab Đặt lịch khám", Icons.Default.CalendarToday),
+    APPOINTMENTS("patient/appointments", "Lịch khám", "Lịch khám", "Tab lịch khám đã đặt", Icons.Default.DateRange),
     PROFILE("patient/profile", "Cá nhân", "Cá nhân", "Tab Hồ sơ cá nhân bệnh nhân", Icons.Default.Person)
 }
 

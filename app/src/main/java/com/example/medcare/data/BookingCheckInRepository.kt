@@ -360,7 +360,11 @@ class BookingCheckInRepository(
     /**
      * Lấy danh sách lịch khám hiện tại của bệnh nhân để hiển thị & check-in.
      */
-    fun getPatientBookings(patientId: Long, requestingAccountId: Long? = null): List<PatientBookingItem> {
+    fun getPatientBookings(
+        patientId: Long,
+        requestingAccountId: Long? = null,
+        includeCancelled: Boolean = false
+    ): List<PatientBookingItem> {
         if (requestingAccountId != null && !canViewPatientRecord(requestingAccountId, patientId)) {
             return emptyList()
         }
@@ -374,7 +378,7 @@ class BookingCheckInRepository(
             FROM appointments a
             LEFT JOIN doctors d ON d.id = a.doctor_id
             WHERE a.patient_id = ?
-              AND a.status != 'DA_HUY'
+              ${if (includeCancelled) "" else "AND a.status != 'DA_HUY'"}
             ORDER BY a.id DESC
             """.trimIndent(),
             arrayOf(patientId.toString())
