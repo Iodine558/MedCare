@@ -15,6 +15,13 @@ class MedCareDatabase private constructor(
         db.setForeignKeyConstraintsEnabled(true)
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (hasTable(db, "patients") && !hasColumn(db, "patients", "identity_card")) {
+            db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+        }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -362,6 +369,15 @@ class MedCareDatabase private constructor(
             }
         }
         return false
+    }
+
+    private fun hasTable(db: SQLiteDatabase, tableName: String): Boolean {
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            arrayOf(tableName)
+        ).use { cursor ->
+            return cursor.moveToFirst()
+        }
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
@@ -856,7 +872,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 7
+        const val DATABASE_VERSION = 8
 
         @Volatile
         private var instance: MedCareDatabase? = null
