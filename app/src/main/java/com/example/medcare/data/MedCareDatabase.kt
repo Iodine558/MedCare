@@ -126,6 +126,8 @@ class MedCareDatabase private constructor(
                 queue_number INTEGER,
                 room_name TEXT DEFAULT 'Phòng khám 204',
                 checked_in_at TEXT,
+                checkin_qr_token TEXT UNIQUE,
+                checkin_qr_expires_at TEXT,
                 FOREIGN KEY(patient_id) REFERENCES patients(id)
                     ON UPDATE CASCADE ON DELETE CASCADE,
                 FOREIGN KEY(doctor_id) REFERENCES doctors(id)
@@ -276,6 +278,15 @@ class MedCareDatabase private constructor(
             if (!hasColumn(db, "appointments", "checked_in_at")) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN checked_in_at TEXT")
             }
+        }
+        if (oldVersion < 5) {
+            if (!hasColumn(db, "appointments", "checkin_qr_token")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN checkin_qr_token TEXT")
+            }
+            if (!hasColumn(db, "appointments", "checkin_qr_expires_at")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN checkin_qr_expires_at TEXT")
+            }
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_checkin_qr_token ON appointments(checkin_qr_token)")
         }
     }
 
@@ -780,7 +791,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 5
 
         @Volatile
         private var instance: MedCareDatabase? = null
