@@ -20,12 +20,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -85,6 +88,8 @@ fun DoctorPrescriptionScreen(
     var uiState by remember(accountId, selectedPatientId) { mutableStateOf<UiState<DoctorPrescriptionData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showAddRxDialog by remember(accountId) { mutableStateOf(false) }
+    var editingPrescription by remember(accountId) { mutableStateOf<Prescription?>(null) }
+    var prescriptionToDelete by remember(accountId) { mutableStateOf<Prescription?>(null) }
     var medicineInput by remember(accountId) { mutableStateOf("") }
     var medicineSearchInput by remember(accountId) { mutableStateOf("") }
     var selectedMedicine by remember(accountId) { mutableStateOf<Medicine?>(null) }
@@ -283,7 +288,50 @@ fun DoctorPrescriptionScreen(
                                         text = "${idx + 1}. ${rx.medicine}",
                                         style = MaterialTheme.typography.titleMedium
                                     )
-                                    MedCareStatusBadge(text = rx.dosage ?: "-")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        MedCareStatusBadge(text = rx.dosage ?: "-")
+                                        IconButton(
+                                            onClick = {
+                                                editingPrescription = rx
+                                                val catalogMedicine = medicines.firstOrNull { medicine ->
+                                                    medicine.name.equals(rx.medicine, ignoreCase = true) ||
+                                                        medicine.name.contains(rx.medicine, ignoreCase = true) ||
+                                                        rx.medicine.contains(medicine.name, ignoreCase = true)
+                                                }
+                                                selectedMedicine = catalogMedicine
+                                                medicineInput = catalogMedicine?.name ?: rx.medicine
+                                                medicineSearchInput = ""
+                                                dosageInput = rx.dosage.orEmpty()
+                                                instructionsInput = rx.instructions.orEmpty()
+                                                allergyWarning = catalogMedicine?.let { medicine ->
+                                                    data.allergies.firstOrNull { allergy ->
+                                                        medicine.name.contains(allergy.substance, ignoreCase = true) ||
+                                                            medicine.activeIngredient.orEmpty().contains(
+                                                                allergy.substance,
+                                                                ignoreCase = true
+                                                            )
+                                                    }?.let { allergy ->
+                                                        "Cảnh báo: Bệnh nhân dị ứng với ${allergy.substance}!"
+                                                    }
+                                                }
+                                                showAddRxDialog = true
+                                            },
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa ${rx.medicine}")
+                                        }
+                                        IconButton(
+                                            onClick = { prescriptionToDelete = rx }
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Xóa ${rx.medicine}",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
                                 }
                                 Surface(
                                     color = MaterialTheme.medCareColors.surfaceSubtle,
@@ -297,6 +345,48 @@ fun DoctorPrescriptionScreen(
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
+
+                                prescriptionToDelete?.let { prescription ->
+                                    AlertDialog(
+                                        onDismissRequest = { prescriptionToDelete = null },
+                                        title = { Text("Xóa thuốc khỏi đơn?") },
+                                        text = {
+                                            Text("Bạn có chắc muốn xóa ${prescription.medicine} khỏi đơn thuốc của ${patient.fullName}?")
+                                        },
+                                        confirmButton = {
+                                            TextButton(
+                                                onClick = {
+                                                    if (repository != null) {
+                                                        scope.launch {
+                                                            val deleted = withContext(Dispatchers.IO) {
+                                                                repository.deletePrescription(
+                                                                    requestingAccountId = accountId,
+                                                                    prescriptionId = prescription.id,
+                                                                    patientId = patient.id
+                                                                )
+                                                            }
+                                                            if (deleted) reloadKey++
+                                                            prescriptionToDelete = null
+                                                        }
+                                                    } else {
+                                                        prescriptionToDelete = null
+                                                    }
+                                                },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("Xóa", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(
+                                                onClick = { prescriptionToDelete = null },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("Hủy")
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -307,6 +397,7 @@ fun DoctorPrescriptionScreen(
                     icon = Icons.Default.Add,
                     onClick = {
                         allergyWarning = null
+                        editingPrescription = null
                         medicineSearchInput = ""
                         selectedMedicine = null
                         medicineInput = ""
@@ -329,7 +420,10 @@ fun DoctorPrescriptionScreen(
                         onDismissRequest = { showAddRxDialog = false },
                         title = {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Thêm thuốc vào đơn", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    if (editingPrescription == null) "Thêm thuốc vào đơn" else "Chỉnh sửa thuốc",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
                                 Text(
                                     text = patient.fullName,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -465,7 +559,16 @@ fun DoctorPrescriptionScreen(
                                     if (repository != null && selectedMedicine != null) {
                                         scope.launch {
                                             withContext(Dispatchers.IO) {
-                                                repository.createPrescription(
+                                                editingPrescription?.let { prescription ->
+                                                    repository.updatePrescription(
+                                                        requestingAccountId = accountId,
+                                                        prescriptionId = prescription.id,
+                                                        patientId = patient.id,
+                                                        medicine = medicineInput,
+                                                        dosage = dosageInput,
+                                                        instructions = instructionsInput
+                                                    )
+                                                } ?: repository.createPrescription(
                                                     requestingAccountId = accountId,
                                                     patientId = patient.id,
                                                     medicine = medicineInput,
@@ -478,6 +581,7 @@ fun DoctorPrescriptionScreen(
                                             selectedMedicine = null
                                             dosageInput = ""
                                             instructionsInput = ""
+                                            editingPrescription = null
                                             showAddRxDialog = false
                                             reloadKey++
                                         }

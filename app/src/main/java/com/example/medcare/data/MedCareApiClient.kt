@@ -74,6 +74,10 @@ class MedCareApiClient(
         requestJson("PUT", path, body, requireAuth = true)
     }
 
+    suspend fun deleteJsonObject(path: String): JSONObject = withContext(Dispatchers.IO) {
+        requestJson("DELETE", path, null, requireAuth = true)
+    }
+
     private fun requestJson(
         method: String,
         path: String,

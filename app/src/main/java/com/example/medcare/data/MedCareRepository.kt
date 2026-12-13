@@ -937,6 +937,43 @@ class MedCareRepository(
         )
     }
 
+    fun deletePrescription(
+        requestingAccountId: Long,
+        prescriptionId: Long,
+        patientId: Long
+    ): Boolean {
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.deleteJsonObject("/prescriptions/$prescriptionId")
+            }
+            return true
+        }
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return false
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return false
+        val doctor = getDoctorByAccountId(requestingAccountId) ?: return false
+        val db = database.writableDatabase
+        val existing = db.rawQuery(
+            "SELECT prescription_code, medicine FROM prescriptions WHERE id = ? AND patient_id = ? AND doctor_id = ?",
+            arrayOf(prescriptionId.toString(), patientId.toString(), doctor.id.toString())
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else cursor.getString(0) to cursor.getString(1)
+        } ?: return false
+        val deleted = db.delete(
+            "prescriptions",
+            "id = ? AND patient_id = ? AND doctor_id = ?",
+            arrayOf(prescriptionId.toString(), patientId.toString(), doctor.id.toString())
+        )
+        if (deleted != 1) return false
+        insertAuditLog(
+            requestingAccountId,
+            "DELETE_PRESCRIPTION",
+            "PRESCRIPTION",
+            existing.first,
+            "Xóa thuốc ${existing.second} khỏi đơn của BN #$patientId"
+        )
+        return true
+    }
+
     fun getAllAccountsForAdmin(requestingAccountId: Long): List<AccountSummary> {
         if (useRemoteApi) {
             val arr = runBlocking { apiClient!!.fetchJsonArray("/admin/accounts") }
