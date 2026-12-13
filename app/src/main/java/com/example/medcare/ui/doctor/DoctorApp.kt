@@ -36,7 +36,9 @@ fun DoctorApp(
         enabled = selectedDestination != DoctorDestination.RECORDS ||
             selectedPatientId != null
     ) {
-        if (selectedDestination == DoctorDestination.EXAM && selectedPatientId != null) {
+        if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
+            selectedDestination = DoctorDestination.EXAM
+        } else if (selectedDestination == DoctorDestination.EXAM && selectedPatientId != null) {
             selectedPatientId = null
             if (examReturnDestination != DoctorDestination.EXAM) {
                 selectedDestination = examReturnDestination
@@ -47,12 +49,20 @@ fun DoctorApp(
         }
     }
 
+    val selectedNavigationDestination = if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
+        DoctorDestination.EXAM
+    } else {
+        selectedDestination
+    }
+
     MedCareRoleScaffold(
-        destinations = DoctorDestination.entries,
-        selectedDestination = selectedDestination,
+        destinations = DoctorDestination.entries.filterNot {
+            it == DoctorDestination.PRESCRIPTIONS
+        },
+        selectedDestination = selectedNavigationDestination,
         onSelectDestination = {
             selectedDestination = it
-            if (it == DoctorDestination.EXAM) selectedPatientId = null
+            selectedPatientId = null
         },
         isOnline = isOnline,
         onRetryConnection = onRetryConnection
