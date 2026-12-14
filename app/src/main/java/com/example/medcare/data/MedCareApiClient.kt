@@ -26,7 +26,8 @@ data class ApiAuthResponse(
 class MedCareApiClient(
     private val baseUrl: String = BuildConfig.MEDCARE_API_BASE_URL.trimEnd('/'),
     private val tokenProvider: () -> String? = { null },
-    private val onUnauthorized: () -> Unit = {}
+    private val onUnauthorized: () -> Unit = {},
+    private val onConnectionLost: () -> Unit = onUnauthorized
 ) {
     val isConfigured: Boolean
         get() = baseUrl.startsWith("http://") || baseUrl.startsWith("https://")
@@ -135,8 +136,10 @@ class MedCareApiClient(
         } catch (e: ApiException) {
             throw e
         } catch (e: SocketTimeoutException) {
+            if (requireAuth) onConnectionLost()
             throw ApiException.OfflineException("Hết thời gian kết nối tới máy chủ thử nghiệm.")
         } catch (e: IOException) {
+            if (requireAuth) onConnectionLost()
             throw ApiException.OfflineException("Mất kết nối mạng hoặc không thể truy cập máy chủ.")
         } finally {
             connection.disconnect()
