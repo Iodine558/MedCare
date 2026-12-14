@@ -39,10 +39,36 @@ class MedCareDatabase private constructor(
                 role_id INTEGER NOT NULL,
                 username TEXT NOT NULL UNIQUE,
                 identifier TEXT NOT NULL UNIQUE,
+                password_salt TEXT NOT NULL DEFAULT 'medcare_salt',
                 password_hash TEXT NOT NULL,
                 active INTEGER NOT NULL DEFAULT 1,
                 FOREIGN KEY(role_id) REFERENCES roles(id)
                     ON UPDATE CASCADE ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE facilities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                facility_code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                address TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE departments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                facility_id INTEGER NOT NULL,
+                dept_code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                description TEXT,
+                FOREIGN KEY(facility_id) REFERENCES facilities(id)
+                    ON UPDATE CASCADE ON DELETE CASCADE
             )
             """.trimIndent()
         )
@@ -112,11 +138,17 @@ class MedCareDatabase private constructor(
             CREATE TABLE doctors (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 account_id INTEGER NOT NULL UNIQUE,
+                facility_id INTEGER,
+                department_id INTEGER,
                 license_code TEXT NOT NULL UNIQUE,
                 full_name TEXT NOT NULL,
                 specialty TEXT,
                 FOREIGN KEY(account_id) REFERENCES accounts(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE
+                    ON UPDATE CASCADE ON DELETE CASCADE,
+                FOREIGN KEY(facility_id) REFERENCES facilities(id)
+                    ON UPDATE CASCADE ON DELETE SET NULL,
+                FOREIGN KEY(department_id) REFERENCES departments(id)
+                    ON UPDATE CASCADE ON DELETE SET NULL
             )
             """.trimIndent()
         )
@@ -153,6 +185,13 @@ class MedCareDatabase private constructor(
                 encounter_time TEXT NOT NULL,
                 diagnosis TEXT,
                 notes TEXT,
+                bp_systolic INTEGER,
+                bp_diastolic INTEGER,
+                pulse INTEGER,
+                temperature REAL,
+                weight REAL,
+                height REAL,
+                spo2 INTEGER,
                 status TEXT NOT NULL DEFAULT 'DRAFT',
                 symptoms TEXT,
                 vital_signs TEXT,
@@ -164,6 +203,35 @@ class MedCareDatabase private constructor(
                     ON UPDATE CASCADE ON DELETE CASCADE,
                 FOREIGN KEY(doctor_id) REFERENCES doctors(id)
                     ON UPDATE CASCADE ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE relative_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                patient_id INTEGER NOT NULL,
+                full_name TEXT NOT NULL,
+                relationship TEXT NOT NULL,
+                phone TEXT,
+                date_of_birth TEXT,
+                gender TEXT,
+                identity_card TEXT,
+                FOREIGN KEY(patient_id) REFERENCES patients(id)
+                    ON UPDATE CASCADE ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE health_articles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                content TEXT NOT NULL,
+                author TEXT NOT NULL,
+                published_date TEXT NOT NULL
             )
             """.trimIndent()
         )
@@ -317,9 +385,46 @@ class MedCareDatabase private constructor(
             }
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_checkin_qr_token ON appointments(checkin_qr_token)")
         }
-        if (oldVersion < 6) {
+        if (oldVersion < 9) {
             if (!hasColumn(db, "encounters", "status")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN status TEXT NOT NULL DEFAULT 'DRAFT'")
+            }
+            if (oldVersion < 9) {
+                if (!hasColumn(db, "accounts", "password_salt")) {
+                    db.execSQL("ALTER TABLE accounts ADD COLUMN password_salt TEXT NOT NULL DEFAULT 'medcare_salt'")
+                }
+                if (!hasTable(db, "facilities")) {
+                    db.execSQL("CREATE TABLE facilities (id INTEGER PRIMARY KEY AUTOINCREMENT, facility_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, address TEXT NOT NULL, phone TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
+                }
+                if (!hasTable(db, "departments")) {
+                    db.execSQL("CREATE TABLE departments (id INTEGER PRIMARY KEY AUTOINCREMENT, facility_id INTEGER NOT NULL, dept_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT, FOREIGN KEY(facility_id) REFERENCES facilities(id) ON UPDATE CASCADE ON DELETE CASCADE)")
+                }
+                if (!hasColumn(db, "doctors", "facility_id")) {
+                    db.execSQL("ALTER TABLE doctors ADD COLUMN facility_id INTEGER")
+                }
+                if (!hasColumn(db, "doctors", "department_id")) {
+                    db.execSQL("ALTER TABLE doctors ADD COLUMN department_id INTEGER")
+                }
+                listOf(
+                    "bp_systolic INTEGER",
+                    "bp_diastolic INTEGER",
+                    "pulse INTEGER",
+                    "temperature REAL",
+                    "weight REAL",
+                    "height REAL",
+                    "spo2 INTEGER"
+                ).forEach { definition ->
+                    val column = definition.substringBefore(' ')
+                    if (!hasColumn(db, "encounters", column)) {
+                        db.execSQL("ALTER TABLE encounters ADD COLUMN $definition")
+                    }
+                }
+                if (!hasTable(db, "relative_profiles")) {
+                    db.execSQL("CREATE TABLE relative_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id INTEGER NOT NULL, full_name TEXT NOT NULL, relationship TEXT NOT NULL, phone TEXT, date_of_birth TEXT, gender TEXT, identity_card TEXT, FOREIGN KEY(patient_id) REFERENCES patients(id) ON UPDATE CASCADE ON DELETE CASCADE)")
+                }
+                if (!hasTable(db, "health_articles")) {
+                    db.execSQL("CREATE TABLE health_articles (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, author TEXT NOT NULL, published_date TEXT NOT NULL)")
+                }
             }
             if (!hasColumn(db, "encounters", "symptoms")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN symptoms TEXT")
@@ -591,7 +696,8 @@ class MedCareDatabase private constructor(
         roleId: Long,
         username: String,
         identifier: String,
-        password: String
+        password: String,
+        salt: String = "salt_$username"
     ): Long = db.insertOrThrow(
         "accounts",
         null,
@@ -599,7 +705,8 @@ class MedCareDatabase private constructor(
             put("role_id", roleId)
             put("username", username)
             put("identifier", identifier)
-            put("password_hash", sha256(password))
+            put("password_salt", salt)
+            put("password_hash", sha256WithSalt(password, salt))
             put("active", 1)
         }
     )
@@ -872,7 +979,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 8
+        const val DATABASE_VERSION = 9
 
         @Volatile
         private var instance: MedCareDatabase? = null
@@ -889,5 +996,8 @@ class MedCareDatabase private constructor(
             MessageDigest.getInstance("SHA-256")
                 .digest(value.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
+
+        fun sha256WithSalt(password: String, salt: String): String =
+            sha256("$password:$salt")
     }
 }

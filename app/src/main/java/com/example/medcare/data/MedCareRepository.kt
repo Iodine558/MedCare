@@ -63,12 +63,11 @@ class MedCareRepository(
         val db = database.readableDatabase
         val sql =
             """
-            SELECT a.id
+            SELECT a.id, a.password_hash, a.password_salt
             FROM accounts a
             JOIN roles r ON r.id = a.role_id
             WHERE a.active = 1
               AND (a.identifier = ? OR a.username = ?)
-              AND a.password_hash = ?
               AND r.code = ?
             """.trimIndent()
         db.rawQuery(
@@ -76,20 +75,42 @@ class MedCareRepository(
             arrayOf(
                 normalizedIdentifier,
                 normalizedIdentifier,
-                MedCareDatabase.sha256(password),
                 roleCode
             )
         ).use { cursor ->
-            if (!cursor.moveToFirst()) return null
-            val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
-            val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: UserRole.PATIENT
-            return ApiAuthResponse(
-                accountId = id,
-                role = role,
-                accessToken = "demo-local-token-$id",
-                requiresOtp = role != UserRole.PATIENT
-            )
+            if (cursor.moveToFirst()) {
+                val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
+                val storedHash = cursor.getString(cursor.getColumnIndexOrThrow("password_hash"))
+                val saltIndex = cursor.getColumnIndex("password_salt")
+                val salt = if (saltIndex >= 0 && !cursor.isNull(saltIndex)) cursor.getString(saltIndex) else null
+                val valid = if (salt != null) {
+                    MedCareDatabase.sha256WithSalt(password, salt) == storedHash
+                } else {
+                    MedCareDatabase.sha256(password) == storedHash
+                }
+                if (!valid) return null
+                if (salt == null) {
+                    val newSalt = "salt_$id"
+                    database.writableDatabase.update(
+                        "accounts",
+                        ContentValues().apply {
+                            put("password_salt", newSalt)
+                            put("password_hash", MedCareDatabase.sha256WithSalt(password, newSalt))
+                        },
+                        "id = ?",
+                        arrayOf(id.toString())
+                    )
+                }
+                val role = UserRole.entries.firstOrNull { it.code == roleCode } ?: UserRole.PATIENT
+                return ApiAuthResponse(
+                    accountId = id,
+                    role = role,
+                    accessToken = "demo-local-token-$id",
+                    requiresOtp = role != UserRole.PATIENT
+                )
+            }
         }
+        return null
     }
 
     fun getAccountSummary(accountId: Long): AccountSummary? {
@@ -2308,5 +2329,144 @@ class MedCareRepository(
         }
 
         return AllergyWarningResult(hasWarning = false)
+    }
+
+    fun getFacilities(): List<Facility> {
+        val list = mutableListOf<Facility>()
+        database.readableDatabase.rawQuery(
+            "SELECT id, facility_code, name, address, phone, active FROM facilities WHERE active = 1 ORDER BY name ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    Facility(
+                        id = cursor.getLong(0),
+                        code = cursor.getString(1),
+                        name = cursor.getString(2),
+                        address = cursor.getString(3),
+                        phone = cursor.getString(4),
+                        active = cursor.getInt(5) == 1
+                    )
+                )
+            }
+        }
+        if (list.isEmpty()) {
+            list += Facility(1L, "FAC-001", "Bệnh viện MedCare Cơ sở 1 - Quận 1", "123 Nguyễn Huệ, Quận 1, TP.HCM", "028 1234 5678")
+            list += Facility(2L, "FAC-002", "Bệnh viện MedCare Cơ sở 2 - Thủ Đức", "456 Võ Văn Ngân, TP. Thủ Đức", "028 8765 4321")
+        }
+        return list
+    }
+
+    fun getDepartments(facilityId: Long? = null): List<Department> {
+        val sql = if (facilityId == null) {
+            "SELECT id, facility_id, dept_code, name, description FROM departments ORDER BY name ASC"
+        } else {
+            "SELECT id, facility_id, dept_code, name, description FROM departments WHERE facility_id = ? ORDER BY name ASC"
+        }
+        val args = facilityId?.let { arrayOf(it.toString()) }
+        val list = mutableListOf<Department>()
+        database.readableDatabase.rawQuery(sql, args).use { cursor ->
+            while (cursor.moveToNext()) {
+                list += Department(
+                    id = cursor.getLong(0),
+                    facilityId = cursor.getLong(1),
+                    code = cursor.getString(2),
+                    name = cursor.getString(3),
+                    description = cursor.getNullableString("description")
+                )
+            }
+        }
+        if (list.isEmpty()) {
+            list += Department(1L, 1L, "DEP-001", "Nội Hô hấp", "Khám và điều trị các bệnh lý đường hô hấp")
+            list += Department(2L, 1L, "DEP-002", "Tim mạch", "Khám và điều trị các bệnh lý tim mạch, huyết áp")
+            list += Department(3L, 1L, "DEP-003", "Nhi khoa", "Khám và chăm sóc sức khỏe trẻ em")
+            list += Department(4L, 1L, "DEP-004", "Tai Mũi Họng", "Khám và điều trị tai mũi họng")
+        }
+        return list
+    }
+
+    fun getHealthArticles(): List<HealthArticle> {
+        val list = mutableListOf<HealthArticle>()
+        database.readableDatabase.rawQuery(
+            "SELECT id, title, category, summary, content, author, published_date FROM health_articles ORDER BY id DESC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list += HealthArticle(
+                    id = cursor.getLong(0),
+                    title = cursor.getString(1),
+                    category = cursor.getString(2),
+                    summary = cursor.getString(3),
+                    content = cursor.getString(4),
+                    author = cursor.getString(5),
+                    publishedDate = cursor.getString(6)
+                )
+            }
+        }
+        if (list.isEmpty()) {
+            list += HealthArticle(1L, "Hướng dẫn phòng ngừa cúm mùa hiệu quả cho cả gia đình", "Sức khỏe thường thức", "Các giải pháp phòng bệnh cúm mùa đơn giản và khoa học.", "Giữ vệ sinh tay, đeo khẩu trang nơi đông người, tiêm vắc xin định kỳ...", "ThS. BS. Nguyễn Văn A", "2026-12-01")
+            list += HealthArticle(2L, "Chế độ dinh dưỡng hợp lý cho người bệnh cao huyết áp", "Dinh dưỡng y học", "Những thực phẩm nên ăn và nên tránh để kiểm soát huyết áp.", "Giảm muối trong bữa ăn, tăng cường rau xanh, trái cây và vận động nhẹ nhàng...", "BS CKI. Lê Thu Hà", "2026-12-05")
+        }
+        return list
+    }
+
+    fun getPatientRelatives(patientId: Long): List<RelativeProfile> {
+        val list = mutableListOf<RelativeProfile>()
+        database.readableDatabase.rawQuery(
+            "SELECT id, patient_id, full_name, relationship, phone, date_of_birth, gender, identity_card FROM relative_profiles WHERE patient_id = ? ORDER BY id DESC",
+            arrayOf(patientId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list += RelativeProfile(
+                    id = cursor.getLong(0),
+                    patientId = cursor.getLong(1),
+                    fullName = cursor.getString(2),
+                    relationship = cursor.getString(3),
+                    phone = cursor.getNullableString("phone"),
+                    dateOfBirth = cursor.getNullableString("date_of_birth"),
+                    gender = cursor.getNullableString("gender"),
+                    identityCard = cursor.getNullableString("identity_card")
+                )
+            }
+        }
+        return list
+    }
+
+    fun addRelativeProfile(
+        requestingAccountId: Long,
+        patientId: Long,
+        fullName: String,
+        relationship: String,
+        phone: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null,
+        identityCard: String? = null
+    ): Boolean {
+        val ownedPatientId = getPatientByAccountId(requestingAccountId)?.id
+        if (ownedPatientId != patientId && !canManagePatients(requestingAccountId)) return false
+        val values = ContentValues().apply {
+            put("patient_id", patientId)
+            put("full_name", fullName.trim())
+            put("relationship", relationship)
+            phone?.let { put("phone", it.trim()) }
+            dateOfBirth?.let { put("date_of_birth", it.trim()) }
+            gender?.let { put("gender", it.trim()) }
+            identityCard?.let { put("identity_card", it.trim()) }
+        }
+        return database.writableDatabase.insert("relative_profiles", null, values) != -1L
+    }
+
+    fun updateAppointmentStatus(
+        requestingAccountId: Long,
+        appointmentId: Long,
+        newStatus: String
+    ): Boolean {
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return false
+        return database.writableDatabase.update(
+            "appointments",
+            ContentValues().apply { put("status", newStatus) },
+            "id = ?",
+            arrayOf(appointmentId.toString())
+        ) > 0
     }
 }

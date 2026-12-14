@@ -107,6 +107,8 @@ fun LoginScreen(
     var otpCode by remember { mutableStateOf("") }
     var otpAttempts by remember { mutableIntStateOf(0) }
     var pendingOtpAccount by remember { mutableStateOf<AuthenticatedAccount?>(null) }
+    var showGuestPortal by remember { mutableStateOf(false) }
+    var showGuestLoginAlert by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
 
@@ -219,35 +221,46 @@ fun LoginScreen(
 
             // Top Brand & Trust Intro
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.size(48.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.HealthAndSafety,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.HealthAndSafety,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Cổng Y tế MedCare",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = "Hệ thống Quản lý Bệnh viện & EMR",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Column {
-                    Text(
-                        text = "Cổng Y tế MedCare",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Text(
-                        text = "Hệ thống Quản lý Bệnh viện & EMR",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                TextButton(onClick = { showGuestPortal = true }) {
+                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Khách", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -671,6 +684,87 @@ fun LoginScreen(
                 )
             }
         }
+    }
+
+    if (showGuestPortal) {
+        AlertDialog(
+            onDismissRequest = { showGuestPortal = false },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("CỔNG THÔNG TIN KHÁCH THAM QUAN", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("CƠ SỞ Y TẾ & CHUYÊN KHOA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("• CS1: 123 Nguyễn Huệ, Q.1, TP.HCM\n• CS2: 456 Võ Văn Ngân, TP. Thủ Đức\n• Chuyên khoa: Nội Hô hấp, Tim mạch, Nhi khoa, Tai Mũi Họng", style = MaterialTheme.typography.bodySmall)
+
+                    HorizontalDivider()
+
+                    Text("BẢNG GIÁ DỊCH VỤ THAM KHẢO", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("• Khám thường: 150.000đ | Khám Bác sĩ CKI: 250.000đ\n• Xét nghiệm công thức máu (CBC): 150.000đ\n• Chụp X-quang ngực thẳng: 200.000đ | Siêu âm ổ bụng: 250.000đ", style = MaterialTheme.typography.bodySmall)
+
+                    HorizontalDivider()
+
+                    Text("BÀI VIẾT SỨC KHỎE NỔI BẬT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("1. Hướng dẫn phòng ngừa cúm mùa cho gia đình\n2. Dinh dưỡng hợp lý cho người bệnh cao huyết áp", style = MaterialTheme.typography.bodySmall)
+
+                    HorizontalDivider()
+
+                    Text("HOTLINE TƯ VẤN & CẤP CỨU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    Text("Tổng đài hỗ trợ 24/7: 1900 1234", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                MedCarePrimaryButton(
+                    text = "Đặt lịch khám bệnh",
+                    icon = Icons.Default.LocalHospital,
+                    onClick = {
+                        showGuestPortal = false
+                        showGuestLoginAlert = true
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showGuestPortal = false }) {
+                    Text("Đóng")
+                }
+            }
+        )
+    }
+
+    if (showGuestLoginAlert) {
+        AlertDialog(
+            onDismissRequest = { showGuestLoginAlert = false },
+            title = { Text("Yêu cầu đăng nhập", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text("Vui lòng đăng nhập tài khoản Bệnh nhân để thực hiện đặt lịch khám và chọn khung giờ khám bệnh.", style = MaterialTheme.typography.bodyMedium)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showGuestLoginAlert = false
+                        selectedRole = UserRole.PATIENT
+                    }
+                ) {
+                    Text("Đăng nhập ngay", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGuestLoginAlert = false }) {
+                    Text("Để sau")
+                }
+            }
+        )
     }
 }
 
