@@ -456,11 +456,34 @@ class MedCareDatabaseInstrumentedTest {
         val createRes = repository.createPatient(patientAccountId, "Test Name")
         assertTrue(createRes is PatientOperationResult.Error)
 
-        val updateRes = repository.updatePatient(patientAccountId, 1L, "Test Name")
+        val updateRes = repository.updatePatient(patientAccountId, 2L, "Test Name")
         assertTrue(updateRes is PatientOperationResult.Error)
 
         val mergeRes = repository.mergePatientRecords(patientAccountId, 1L, 2L)
         assertTrue(mergeRes is MergePatientResult.Error)
+    }
+
+    @Test
+    fun patientCanUpdateOwnPersonalInformation() {
+        val patientAccountId = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        val patient = requireNotNull(repository.getPatientByAccountId(patientAccountId))
+
+        val result = repository.updatePatient(
+            requestingAccountId = patientAccountId,
+            patientId = patient.id,
+            fullName = "Nguyễn Minh An Updated",
+            identityCard = patient.identityCard,
+            dateOfBirth = patient.dateOfBirth,
+            gender = patient.gender,
+            phone = "0912345678",
+            address = "Địa chỉ mới"
+        )
+
+        assertTrue("Expected successful self-update, got $result", result is PatientOperationResult.Success)
+        val updated = requireNotNull(repository.getPatientByAccountId(patientAccountId))
+        assertEquals("Nguyễn Minh An Updated", updated.fullName)
+        assertEquals("0912345678", updated.phone)
+        assertEquals("Địa chỉ mới", updated.address)
     }
 
     @Test
