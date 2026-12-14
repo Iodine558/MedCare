@@ -1418,6 +1418,7 @@ class MedCareRepository(
         id = getLong("id"),
         accountId = if (isNull("account_id") || !has("account_id")) null else optLong("account_id"),
         medicalRecordCode = optString("medical_record_code", ""),
+        identityCard = optNullableString("identity_card"),
         fullName = optString("full_name", ""),
         dateOfBirth = optNullableString("date_of_birth"),
         gender = optNullableString("gender"),
@@ -1853,7 +1854,8 @@ class MedCareRepository(
         phone: String? = null,
         address: String? = null
     ): PatientOperationResult {
-        if (!canManagePatients(requestingAccountId)) {
+        val canManage = canManagePatients(requestingAccountId)
+        if (!canManage && getPatientByAccountId(requestingAccountId)?.id != patientId) {
             return PatientOperationResult.Error("Tài khoản không có quyền cập nhật hồ sơ bệnh nhân")
         }
 
@@ -1872,9 +1874,29 @@ class MedCareRepository(
             return PatientOperationResult.Error("Số điện thoại không hợp lệ")
         }
 
+        if (useRemoteApi) {
+            val body = JSONObject().apply {
+                put("full_name", trimmedName)
+                put("identity_card", trimmedCard ?: JSONObject.NULL)
+                put("date_of_birth", dateOfBirth?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+                put("gender", gender?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+                put("phone", trimmedPhone ?: JSONObject.NULL)
+                put("address", address?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+            }
+            val response = runBlocking {
+                apiClient!!.putJsonObject("/patients/$patientId", body)
+            }
+            val data = response.optJSONObject("data") ?: response
+            return if (data.has("id")) {
+                PatientOperationResult.Success(data.toPatient())
+            } else {
+                PatientOperationResult.Error("Cập nhật thất bại")
+            }
+        }
+
         val db = database.writableDatabase
 
-        if (trimmedCard != null) {
+        if (trimmedCard != null && trimmedCard != existing.identityCard) {
             db.rawQuery(
                 "SELECT COUNT(*) FROM patients WHERE identity_card = ? AND id != ?",
                 arrayOf(trimmedCard, patientId.toString())

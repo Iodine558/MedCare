@@ -28,9 +28,12 @@ import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.example.medcare.data.Charge
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
+import com.example.medcare.data.PatientOperationResult
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareDangerButton
 import com.example.medcare.ui.components.MedCareLogoutDialog
@@ -63,11 +68,17 @@ import com.example.medcare.ui.components.MedCareTopBar
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class PatientProfileData(
     val patient: Patient,
     val charges: List<Charge>
+)
+
+private data class PatientProfileEditData(
+    val patient: Patient,
+    val errorMessage: String? = null
 )
 
 @Composable
@@ -91,6 +102,9 @@ fun PatientProfileScreen(
     var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
     var infoDialogTitle by remember(accountId) { mutableStateOf<String?>(null) }
     var infoDialogBody by remember(accountId) { mutableStateOf<String?>(null) }
+    var editingProfile by remember(accountId) { mutableStateOf<PatientProfileEditData?>(null) }
+    var isSavingProfile by remember(accountId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
@@ -221,11 +235,10 @@ fun PatientProfileScreen(
                         }
 
                         MedCareTonalButton(
-                            text = "Thông tin hành chính",
+                            text = "Chỉnh sửa thông tin cá nhân",
                             icon = Icons.Default.Edit,
                             onClick = {
-                                infoDialogTitle = "Thông tin cá nhân"
-                                infoDialogBody = "Họ tên: ${patient.fullName}\nMã hồ sơ: ${patient.medicalRecordCode}\nNgày sinh: ${patient.dateOfBirth ?: "-"}\nGiới tính: ${patient.gender ?: "-"}\nSĐT: ${patient.phone ?: "-"}\nĐịa chỉ: ${patient.address ?: "-"}"
+                                editingProfile = PatientProfileEditData(patient)
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -445,6 +458,149 @@ fun PatientProfileScreen(
             }
         )
     }
+
+    editingProfile?.let { editData ->
+        PatientProfileEditDialog(
+            patient = editData.patient,
+            errorMessage = editData.errorMessage,
+            isSaving = isSavingProfile,
+            onDismiss = {
+                if (!isSavingProfile) {
+                    editingProfile = null
+                }
+            },
+            onConfirm = { fullName, dateOfBirth, gender, phone, address ->
+                if (repository == null || accountId < 0L) {
+                    editingProfile = null
+                } else {
+                    scope.launch {
+                        isSavingProfile = true
+                        val result = withContext(Dispatchers.IO) {
+                            repository.updatePatient(
+                                requestingAccountId = accountId,
+                                patientId = editData.patient.id,
+                                fullName = fullName,
+                                identityCard = editData.patient.identityCard,
+                                dateOfBirth = dateOfBirth,
+                                gender = gender,
+                                phone = phone,
+                                address = address
+                            )
+                        }
+                        isSavingProfile = false
+                        when (result) {
+                            is PatientOperationResult.Success -> {
+                                editingProfile = null
+                                reloadKey++
+                                infoDialogTitle = "Cập nhật thành công"
+                                infoDialogBody = "Thông tin cá nhân của bạn đã được lưu."
+                            }
+                            is PatientOperationResult.Error -> {
+                                editingProfile = editData.copy(errorMessage = result.message)
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PatientProfileEditDialog(
+    patient: Patient,
+    errorMessage: String?,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (fullName: String, dateOfBirth: String, gender: String, phone: String, address: String) -> Unit
+) {
+    var fullName by remember(patient.id) { mutableStateOf(patient.fullName) }
+    var dateOfBirth by remember(patient.id) { mutableStateOf(patient.dateOfBirth.orEmpty()) }
+    var gender by remember(patient.id) { mutableStateOf(patient.gender.orEmpty()) }
+    var phone by remember(patient.id) { mutableStateOf(patient.phone.orEmpty()) }
+    var address by remember(patient.id) { mutableStateOf(patient.address.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chỉnh sửa thông tin cá nhân") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text("Họ và tên *") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Số điện thoại") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Địa chỉ") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = dateOfBirth,
+                    onValueChange = { dateOfBirth = it },
+                    label = { Text("Ngày sinh (YYYY-MM-DD)") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = gender,
+                    onValueChange = { gender = it },
+                    label = { Text("Giới tính") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(fullName, dateOfBirth, gender, phone, address) },
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text("Lưu thay đổi")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Hủy")
+            }
+        }
+    )
 }
 
 @Preview(showBackground = true)
