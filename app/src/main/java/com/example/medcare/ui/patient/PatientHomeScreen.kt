@@ -866,11 +866,31 @@ fun PatientHomeScreen(
                         onDismissRequest = { showCardQrDialog = false },
                         title = { Text("Thẻ Khám Chữa Bệnh") },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Họ tên: ${patient.fullName}", fontWeight = FontWeight.Bold)
-                                Text("Mã hồ sơ: ${patient.medicalRecordCode}")
-                                Text("Ngày sinh: ${patient.dateOfBirth ?: "Chưa cập nhật"}")
-                                Text("Giới tính: ${patient.gender ?: "Chưa cập nhật"}")
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val qrBitmap = remember(patient.medicalRecordCode) {
+                                    createQrBitmap(patient.medicalRecordCode, sizePx = 512)
+                                }
+                                if (qrBitmap != null) {
+                                    Image(
+                                        bitmap = qrBitmap.asImageBitmap(),
+                                        contentDescription = "Mã QR thẻ khám chữa bệnh của ${patient.fullName}",
+                                        modifier = Modifier.size(220.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Không thể tạo mã QR.",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                Text(
+                                    text = "Đưa mã QR này tại quầy tiếp đón hoặc kiosk.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         },
                         confirmButton = {
