@@ -9,7 +9,7 @@ data class Patient(
     val dateOfBirth: String?,
     val gender: String?,
     val phone: String?,
-    val address: String? = null
+    val address: String?
 )
 
 data class Doctor(
@@ -27,7 +27,6 @@ data class Allergy(
     val reaction: String?,
     val severity: String
 )
-
 data class DuplicatePatientGroup(
     val reason: String,
     val patients: List<Patient>
@@ -83,7 +82,7 @@ data class DoctorSchedule(
     val facilityId: Long,
     val departmentId: Long,
     val workDate: String,
-    val shiftType: String, // "SANG", "CHIEU", "CA_NGAY"
+    val shiftType: String,
     val maxPatients: Int = 20,
     val status: String = "HOAT_DONG"
 )
@@ -107,6 +106,11 @@ data class Encounter(
     val time: String,
     val diagnosis: String?,
     val notes: String?,
+    val status: String = "DRAFT",
+    val symptoms: String? = null,
+    val vitalSigns: String? = null,
+    val completedAt: String? = null,
+    val updatedAt: String? = null,
     val vitals: Vitals? = null
 )
 
@@ -114,7 +118,7 @@ data class RelativeProfile(
     val id: Long,
     val patientId: Long,
     val fullName: String,
-    val relationship: String, // "BO", "ME", "CON", "VON_CHONG", "KHAC"
+    val relationship: String,
     val phone: String?,
     val dateOfBirth: String?,
     val gender: String?,
@@ -140,7 +144,7 @@ data class PrescriptionItem(
     val dosePerIntake: String,
     val timesPerDay: Int,
     val days: Int,
-    val usageTime: String, // "Truoc an", "Sau an", "Khi sot", v.v.
+    val usageTime: String,
     val notes: String? = null
 )
 
@@ -179,6 +183,91 @@ data class LabResult(
     val time: String?
 )
 
+data class LabOrderWithResult(
+    val orderId: Long,
+    val orderCode: String,
+    val orderType: String,
+    val description: String,
+    val orderStatus: String,
+    val doctorName: String,
+    val result: LabResult?
+)
+
+data class Charge(
+    val id: Long,
+    val code: String,
+    val encounterId: Long?,
+    val patientId: Long,
+    val description: String,
+    val amountMinor: Int,
+    val status: String
+)
+
+data class PatientRecordOverview(
+    val patient: Patient,
+    val allergies: List<Allergy>,
+    val latestAppointment: Appointment?,
+    val latestEncounter: Encounter?
+)
+
+data class AccountSummary(
+    val accountId: Long,
+    val username: String,
+    val identifier: String,
+    val roleCode: String,
+    val roleName: String,
+    val displayName: String,
+    val active: Boolean
+)
+
+data class AccountProvisionRequest(
+    val username: String,
+    val identifier: String,
+    val password: String,
+    val role: UserRole,
+    val displayName: String,
+    val profileCode: String? = null,
+    val specialty: String? = null
+)
+
+sealed interface AccountProvisionResult {
+    data class Success(val account: AccountSummary) : AccountProvisionResult
+    data class Error(val message: String) : AccountProvisionResult
+}
+
+data class AuditLogEntry(
+    val id: Long,
+    val accountId: Long?,
+    val actorName: String?,
+    val action: String,
+    val entityType: String,
+    val entityId: String?,
+    val details: String?,
+    val createdAt: String
+)
+
+data class AccountSession(
+    val sessionId: String,
+    val accountId: Long,
+    val deviceName: String?,
+    val ipAddress: String?,
+    val createdAt: String?,
+    val expiresAt: String?,
+    val active: Boolean
+)
+
+data class BackupStatus(
+    val verified: Boolean,
+    val environment: String?,
+    val lastBackupAt: String?,
+    val result: String?
+)
+
+data class BackupRestoreResult(
+    val success: Boolean,
+    val environment: String?,
+    val message: String
+)
 data class Medicine(
     val id: Long,
     val code: String,
@@ -226,51 +315,3 @@ sealed interface AllergyOperationResult {
     data class Success(val allergy: PatientAllergy) : AllergyOperationResult
     data class Error(val message: String) : AllergyOperationResult
 }
-
-data class LabOrderWithResult(
-    val orderId: Long,
-    val orderCode: String,
-    val orderType: String,
-    val description: String,
-    val orderStatus: String,
-    val doctorName: String,
-    val result: LabResult?
-)
-
-data class Charge(
-    val id: Long,
-    val code: String,
-    val encounterId: Long?,
-    val patientId: Long,
-    val description: String,
-    val amountMinor: Int,
-    val status: String
-)
-
-data class PatientRecordOverview(
-    val patient: Patient,
-    val allergies: List<Allergy>,
-    val latestAppointment: Appointment?,
-    val latestEncounter: Encounter?
-)
-
-data class AccountSummary(
-    val accountId: Long,
-    val username: String,
-    val identifier: String,
-    val roleCode: String,
-    val roleName: String,
-    val displayName: String,
-    val active: Boolean
-)
-
-data class AuditLogEntry(
-    val id: Long,
-    val accountId: Long?,
-    val actorName: String?,
-    val action: String,
-    val entityType: String,
-    val entityId: String?,
-    val details: String?,
-    val createdAt: String
-)

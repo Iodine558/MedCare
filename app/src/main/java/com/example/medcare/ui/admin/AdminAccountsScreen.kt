@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,9 +45,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.AccountSummary
+import com.example.medcare.data.AccountProvisionRequest
+import com.example.medcare.data.AccountProvisionResult
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.MedCareAlertBanner
@@ -84,6 +88,7 @@ fun AdminAccountsScreen(
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var pendingToggleAccount by remember(accountId) { mutableStateOf<AccountSummary?>(null) }
     var showRbacDialog by remember(accountId) { mutableStateOf(false) }
+    var showProvisionDialog by remember(accountId) { mutableStateOf(false) }
     var feedbackMessage by remember(accountId) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -192,9 +197,7 @@ fun AdminAccountsScreen(
                 MedCareTonalButton(
                     text = "Cấp tài khoản (KAN-25)",
                     icon = Icons.Default.PersonAdd,
-                    onClick = {
-                        feedbackMessage = "Quy trình tạo tài khoản mới và phân quyền nâng cao đang được theo dõi tại KAN-25."
-                    }
+                    onClick = { showProvisionDialog = true }
                 )
             }
 
@@ -434,6 +437,7 @@ fun AdminAccountsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+
                     }
                 }
             },
@@ -447,6 +451,163 @@ fun AdminAccountsScreen(
             }
         )
     }
+
+    if (showProvisionDialog) {
+        ProvisionAccountDialog(
+            onDismiss = { showProvisionDialog = false },
+            onSubmit = { request ->
+                showProvisionDialog = false
+                if (repository == null || accountId < 0L) {
+                    feedbackMessage = "Chế độ xem trước không thay đổi cơ sở dữ liệu."
+                } else {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            repository.provisionAccount(accountId, request)
+                        }
+                        when (result) {
+                            is AccountProvisionResult.Success -> {
+                                feedbackMessage = "Đã cấp tài khoản ${result.account.identifier} cho ${result.account.displayName}."
+                                reloadKey++
+                            }
+                            is AccountProvisionResult.Error -> feedbackMessage = result.message
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ProvisionAccountDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (AccountProvisionRequest) -> Unit
+) {
+    var displayName by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var identifier by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var profileCode by remember { mutableStateOf("") }
+    var specialty by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(UserRole.PATIENT) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Cấp tài khoản mới",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("Họ và tên") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Tên đăng nhập") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = identifier,
+                    onValueChange = { identifier = it },
+                    label = { Text("Mã định danh") },
+                    supportingText = { Text("Ví dụ: BN-001, BS-001 hoặc QT-001") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Mật khẩu tạm thời") },
+                    supportingText = { Text("Tối thiểu 8 ký tự") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Vai trò",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UserRole.entries.forEach { option ->
+                        MedCareFilterChip(
+                            title = option.label,
+                            count = null,
+                            selected = role == option,
+                            onClick = { role = option }
+                        )
+                    }
+                }
+                if (role != UserRole.ADMIN) {
+                    OutlinedTextField(
+                        value = profileCode,
+                        onValueChange = { profileCode = it },
+                        label = {
+                            Text(if (role == UserRole.DOCTOR) "Mã hành nghề" else "Mã hồ sơ bệnh án")
+                        },
+                        supportingText = {
+                            Text(if (role == UserRole.DOCTOR) "Bắt buộc với bác sĩ" else "Có thể để trống để tự sinh mã hồ sơ")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (role == UserRole.DOCTOR) {
+                    OutlinedTextField(
+                        value = specialty,
+                        onValueChange = { specialty = it },
+                        label = { Text("Chuyên khoa") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSubmit(
+                        AccountProvisionRequest(
+                            username = username,
+                            identifier = identifier,
+                            password = password,
+                            role = role,
+                            displayName = displayName,
+                            profileCode = profileCode,
+                            specialty = specialty
+                        )
+                    )
+                },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Cấp tài khoản", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Hủy")
+            }
+        }
+    )
 }
 
 @Composable

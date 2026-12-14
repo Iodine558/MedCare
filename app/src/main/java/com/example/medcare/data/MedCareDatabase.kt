@@ -15,6 +15,13 @@ class MedCareDatabase private constructor(
         db.setForeignKeyConstraintsEnabled(true)
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (hasTable(db, "patients") && !hasColumn(db, "patients", "identity_card")) {
+            db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+        }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -147,26 +154,6 @@ class MedCareDatabase private constructor(
         )
         db.execSQL(
             """
-            CREATE TABLE doctor_schedules (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                doctor_id INTEGER NOT NULL,
-                facility_id INTEGER NOT NULL,
-                department_id INTEGER NOT NULL,
-                work_date TEXT NOT NULL,
-                shift_type TEXT NOT NULL,
-                max_patients INTEGER NOT NULL DEFAULT 20,
-                status TEXT NOT NULL DEFAULT 'HOAT_DONG',
-                FOREIGN KEY(doctor_id) REFERENCES doctors(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE,
-                FOREIGN KEY(facility_id) REFERENCES facilities(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE,
-                FOREIGN KEY(department_id) REFERENCES departments(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
             CREATE TABLE appointments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 appointment_code TEXT NOT NULL UNIQUE,
@@ -175,6 +162,11 @@ class MedCareDatabase private constructor(
                 appointment_time TEXT NOT NULL,
                 status TEXT NOT NULL,
                 reason TEXT,
+                queue_number INTEGER,
+                room_name TEXT DEFAULT 'Phòng khám 204',
+                checked_in_at TEXT,
+                checkin_qr_token TEXT UNIQUE,
+                checkin_qr_expires_at TEXT,
                 FOREIGN KEY(patient_id) REFERENCES patients(id)
                     ON UPDATE CASCADE ON DELETE CASCADE,
                 FOREIGN KEY(doctor_id) REFERENCES doctors(id)
@@ -200,6 +192,11 @@ class MedCareDatabase private constructor(
                 weight REAL,
                 height REAL,
                 spo2 INTEGER,
+                status TEXT NOT NULL DEFAULT 'DRAFT',
+                symptoms TEXT,
+                vital_signs TEXT,
+                completed_at TEXT,
+                updated_at TEXT,
                 FOREIGN KEY(appointment_id) REFERENCES appointments(id)
                     ON UPDATE CASCADE ON DELETE SET NULL,
                 FOREIGN KEY(patient_id) REFERENCES patients(id)
@@ -235,6 +232,23 @@ class MedCareDatabase private constructor(
                 content TEXT NOT NULL,
                 author TEXT NOT NULL,
                 published_date TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE encounter_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                encounter_id INTEGER NOT NULL,
+                changed_by_account_id INTEGER NOT NULL,
+                change_type TEXT NOT NULL,
+                previous_value TEXT,
+                new_value TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(encounter_id) REFERENCES encounters(id)
+                    ON UPDATE CASCADE ON DELETE CASCADE,
+                FOREIGN KEY(changed_by_account_id) REFERENCES accounts(id)
+                    ON UPDATE CASCADE ON DELETE RESTRICT
             )
             """.trimIndent()
         )
@@ -343,21 +357,132 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS audit_logs")
-        db.execSQL("DROP TABLE IF EXISTS charges")
-        db.execSQL("DROP TABLE IF EXISTS results")
-        db.execSQL("DROP TABLE IF EXISTS orders")
-        db.execSQL("DROP TABLE IF EXISTS prescriptions")
-        db.execSQL("DROP TABLE IF EXISTS encounters")
-        db.execSQL("DROP TABLE IF EXISTS appointments")
-        db.execSQL("DROP TABLE IF EXISTS doctors")
-        db.execSQL("DROP TABLE IF EXISTS allergies")
-        db.execSQL("DROP TABLE IF EXISTS services")
-        db.execSQL("DROP TABLE IF EXISTS medicines")
-        db.execSQL("DROP TABLE IF EXISTS patients")
-        db.execSQL("DROP TABLE IF EXISTS accounts")
-        db.execSQL("DROP TABLE IF EXISTS roles")
-        onCreate(db)
+        if (oldVersion < 3) {
+            if (!hasColumn(db, "patients", "identity_card")) {
+                db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+            }
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
+            )
+        }
+        if (oldVersion < 4) {
+            if (!hasColumn(db, "appointments", "queue_number")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN queue_number INTEGER")
+            }
+            if (!hasColumn(db, "appointments", "room_name")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN room_name TEXT DEFAULT 'Phòng khám 204'")
+            }
+            if (!hasColumn(db, "appointments", "checked_in_at")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN checked_in_at TEXT")
+            }
+        }
+        if (oldVersion < 5) {
+            if (!hasColumn(db, "appointments", "checkin_qr_token")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN checkin_qr_token TEXT")
+            }
+            if (!hasColumn(db, "appointments", "checkin_qr_expires_at")) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN checkin_qr_expires_at TEXT")
+            }
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_checkin_qr_token ON appointments(checkin_qr_token)")
+        }
+        if (oldVersion < 9) {
+            if (!hasColumn(db, "encounters", "status")) {
+                db.execSQL("ALTER TABLE encounters ADD COLUMN status TEXT NOT NULL DEFAULT 'DRAFT'")
+            }
+            if (oldVersion < 9) {
+                if (!hasColumn(db, "accounts", "password_salt")) {
+                    db.execSQL("ALTER TABLE accounts ADD COLUMN password_salt TEXT NOT NULL DEFAULT 'medcare_salt'")
+                }
+                if (!hasTable(db, "facilities")) {
+                    db.execSQL("CREATE TABLE facilities (id INTEGER PRIMARY KEY AUTOINCREMENT, facility_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, address TEXT NOT NULL, phone TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)")
+                }
+                if (!hasTable(db, "departments")) {
+                    db.execSQL("CREATE TABLE departments (id INTEGER PRIMARY KEY AUTOINCREMENT, facility_id INTEGER NOT NULL, dept_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT, FOREIGN KEY(facility_id) REFERENCES facilities(id) ON UPDATE CASCADE ON DELETE CASCADE)")
+                }
+                if (!hasColumn(db, "doctors", "facility_id")) {
+                    db.execSQL("ALTER TABLE doctors ADD COLUMN facility_id INTEGER")
+                }
+                if (!hasColumn(db, "doctors", "department_id")) {
+                    db.execSQL("ALTER TABLE doctors ADD COLUMN department_id INTEGER")
+                }
+                listOf(
+                    "bp_systolic INTEGER",
+                    "bp_diastolic INTEGER",
+                    "pulse INTEGER",
+                    "temperature REAL",
+                    "weight REAL",
+                    "height REAL",
+                    "spo2 INTEGER"
+                ).forEach { definition ->
+                    val column = definition.substringBefore(' ')
+                    if (!hasColumn(db, "encounters", column)) {
+                        db.execSQL("ALTER TABLE encounters ADD COLUMN $definition")
+                    }
+                }
+                if (!hasTable(db, "relative_profiles")) {
+                    db.execSQL("CREATE TABLE relative_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id INTEGER NOT NULL, full_name TEXT NOT NULL, relationship TEXT NOT NULL, phone TEXT, date_of_birth TEXT, gender TEXT, identity_card TEXT, FOREIGN KEY(patient_id) REFERENCES patients(id) ON UPDATE CASCADE ON DELETE CASCADE)")
+                }
+                if (!hasTable(db, "health_articles")) {
+                    db.execSQL("CREATE TABLE health_articles (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, author TEXT NOT NULL, published_date TEXT NOT NULL)")
+                }
+            }
+            if (!hasColumn(db, "encounters", "symptoms")) {
+                db.execSQL("ALTER TABLE encounters ADD COLUMN symptoms TEXT")
+            }
+            if (!hasColumn(db, "encounters", "vital_signs")) {
+                db.execSQL("ALTER TABLE encounters ADD COLUMN vital_signs TEXT")
+            }
+            if (!hasColumn(db, "encounters", "completed_at")) {
+                db.execSQL("ALTER TABLE encounters ADD COLUMN completed_at TEXT")
+            }
+            if (!hasColumn(db, "encounters", "updated_at")) {
+                db.execSQL("ALTER TABLE encounters ADD COLUMN updated_at TEXT")
+            }
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS encounter_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    encounter_id INTEGER NOT NULL,
+                    changed_by_account_id INTEGER NOT NULL,
+                    change_type TEXT NOT NULL,
+                    previous_value TEXT,
+                    new_value TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(encounter_id) REFERENCES encounters(id)
+                        ON UPDATE CASCADE ON DELETE CASCADE,
+                    FOREIGN KEY(changed_by_account_id) REFERENCES accounts(id)
+                        ON UPDATE CASCADE ON DELETE RESTRICT
+                )
+                """.trimIndent()
+            )
+        }
+        if (oldVersion < 7) {
+            if (!hasColumn(db, "patients", "identity_card")) {
+                db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
+            }
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
+            )
+        }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean {
+        db.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIndex) == columnName) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasTable(db: SQLiteDatabase, tableName: String): Boolean {
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            arrayOf(tableName)
+        ).use { cursor ->
+            return cursor.moveToFirst()
+        }
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
@@ -384,6 +509,7 @@ class MedCareDatabase private constructor(
         try {
             val db = writableDatabase
             db.execSQL("DELETE FROM audit_logs")
+            db.execSQL("DELETE FROM encounter_history")
             db.execSQL("DELETE FROM charges")
             db.execSQL("DELETE FROM results")
             db.execSQL("DELETE FROM orders")
@@ -853,7 +979,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 9
 
         @Volatile
         private var instance: MedCareDatabase? = null

@@ -220,13 +220,13 @@ fun AdminSecurityScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "99/100",
+                                    text = "Chưa xác minh",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "An toàn",
+                                    text = "Điểm số",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.medCareColors.success
                                 )
@@ -305,13 +305,13 @@ fun AdminSecurityScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "03:00 Sáng nay",
+                                text = "Chưa có dữ liệu kiểm chứng",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "SQLite local snapshot • Thành công 100%",
+                                text = "Trạng thái sao lưu chưa được xác nhận bởi API.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -333,14 +333,18 @@ fun AdminSecurityScreen(
                             icon = Icons.Default.CloudUpload,
                             enabled = isOnline,
                             onClick = {
-                                securityNotice = "Đã tạo bản sao lưu cấu hình an toàn lúc hiện tại."
+                                if (repository == null) {
+                                    securityNotice = "Sao lưu cần kết nối API được cấu hình và xác nhận."
+                                } else {
+                                    securityNotice = "Chức năng sao lưu chỉ thực hiện sau khi API xác nhận và ghi nhận."
+                                }
                             },
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         MedCareTonalButton(
                             text = "Kiểm tra khôi phục",
                             onClick = {
-                                securityNotice = "Kiểm tra tính toàn vẹn dữ liệu hoàn tất: Không phát hiện sai lệch."
+                                securityNotice = "Khôi phục thử chỉ được phép trong môi trường thử nghiệm và cần xác nhận."
                             }
                         )
                     }

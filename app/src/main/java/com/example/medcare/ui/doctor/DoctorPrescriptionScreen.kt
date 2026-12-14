@@ -1,6 +1,7 @@
 package com.example.medcare.ui.doctor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -17,10 +19,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.Allergy
+import com.example.medcare.data.Medicine
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
 import com.example.medcare.data.Prescription
@@ -79,7 +88,12 @@ fun DoctorPrescriptionScreen(
     var uiState by remember(accountId, selectedPatientId) { mutableStateOf<UiState<DoctorPrescriptionData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showAddRxDialog by remember(accountId) { mutableStateOf(false) }
+    var editingPrescription by remember(accountId) { mutableStateOf<Prescription?>(null) }
+    var prescriptionToDelete by remember(accountId) { mutableStateOf<Prescription?>(null) }
     var medicineInput by remember(accountId) { mutableStateOf("") }
+    var medicineSearchInput by remember(accountId) { mutableStateOf("") }
+    var selectedMedicine by remember(accountId) { mutableStateOf<Medicine?>(null) }
+    var medicines by remember(accountId) { mutableStateOf<List<Medicine>>(emptyList()) }
     var dosageInput by remember(accountId) { mutableStateOf("") }
     var instructionsInput by remember(accountId) { mutableStateOf("") }
     var allergyWarning by remember(accountId) { mutableStateOf<String?>(null) }
@@ -88,9 +102,19 @@ fun DoctorPrescriptionScreen(
 
     LaunchedEffect(accountId, selectedPatientId, reloadKey) {
         if (repository == null || accountId < 0L) {
+            medicines = demoMedicines()
             uiState = UiState.Success(
                 DoctorPrescriptionData(
-                    patient = Patient(1L, 1L, "MR-DEMO-001", "Nguyễn Minh An", "1995-04-18", "Nữ", "0900000001", null),
+                    patient = Patient(
+                        id = 1L,
+                        accountId = 1L,
+                        medicalRecordCode = "MR-DEMO-001",
+                        fullName = "Nguyễn Minh An",
+                        dateOfBirth = "1995-04-18",
+                        gender = "Nữ",
+                        phone = "0900000001",
+                        address = null
+                    ),
                     allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
                     prescriptions = listOf(
                         Prescription(1L, "RX-DEMO-001", 1L, 1L, 1L, "Vitamin C", "500mg/ngày", "Uống sau bữa sáng")
@@ -100,6 +124,17 @@ fun DoctorPrescriptionScreen(
             return@LaunchedEffect
         }
         uiState = UiState.Loading
+        val medicineCatalogResult = runCatching {
+            withContext(Dispatchers.IO) { repository.searchMedicines() }
+        }
+        if (medicineCatalogResult.isFailure) {
+            uiState = UiState.Error(
+                title = "Không thể tải danh mục thuốc",
+                message = "Vui lòng thử lại sau."
+            )
+            return@LaunchedEffect
+        }
+        medicines = medicineCatalogResult.getOrThrow()
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val targetId = selectedPatientId
@@ -253,7 +288,50 @@ fun DoctorPrescriptionScreen(
                                         text = "${idx + 1}. ${rx.medicine}",
                                         style = MaterialTheme.typography.titleMedium
                                     )
-                                    MedCareStatusBadge(text = rx.dosage ?: "-")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        MedCareStatusBadge(text = rx.dosage ?: "-")
+                                        IconButton(
+                                            onClick = {
+                                                editingPrescription = rx
+                                                val catalogMedicine = medicines.firstOrNull { medicine ->
+                                                    medicine.name.equals(rx.medicine, ignoreCase = true) ||
+                                                        medicine.name.contains(rx.medicine, ignoreCase = true) ||
+                                                        rx.medicine.contains(medicine.name, ignoreCase = true)
+                                                }
+                                                selectedMedicine = catalogMedicine
+                                                medicineInput = catalogMedicine?.name ?: rx.medicine
+                                                medicineSearchInput = ""
+                                                dosageInput = rx.dosage.orEmpty()
+                                                instructionsInput = rx.instructions.orEmpty()
+                                                allergyWarning = catalogMedicine?.let { medicine ->
+                                                    data.allergies.firstOrNull { allergy ->
+                                                        medicine.name.contains(allergy.substance, ignoreCase = true) ||
+                                                            medicine.activeIngredient.orEmpty().contains(
+                                                                allergy.substance,
+                                                                ignoreCase = true
+                                                            )
+                                                    }?.let { allergy ->
+                                                        "Cảnh báo: Bệnh nhân dị ứng với ${allergy.substance}!"
+                                                    }
+                                                }
+                                                showAddRxDialog = true
+                                            },
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa ${rx.medicine}")
+                                        }
+                                        IconButton(
+                                            onClick = { prescriptionToDelete = rx }
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Xóa ${rx.medicine}",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
                                 }
                                 Surface(
                                     color = MaterialTheme.medCareColors.surfaceSubtle,
@@ -267,6 +345,48 @@ fun DoctorPrescriptionScreen(
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
+
+                                prescriptionToDelete?.let { prescription ->
+                                    AlertDialog(
+                                        onDismissRequest = { prescriptionToDelete = null },
+                                        title = { Text("Xóa thuốc khỏi đơn?") },
+                                        text = {
+                                            Text("Bạn có chắc muốn xóa ${prescription.medicine} khỏi đơn thuốc của ${patient.fullName}?")
+                                        },
+                                        confirmButton = {
+                                            TextButton(
+                                                onClick = {
+                                                    if (repository != null) {
+                                                        scope.launch {
+                                                            val deleted = withContext(Dispatchers.IO) {
+                                                                repository.deletePrescription(
+                                                                    requestingAccountId = accountId,
+                                                                    prescriptionId = prescription.id,
+                                                                    patientId = patient.id
+                                                                )
+                                                            }
+                                                            if (deleted) reloadKey++
+                                                            prescriptionToDelete = null
+                                                        }
+                                                    } else {
+                                                        prescriptionToDelete = null
+                                                    }
+                                                },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("Xóa", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(
+                                                onClick = { prescriptionToDelete = null },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("Hủy")
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -277,31 +397,140 @@ fun DoctorPrescriptionScreen(
                     icon = Icons.Default.Add,
                     onClick = {
                         allergyWarning = null
+                        editingPrescription = null
+                        medicineSearchInput = ""
+                        selectedMedicine = null
+                        medicineInput = ""
+                        dosageInput = ""
+                        instructionsInput = ""
                         showAddRxDialog = true
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 if (showAddRxDialog) {
+                    val matchingMedicines = medicines.filter { medicine ->
+                        val query = medicineSearchInput.trim()
+                        query.isBlank() ||
+                            medicine.name.contains(query, ignoreCase = true) ||
+                            medicine.activeIngredient.orEmpty().contains(query, ignoreCase = true) ||
+                            medicine.category.contains(query, ignoreCase = true)
+                    }
                     AlertDialog(
                         onDismissRequest = { showAddRxDialog = false },
-                        title = { Text("Kê thêm thuốc cho ${patient.fullName}") },
+                        title = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    if (editingPrescription == null) "Thêm thuốc vào đơn" else "Chỉnh sửa thuốc",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = patient.fullName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Chọn thuốc từ danh mục có sẵn",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 OutlinedTextField(
-                                    value = medicineInput,
-                                    onValueChange = { value ->
-                                        medicineInput = value
-                                        val matched = data.allergies.firstOrNull { allergy ->
-                                            value.contains(allergy.substance, ignoreCase = true)
-                                        }
-                                        allergyWarning = matched?.let {
-                                            "Cảnh báo: Bệnh nhân dị ứng với ${it.substance}!"
-                                        }
+                                    value = medicineSearchInput,
+                                    onValueChange = { medicineSearchInput = it },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = "Tìm thuốc"
+                                        )
                                     },
-                                    label = { Text("Tên thuốc") },
+                                    placeholder = { Text("Tìm theo tên, hoạt chất...") },
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (matchingMedicines.isEmpty()) {
+                                        Text(
+                                            text = "Không tìm thấy thuốc trong danh mục.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+                                    } else {
+                                        matchingMedicines.forEach { medicine ->
+                                            val isSelected = selectedMedicine?.id == medicine.id
+                                            Surface(
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                },
+                                                shape = MaterialTheme.shapes.medium,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        selectedMedicine = medicine
+                                                        medicineInput = medicine.name
+                                                        medicineSearchInput = ""
+                                                        instructionsInput = medicine.defaultUsage.orEmpty()
+                                                        val matched = data.allergies.firstOrNull { allergy ->
+                                                            medicine.name.contains(allergy.substance, ignoreCase = true) ||
+                                                                medicine.activeIngredient.orEmpty().contains(
+                                                                    allergy.substance,
+                                                                    ignoreCase = true
+                                                                )
+                                                        }
+                                                        allergyWarning = matched?.let {
+                                                            "Cảnh báo: Bệnh nhân dị ứng với ${it.substance}!"
+                                                        }
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = medicine.name,
+                                                            style = MaterialTheme.typography.titleSmall
+                                                        )
+                                                        Text(
+                                                            text = "${medicine.category} • ${medicine.dosageForm.orEmpty()}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = "Đã chọn",
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider()
+                                selectedMedicine?.let { medicine ->
+                                    Text(
+                                        text = "Đã chọn: ${medicine.name}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 allergyWarning?.let { warn ->
                                     Text(
                                         text = warn,
@@ -317,8 +546,9 @@ fun DoctorPrescriptionScreen(
                                 )
                                 OutlinedTextField(
                                     value = instructionsInput,
-                                    onValueChange = { instructionsInput = it },
-                                    label = { Text("Hướng dẫn sử dụng") },
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Cách dùng từ danh mục") },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -326,10 +556,19 @@ fun DoctorPrescriptionScreen(
                         confirmButton = {
                             TextButton(
                                 onClick = {
-                                    if (repository != null && medicineInput.isNotBlank()) {
+                                    if (repository != null && selectedMedicine != null) {
                                         scope.launch {
                                             withContext(Dispatchers.IO) {
-                                                repository.createPrescription(
+                                                editingPrescription?.let { prescription ->
+                                                    repository.updatePrescription(
+                                                        requestingAccountId = accountId,
+                                                        prescriptionId = prescription.id,
+                                                        patientId = patient.id,
+                                                        medicine = medicineInput,
+                                                        dosage = dosageInput,
+                                                        instructions = instructionsInput
+                                                    )
+                                                } ?: repository.createPrescription(
                                                     requestingAccountId = accountId,
                                                     patientId = patient.id,
                                                     medicine = medicineInput,
@@ -338,8 +577,11 @@ fun DoctorPrescriptionScreen(
                                                 )
                                             }
                                             medicineInput = ""
+                                            medicineSearchInput = ""
+                                            selectedMedicine = null
                                             dosageInput = ""
                                             instructionsInput = ""
+                                            editingPrescription = null
                                             showAddRxDialog = false
                                             reloadKey++
                                         }
@@ -347,6 +589,7 @@ fun DoctorPrescriptionScreen(
                                         showAddRxDialog = false
                                     }
                                 },
+                                enabled = selectedMedicine != null,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Text("Lưu đơn")
@@ -374,3 +617,46 @@ fun DoctorPrescriptionScreenPreview() {
         DoctorPrescriptionScreen()
     }
 }
+
+private fun demoMedicines(): List<Medicine> = listOf(
+        Medicine(
+            id = 1L,
+            code = "MED-001",
+            name = "Penicillin V 500mg",
+            category = "Kháng sinh",
+            activeIngredient = "Penicillin",
+            unit = "Viên",
+            dosageForm = "Viên nén",
+            defaultUsage = "Uống 1 viên x 3 lần/ngày sau ăn"
+        ),
+        Medicine(
+            id = 2L,
+            code = "MED-002",
+            name = "Amoxicillin 500mg",
+            category = "Kháng sinh",
+            activeIngredient = "Amoxicillin",
+            unit = "Viên",
+            dosageForm = "Viên nang",
+            defaultUsage = "Uống 1 viên x 2 lần/ngày sau ăn"
+        ),
+        Medicine(
+            id = 3L,
+            code = "MED-003",
+            name = "Paracetamol 500mg",
+            category = "Giảm đau hạ sốt",
+            activeIngredient = "Paracetamol",
+            unit = "Viên",
+            dosageForm = "Viên nén",
+            defaultUsage = "Uống 1 viên khi sốt > 38.5°C"
+        ),
+        Medicine(
+            id = 4L,
+            code = "MED-005",
+            name = "Vitamin C 500mg",
+            category = "Bổ sung vitamin",
+            activeIngredient = "Acid Ascorbic",
+            unit = "Viên",
+            dosageForm = "Viên sủi",
+            defaultUsage = "Hòa tan 1 viên trong 200ml nước"
+        )
+)
