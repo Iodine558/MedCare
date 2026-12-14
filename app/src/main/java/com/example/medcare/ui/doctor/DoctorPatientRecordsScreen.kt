@@ -26,6 +26,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import com.example.medcare.data.DuplicatePatientGroup
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MergePatientResult
@@ -53,6 +55,7 @@ fun DoctorPatientRecordsScreen(
     var refreshTrigger by remember(accountId) { mutableIntStateOf(0) }
     var showCreateDialog by remember(accountId) { mutableStateOf(false) }
     var patientToEdit by remember(accountId) { mutableStateOf<Patient?>(null) }
+    var patientToDelete by remember(accountId) { mutableStateOf<Patient?>(null) }
     var mergeGroupToConfirm by remember(accountId) { mutableStateOf<DuplicatePatientGroup?>(null) }
 
     var statusMessage by remember(accountId) { mutableStateOf<String?>(null) }
@@ -368,7 +371,8 @@ fun DoctorPatientRecordsScreen(
                             extraNote = patient.phone?.let { "SĐT: $it" } ?: patient.address?.let { "Đ/c: $it" },
                             actionLabel = "Xem EMR",
                             onActionClick = { onOpenPatientExam(patient.id) },
-                            onEditClick = { patientToEdit = patient }
+                            onEditClick = { patientToEdit = patient },
+                            onDeleteClick = { patientToDelete = patient }
                         )
                     }
                 }
@@ -557,6 +561,33 @@ fun DoctorPatientRecordsScreen(
                             refreshTrigger++
                         }
                         is MergePatientResult.Error -> {
+                            errorMessage = result.message
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    patientToDelete?.let { patient ->
+        DeletePatientPasswordDialog(
+            patient = patient,
+            onDismiss = { patientToDelete = null },
+            onConfirmDelete = { doctorPassword ->
+                patientToDelete = null
+                if (repository != null) {
+                    val result = repository.deletePatientWithPasswordCheck(
+                        requestingAccountId = requestingAccountId,
+                        patientId = patient.id,
+                        doctorPassword = doctorPassword
+                    )
+                    when (result) {
+                        is PatientOperationResult.Success -> {
+                            statusMessage = "Đã xóa thành công hồ sơ bệnh nhân ${result.patient.fullName}"
+                            errorMessage = null
+                            refreshTrigger++
+                        }
+                        is PatientOperationResult.Error -> {
                             errorMessage = result.message
                         }
                     }
@@ -758,6 +789,64 @@ fun MergePatientDialog(
 }
 
 @Composable
+fun DeletePatientPasswordDialog(
+    patient: Patient,
+    onDismiss: () -> Unit,
+    onConfirmDelete: (doctorPassword: String) -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFBA1A1A))
+                Text("Xác nhận xóa hồ sơ bệnh nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFFBA1A1A))
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Bạn có chắc chắn muốn xóa hồ sơ bệnh nhân ${patient.fullName} (${patient.medicalRecordCode})? Thao tác này yêu cầu nhập đúng Mật khẩu Bác sĩ.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF3F4850)
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Mật khẩu xác nhận Bác sĩ *") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmDelete(password) },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A))
+            ) {
+                Text("Xóa vĩnh viễn")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("Hủy")
+            }
+        }
+    )
+}
+
+@Composable
 fun DoctorFilterChip(title: String, selected: Boolean, onClick: () -> Unit, isAlert: Boolean = false) {
     Surface(
         onClick = onClick,
@@ -812,7 +901,8 @@ fun DoctorPatientCard(
     actionLabel: String,
     isActionPrimary: Boolean = false,
     onActionClick: (() -> Unit)? = null,
-    onEditClick: (() -> Unit)? = null
+    onEditClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null
 ) {
     Card(
         shape = RoundedCornerShape(12.dp),
@@ -1020,6 +1110,17 @@ fun DoctorPatientCard(
                             .background(Color(0xFFF2F3FF))
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa", tint = Color(0xFF3F4850), modifier = Modifier.size(16.dp))
+                    }
+                    onDeleteClick?.let { onClick ->
+                        IconButton(
+                            onClick = onClick,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFFFDAD6))
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Xóa hồ sơ", tint = Color(0xFFBA1A1A), modifier = Modifier.size(16.dp))
+                        }
                     }
                     IconButton(
                         onClick = { },

@@ -577,16 +577,22 @@ fun DoctorExamScreen(
                                 onClick = {
                                     if (repository != null && diagnosisInput.isNotBlank()) {
                                         scope.launch {
+                                            val savedDiagnosis = diagnosisInput
                                             withContext(Dispatchers.IO) {
                                                 repository.addEncounterNote(
                                                     requestingAccountId = accountId,
                                                     patientId = patient.id,
-                                                    diagnosis = diagnosisInput,
+                                                    diagnosis = savedDiagnosis,
                                                     notes = notesInput,
                                                     symptoms = symptomsInput,
                                                     status = "COMPLETED"
                                                 )
                                             }
+                                            com.example.medcare.data.NotificationHelper.sendSystemNotification(
+                                                context,
+                                                "Kết quả khám bệnh mới",
+                                                "BS. Lê Thu Hà đã cập nhật chẩn đoán: $savedDiagnosis. Mở app để xem chi tiết đơn thuốc & dặn dò."
+                                            )
                                             diagnosisInput = ""
                                             notesInput = ""
                                             symptomsInput = ""
@@ -599,7 +605,7 @@ fun DoctorExamScreen(
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
-                                Text("Lưu")
+                                Text("Lưu & Gửi thông báo")
                             }
                         },
                         dismissButton = {
