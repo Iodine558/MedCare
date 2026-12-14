@@ -49,7 +49,10 @@ data class Appointment(
     val doctorId: Long,
     val time: String,
     val status: String,
-    val reason: String?
+    val reason: String?,
+    val queueNumber: Int? = null,
+    val roomName: String? = null,
+    val checkedInAt: String? = null
 )
 
 data class AppointmentDetails(

@@ -81,6 +81,8 @@ import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.graphics.Bitmap
@@ -118,12 +120,22 @@ fun PatientHomeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(accountId, repository) {
+        if (repository == null || accountId < 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(3_000)
+            reloadKey++
+        }
+    }
+
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(previewPatientHomeData())
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
+        if (uiState !is UiState.Success) {
+            uiState = UiState.Loading
+        }
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val patient = repository.getPatientByAccountId(accountId)
@@ -136,12 +148,17 @@ fun PatientHomeScreen(
                 } else {
                     val appointments = repository.getAppointmentDetailsForPatient(patient.id, accountId)
                     val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
-                    val bookings = BookingCheckInRepository(context)
+                    val bookings = BookingCheckInRepository(
+                        context,
+                        appointmentRepository = repository
+                    )
                         .getPatientBookings(patient.id, accountId)
                     UiState.Success(
                         PatientHomeData(
                             patient = patient,
-                            nextAppointment = appointments.firstOrNull(),
+                            nextAppointment = appointments.firstOrNull {
+                                it.appointment.status !in setOf("DA_HUY", "HOAN_THANH")
+                            },
                             prescriptions = prescriptions,
                             bookings = bookings
                         )

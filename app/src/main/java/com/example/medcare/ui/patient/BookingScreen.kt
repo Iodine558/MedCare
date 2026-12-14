@@ -87,6 +87,7 @@ fun BookingScreen(
         BookingFlowScreen(
             patient = patient,
             requestingAccountId = accountId,
+            appointmentRepository = repository,
             onProfileClick = onProfileClick,
             onBookingConfirmed = onBookingCompleted
         )
@@ -97,13 +98,16 @@ fun BookingScreen(
 private fun BookingFlowScreen(
     patient: Patient,
     requestingAccountId: Long,
+    appointmentRepository: MedCareRepository?,
     onProfileClick: () -> Unit,
     onBookingConfirmed: () -> Unit
 ) {
     val patientName = patient.fullName
     val patientId = patient.id
     val context = LocalContext.current
-    val repo = remember(context) { BookingCheckInRepository(context) }
+    val repo = remember(context, appointmentRepository) {
+        BookingCheckInRepository(context, appointmentRepository = appointmentRepository)
+    }
     val scope = rememberCoroutineScope()
 
     val specialties = listOf("Nội Hô hấp", "Tim mạch & Huyết áp", "Tai Mũi Họng", "Tiêu hóa", "Nhi khoa")
@@ -916,6 +920,7 @@ fun BookingScreenPreview() {
             address = null
         ),
         requestingAccountId = 1L,
+        appointmentRepository = null,
         onProfileClick = {},
         onBookingConfirmed = {}
     )

@@ -18,6 +18,9 @@ class MedCareRepository(
     private val useRemoteApi: Boolean
         get() = apiClient != null && apiClient.isConfigured && !isDemoModeProvider()
 
+    val isRemoteApiEnabled: Boolean
+        get() = useRemoteApi
+
     fun getRoleCode(accountId: Long): String? {
         val db = database.readableDatabase
         db.rawQuery(
@@ -496,7 +499,8 @@ class MedCareRepository(
         requestingAccountId: Long,
         doctorId: Long,
         appointmentTime: String,
-        reason: String?
+        reason: String?,
+        status: String = "CHO_KHAM"
     ): Appointment? {
         if (useRemoteApi) {
             val body = JSONObject().apply {
@@ -519,7 +523,7 @@ class MedCareRepository(
                 put("patient_id", patient.id)
                 put("doctor_id", doctorId)
                 put("appointment_time", appointmentTime)
-                put("status", "CHO_KHAM")
+                put("status", status)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
             }
         )
@@ -537,7 +541,7 @@ class MedCareRepository(
             patientId = patient.id,
             doctorId = doctorId,
             time = appointmentTime,
-            status = "CHO_KHAM",
+            status = status,
             reason = reason
         )
     }
@@ -1470,7 +1474,10 @@ class MedCareRepository(
         doctorId = optLong("doctor_id", 0L),
         time = optString("appointment_time", optString("time", "")),
         status = optString("status", "CHO_KHAM"),
-        reason = optNullableString("reason")
+        reason = optNullableString("reason"),
+        queueNumber = if (isNull("queue_number") || !has("queue_number")) null else optInt("queue_number"),
+        roomName = optNullableString("room_name"),
+        checkedInAt = optNullableString("checked_in_at")
     )
 
     private fun JSONObject.toAppointmentDetails() = AppointmentDetails(
@@ -2461,6 +2468,15 @@ class MedCareRepository(
         appointmentId: Long,
         newStatus: String
     ): Boolean {
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.putJsonObject(
+                    "/appointments/$appointmentId/status",
+                    JSONObject().put("status", newStatus)
+                )
+            }
+            return true
+        }
         if (!hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return false
         return database.writableDatabase.update(
             "appointments",

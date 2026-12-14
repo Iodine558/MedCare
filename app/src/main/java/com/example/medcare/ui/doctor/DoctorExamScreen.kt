@@ -79,6 +79,8 @@ import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -114,6 +116,7 @@ fun DoctorExamScreen(
     var queueReloadKey by remember(accountId) { mutableIntStateOf(0) }
     var queueLoading by remember(accountId) { mutableStateOf(false) }
     var selectedQueueFilter by remember(accountId) { mutableIntStateOf(0) }
+    var activeAppointmentId by remember(accountId) { mutableStateOf<Long?>(null) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -123,12 +126,23 @@ fun DoctorExamScreen(
         queueLoading = true
         try {
             queueEntries = withContext(Dispatchers.IO) {
-                BookingCheckInRepository(context).getClinicQueueForStaff(accountId)
+                BookingCheckInRepository(
+                    context,
+                    appointmentRepository = repository
+                ).getClinicQueueForStaff(accountId)
             }
         } catch (exception: Exception) {
             queueError = exception.message ?: "Không thể tải hàng đợi khám."
         } finally {
             queueLoading = false
+        }
+    }
+
+    LaunchedEffect(accountId, repository) {
+        if (repository == null || accountId < 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(3_000)
+            queueReloadKey++
         }
     }
 
@@ -224,13 +238,19 @@ fun DoctorExamScreen(
                     selectedFilter = selectedQueueFilter,
                     onFilterChange = { selectedQueueFilter = it },
                     onRefresh = { queueReloadKey++ },
-                    onOpenPatientExam = onOpenPatientExam,
+                    onOpenPatientExam = { patientId, appointmentId ->
+                        activeAppointmentId = appointmentId
+                        onOpenPatientExam(patientId)
+                    },
                     onAdvance = { entry, nextStatus ->
                         scope.launch {
                             queueActionMessage = null
                             try {
                                 val result = withContext(Dispatchers.IO) {
-                                    BookingCheckInRepository(context).advanceQueueStatus(
+                                    BookingCheckInRepository(
+                                        context,
+                                        appointmentRepository = repository
+                                    ).advanceQueueStatus(
                                         requestingAccountId = accountId,
                                         appointmentId = entry.appointmentId,
                                         nextStatus = nextStatus
@@ -509,22 +529,69 @@ fun DoctorExamScreen(
                                 icon = Icons.Default.Person,
                                 onClick = {
                                     scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            repository?.updateAppointmentStatus(accountId, patient.id, "DANG_KHAM")
+                                        val appointmentId = activeAppointmentId
+                                        val result = withContext(Dispatchers.IO) {
+                                            if (appointmentId == null) {
+                                                BookingActionResult.Error(
+                                                    "Không xác định được lịch khám đang được chọn."
+                                                )
+                                            } else {
+                                                BookingCheckInRepository(
+                                                    context,
+                                                    appointmentRepository = repository
+                                                ).advanceQueueStatus(
+                                                    requestingAccountId = accountId,
+                                                    appointmentId = appointmentId,
+                                                    nextStatus = "DANG_KHAM"
+                                                )
+                                            }
                                         }
+                                        queueActionMessage = when (result) {
+                                            is BookingActionResult.Success ->
+                                                "Đã chuyển bệnh nhân sang trạng thái đang khám."
+                                            is BookingActionResult.Error -> result.message
+                                        }
+                                        queueReloadKey++
                                         reloadKey++
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
+                            queueActionMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             MedCareTonalButton(
                                 text = "Hoàn thành khám",
                                 icon = Icons.Default.EditNote,
                                 onClick = {
                                     scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            repository?.updateAppointmentStatus(accountId, patient.id, "HOAN_THANH")
+                                        val appointmentId = activeAppointmentId
+                                        val result = withContext(Dispatchers.IO) {
+                                            if (appointmentId == null) {
+                                                BookingActionResult.Error(
+                                                    "Không xác định được lịch khám đang được chọn."
+                                                )
+                                            } else {
+                                                BookingCheckInRepository(
+                                                    context,
+                                                    appointmentRepository = repository
+                                                ).advanceQueueStatus(
+                                                    requestingAccountId = accountId,
+                                                    appointmentId = appointmentId,
+                                                    nextStatus = "HOAN_THANH"
+                                                )
+                                            }
                                         }
+                                        queueActionMessage = when (result) {
+                                            is BookingActionResult.Success ->
+                                                "Đã hoàn thành lịch khám."
+                                            is BookingActionResult.Error -> result.message
+                                        }
+                                        queueReloadKey++
                                         reloadKey++
                                     }
                                 },
@@ -662,7 +729,7 @@ private fun DoctorQueueCard(
     selectedFilter: Int,
     onFilterChange: (Int) -> Unit,
     onRefresh: () -> Unit,
-    onOpenPatientExam: (Long) -> Unit,
+    onOpenPatientExam: (Long, Long) -> Unit,
     onAdvance: (QueueEntry, String) -> Unit
 ) {
     val waitingCount = entries.count {
@@ -864,7 +931,7 @@ private fun QueueSummaryCard(
 private fun QueuePatientCard(
     entry: QueueEntry,
     accountId: Long,
-    onOpenPatientExam: (Long) -> Unit = {},
+    onOpenPatientExam: (Long, Long) -> Unit = { _, _ -> },
     onAdvance: (QueueEntry, String) -> Unit
 ) {
     val isInProgress = entry.status == "DANG_KHAM"
@@ -919,7 +986,7 @@ private fun QueuePatientCard(
         },
         containerColor = containerColor,
         border = cardBorder,
-        onClick = { onOpenPatientExam(entry.patientId) }
+        onClick = { onOpenPatientExam(entry.patientId, entry.appointmentId) }
     ) {
         Column(
             modifier = Modifier
