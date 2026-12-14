@@ -141,6 +141,7 @@ fun PatientProfileScreen(
     var uiState by remember(accountId) { mutableStateOf<UiState<PatientProfileData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
+    var showCardQrDialog by remember(accountId) { mutableStateOf(false) }
     var infoDialogTitle by remember(accountId) { mutableStateOf<String?>(null) }
     var infoDialogBody by remember(accountId) { mutableStateOf<String?>(null) }
     var editingProfile by remember(accountId) { mutableStateOf<PatientProfileEditData?>(null) }
@@ -331,10 +332,7 @@ fun PatientProfileScreen(
                                 icon = Icons.Default.QrCode,
                                 containerColor = MaterialTheme.colorScheme.onPrimary,
                                 contentColor = MaterialTheme.colorScheme.primary,
-                                onClick = {
-                                    infoDialogTitle = "Mã QR Thẻ Khám Chữa Bệnh"
-                                    infoDialogBody = "Mã định danh QR: ${patient.medicalRecordCode}\nBệnh nhân: ${patient.fullName}\nDùng mã này tại Kiosk tiếp đón bệnh viện."
-                                },
+                                onClick = { showCardQrDialog = true },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -463,6 +461,10 @@ fun PatientProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center
                     )
+                }
+
+                if (showCardQrDialog) {
+                    PatientCardQrDialog(patient = patient, onDismiss = { showCardQrDialog = false })
                 }
             }
         }

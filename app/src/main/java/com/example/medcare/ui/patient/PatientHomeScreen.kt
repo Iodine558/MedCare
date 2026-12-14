@@ -862,46 +862,7 @@ fun PatientHomeScreen(
                 }
 
                 if (showCardQrDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showCardQrDialog = false },
-                        title = { Text("Thẻ Khám Chữa Bệnh") },
-                        text = {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val qrBitmap = remember(patient.medicalRecordCode) {
-                                    createQrBitmap(patient.medicalRecordCode, sizePx = 512)
-                                }
-                                if (qrBitmap != null) {
-                                    Image(
-                                        bitmap = qrBitmap.asImageBitmap(),
-                                        contentDescription = "Mã QR thẻ khám chữa bệnh của ${patient.fullName}",
-                                        modifier = Modifier.size(220.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Không thể tạo mã QR.",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                                Text(
-                                    text = "Đưa mã QR này tại quầy tiếp đón hoặc kiosk.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = { showCardQrDialog = false },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text("Đóng")
-                            }
-                        }
-                    )
+                    PatientCardQrDialog(patient = patient, onDismiss = { showCardQrDialog = false })
                 }
             }
         }
@@ -920,6 +881,50 @@ fun PatientHomeScreen(
             }
         )
     }
+}
+
+@Composable
+internal fun PatientCardQrDialog(patient: Patient, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Thẻ Khám Chữa Bệnh") },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val qrBitmap = remember(patient.medicalRecordCode) {
+                    createQrBitmap(patient.medicalRecordCode, sizePx = 512)
+                }
+                if (qrBitmap != null) {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "Mã QR thẻ khám chữa bệnh của ${patient.fullName}",
+                        modifier = Modifier.size(220.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Không thể tạo mã QR.",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    text = "Đưa mã QR này tại quầy tiếp đón hoặc kiosk.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Đóng")
+            }
+        }
+    )
 }
 
 private fun createQrBitmap(payload: String, sizePx: Int): Bitmap? {
