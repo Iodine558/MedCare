@@ -82,7 +82,8 @@ sealed class BookingActionResult<out T> {
 
 class BookingCheckInRepository(
     private val context: Context,
-    private val database: MedCareDatabase = MedCareDatabase.getInstance(context.applicationContext)
+    private val database: MedCareDatabase = MedCareDatabase.getInstance(context.applicationContext),
+    private val appointmentRepository: MedCareRepository? = null
 ) {
     private val baseUrl: String by lazy {
         runCatching {
@@ -291,6 +292,14 @@ class BookingCheckInRepository(
         }
 
         val fullTime = "$dateIso ${slot.timeRange}"
+        val reasonText = buildString {
+            append("[$specialty] ")
+            append(symptoms.trim().ifEmpty { "Khám theo lịch hẹn trực tuyến" })
+        }
+
+        val bookingAccountId = requestingAccountId
+            ?: return BookingActionResult.Error("Không xác định được tài khoản đặt lịch.")
+
         val db = database.writableDatabase
 
         // Kiểm tra chống đặt trùng khung giờ / lượt khám cho cùng bệnh nhân
@@ -312,12 +321,45 @@ class BookingCheckInRepository(
             }
         }
 
-        val code = "APT-${System.currentTimeMillis().toString().takeLast(6)}"
-        val reasonText = buildString {
-            append("[$specialty] ")
-            append(symptoms.trim().ifEmpty { "Khám theo lịch hẹn trực tuyến" })
+        appointmentRepository?.let { repository ->
+            val appointment = try {
+                repository.createAppointment(
+                    requestingAccountId = bookingAccountId,
+                    doctorId = doctorId,
+                    appointmentTime = fullTime,
+                    reason = reasonText,
+                    status = "DA_XAC_NHAN"
+                )
+            } catch (exception: ApiException) {
+                return BookingActionResult.Error(
+                    exception.message ?: "Không thể kết nối để lưu lịch khám.",
+                    isNetworkError = exception is ApiException.OfflineException
+                )
+            } ?: return BookingActionResult.Error("Không thể lưu lịch khám. Vui lòng thử lại.")
+
+            val doctorName = getDoctorsForSpecialty(specialty)
+                .firstOrNull { it.doctorId == doctorId }?.fullName
+                ?: "BS. CKI Nguyễn Văn Quang"
+            return BookingActionResult.Success(
+                data = PatientBookingItem(
+                    appointmentId = appointment.id,
+                    appointmentCode = appointment.code,
+                    doctorName = doctorName,
+                    specialty = specialty,
+                    dateLabel = dateIso,
+                    timeRange = slot.timeRange,
+                    reason = reasonText,
+                    status = appointment.status,
+                    queueNumber = null,
+                    aheadCount = 0,
+                    roomName = "Phòng khám 204",
+                    qrPayload = buildQrPayload(appointment.code, patientId)
+                ),
+                message = "Đặt lịch thành công (${appointment.code}). Đã tạo mã QR check-in."
+            )
         }
 
+        val code = "APT-${System.currentTimeMillis().toString().takeLast(6)}"
         val insertedId = db.insert(
             "appointments",
             null,

@@ -496,12 +496,14 @@ class MedCareRepository(
         requestingAccountId: Long,
         doctorId: Long,
         appointmentTime: String,
-        reason: String?
+        reason: String?,
+        status: String = "CHO_KHAM"
     ): Appointment? {
         if (useRemoteApi) {
             val body = JSONObject().apply {
                 put("doctor_id", doctorId)
                 put("appointment_time", appointmentTime)
+                put("status", status)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/appointments", body) }
@@ -519,7 +521,7 @@ class MedCareRepository(
                 put("patient_id", patient.id)
                 put("doctor_id", doctorId)
                 put("appointment_time", appointmentTime)
-                put("status", "CHO_KHAM")
+                put("status", status)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
             }
         )
@@ -537,7 +539,7 @@ class MedCareRepository(
             patientId = patient.id,
             doctorId = doctorId,
             time = appointmentTime,
-            status = "CHO_KHAM",
+            status = status,
             reason = reason
         )
     }
