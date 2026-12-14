@@ -87,6 +87,34 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID(N'dbo.health_insurance', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.health_insurance (
+        patient_id BIGINT NOT NULL PRIMARY KEY,
+        card_number NVARCHAR(50) NOT NULL,
+        valid_from DATE NULL,
+        valid_until DATE NULL,
+        registered_facility NVARCHAR(300) NULL,
+        FOREIGN KEY (patient_id) REFERENCES dbo.patients(id) ON DELETE CASCADE
+    );
+END
+GO
+
+IF OBJECT_ID(N'dbo.relative_profiles', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.relative_profiles (
+        id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        patient_id BIGINT NOT NULL,
+        linked_patient_id BIGINT NOT NULL,
+        relationship NVARCHAR(100) NOT NULL,
+        active BIT NOT NULL DEFAULT (1),
+        FOREIGN KEY (patient_id) REFERENCES dbo.patients(id) ON DELETE NO ACTION,
+        FOREIGN KEY (linked_patient_id) REFERENCES dbo.patients(id) ON DELETE NO ACTION,
+        CONSTRAINT UQ_relative_profiles_linked_patient UNIQUE (linked_patient_id)
+    );
+END
+GO
+
 IF OBJECT_ID(N'dbo.doctors', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.doctors (

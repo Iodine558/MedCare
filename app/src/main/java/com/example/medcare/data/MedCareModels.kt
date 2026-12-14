@@ -125,7 +125,16 @@ data class RelativeProfile(
     val phone: String?,
     val dateOfBirth: String?,
     val gender: String?,
-    val identityCard: String? = null
+    val identityCard: String? = null,
+    val linkedPatientId: Long? = null,
+    val linkedPatientMedicalRecordCode: String? = null
+)
+
+data class HealthInsurance(
+    val cardNumber: String,
+    val validFrom: String?,
+    val validUntil: String?,
+    val registeredFacility: String?
 )
 
 data class HealthArticle(
