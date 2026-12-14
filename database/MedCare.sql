@@ -629,6 +629,10 @@ IF NOT EXISTS (SELECT 1 FROM dbo.results WHERE result_code = N'RES-DEMO-002')
     VALUES
         (N'RES-DEMO-002', @OrderTwoId, @EncounterTwoId, @PatientTwoId,
          N'Không phát hiện bất thường', NULL, NULL, N'DA_KET_THUC', '2026-12-09T11:30:00');
+UPDATE dbo.results
+SET result_value = N'Không phát hiện bất thường'
+WHERE result_code = N'RES-DEMO-002'
+  AND result_value <> N'Không phát hiện bất thường';
 
 IF NOT EXISTS (SELECT 1 FROM dbo.charges WHERE charge_code = N'CH-DEMO-001')
     INSERT dbo.charges
