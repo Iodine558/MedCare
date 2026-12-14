@@ -40,8 +40,10 @@ import com.example.medcare.ui.doctor.DoctorApp
 import com.example.medcare.ui.login.LoginScreen
 import com.example.medcare.ui.patient.PatientApp
 import com.example.medcare.ui.theme.MedCareTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 class MainActivity : ComponentActivity() {
@@ -149,42 +151,47 @@ class MainActivity : ComponentActivity() {
                         sessionNotice = sessionNotice,
                         onDismissSessionNotice = { sessionNotice = null },
                         onRetryConnection = { networkMonitor.refresh() },
-                        onLogin = { identifier, password, role ->
+                        onLogin = { identifier, password, role, complete ->
                             val now = System.currentTimeMillis()
                             val lockUntil = sessionManager.isLocked(identifier, now)
                             if (lockUntil != null) {
-                                LoginResult.Locked(lockUntil)
+                                complete(LoginResult.Locked(lockUntil))
                             } else {
-                                try {
-                                    val auth = repository.authenticateWithApi(identifier, password, role.code)
-                                    if (auth == null) {
+                                scope.launch {
+                                    val result = try {
+                                        val auth = withContext(Dispatchers.IO) {
+                                            repository.authenticateWithApi(identifier, password, role.code)
+                                        }
+                                        if (auth == null) {
+                                            sessionManager.registerFailedAttempt(identifier, now)
+                                            val lockedUntil = sessionManager.isLocked(identifier)
+                                            if (lockedUntil != null) {
+                                                LoginResult.Locked(lockedUntil)
+                                            } else {
+                                                LoginResult.Failure("Sai định danh, mật khẩu hoặc vai trò.")
+                                            }
+                                        } else {
+                                            sessionManager.clearFailedAttempts(identifier)
+                                            pendingAccessToken = auth.accessToken
+                                            pendingIsDemo = !apiClient.isConfigured
+                                            val account = AuthenticatedAccount(auth.accountId, auth.role)
+                                            if (auth.requiresOtp) {
+                                                LoginResult.OtpRequired(account)
+                                            } else {
+                                                sessionManager.create(account, auth.accessToken, isDemo = pendingIsDemo)
+                                                isDemoMode = pendingIsDemo
+                                                LoginResult.Success(account)
+                                            }
+                                        }
+                                    } catch (e: ApiException.OfflineException) {
+                                        LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
+                                    } catch (e: ApiException.ServerException) {
                                         sessionManager.registerFailedAttempt(identifier, now)
-                                        val lockedUntil = sessionManager.isLocked(identifier)
-                                        if (lockedUntil != null) {
-                                            LoginResult.Locked(lockedUntil)
-                                        } else {
-                                            LoginResult.Failure("Sai định danh, mật khẩu hoặc vai trò.")
-                                        }
-                                    } else {
-                                        sessionManager.clearFailedAttempts(identifier)
-                                        pendingAccessToken = auth.accessToken
-                                        pendingIsDemo = !apiClient.isConfigured
-                                        val account = AuthenticatedAccount(auth.accountId, auth.role)
-                                        if (auth.requiresOtp) {
-                                            LoginResult.OtpRequired(account)
-                                        } else {
-                                            sessionManager.create(account, auth.accessToken, isDemo = pendingIsDemo)
-                                            isDemoMode = pendingIsDemo
-                                            LoginResult.Success(account)
-                                        }
+                                        LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
+                                    } catch (e: Exception) {
+                                        LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
                                     }
-                                } catch (e: ApiException.OfflineException) {
-                                    LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
-                                } catch (e: ApiException.ServerException) {
-                                    sessionManager.registerFailedAttempt(identifier, now)
-                                    LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
-                                } catch (e: Exception) {
-                                    LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
+                                    complete(result)
                                 }
                             }
                         },
