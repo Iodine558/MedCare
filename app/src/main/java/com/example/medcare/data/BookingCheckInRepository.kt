@@ -326,7 +326,7 @@ class BookingCheckInRepository(
                 repository.createAppointment(
                     requestingAccountId = bookingAccountId,
                     doctorId = doctorId,
-                    appointmentTime = fullTime,
+                    appointmentTime = toApiAppointmentTime(dateIso, slot.timeRange),
                     reason = reasonText,
                     status = "DA_XAC_NHAN"
                 )
@@ -955,5 +955,10 @@ class BookingCheckInRepository(
                 notice = json.optString("notice", "Tạm tính BHYT từ hệ thống KAN-8.")
             )
         }.getOrNull()
+    }
+
+    private fun toApiAppointmentTime(dateIso: String, timeRange: String): String {
+        val startTime = timeRange.substringBefore("-").trim()
+        return "${dateIso}T${startTime}:00"
     }
 }

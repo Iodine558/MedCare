@@ -503,7 +503,6 @@ class MedCareRepository(
             val body = JSONObject().apply {
                 put("doctor_id", doctorId)
                 put("appointment_time", appointmentTime)
-                put("status", status)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/appointments", body) }
