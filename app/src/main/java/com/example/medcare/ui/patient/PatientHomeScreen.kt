@@ -136,7 +136,10 @@ fun PatientHomeScreen(
                 } else {
                     val appointments = repository.getAppointmentDetailsForPatient(patient.id, accountId)
                     val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
-                    val bookings = BookingCheckInRepository(context)
+                    val bookings = BookingCheckInRepository(
+                        context,
+                        appointmentRepository = repository
+                    )
                         .getPatientBookings(patient.id, accountId)
                     UiState.Success(
                         PatientHomeData(

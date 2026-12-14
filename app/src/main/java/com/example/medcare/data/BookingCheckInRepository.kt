@@ -411,6 +411,32 @@ class BookingCheckInRepository(
         if (requestingAccountId != null && !canViewPatientRecord(requestingAccountId, patientId)) {
             return emptyList()
         }
+        if (appointmentRepository?.isRemoteApiEnabled == true && requestingAccountId != null) {
+            return appointmentRepository.getAppointmentDetailsForPatient(patientId, requestingAccountId)
+                .asSequence()
+                .filter { includeCancelled || it.appointment.status != "DA_HUY" }
+                .map { details ->
+                    val appointment = details.appointment
+                    val normalizedTime = appointment.time.replace('T', ' ')
+                    val dateLabel = normalizedTime.substringBefore(' ')
+                    val startTime = normalizedTime.substringAfter(' ', "08:00").take(5)
+                    PatientBookingItem(
+                        appointmentId = appointment.id,
+                        appointmentCode = appointment.code,
+                        doctorName = details.doctorName,
+                        specialty = details.doctorSpecialty ?: "Nội Hô hấp",
+                        dateLabel = dateLabel,
+                        timeRange = startTime,
+                        reason = appointment.reason ?: "Khám theo lịch hẹn",
+                        status = appointment.status,
+                        queueNumber = null,
+                        aheadCount = 0,
+                        roomName = "Phòng khám 204",
+                        qrPayload = buildQrPayload(appointment.code, patientId)
+                    )
+                }
+                .toList()
+        }
         val list = mutableListOf<PatientBookingItem>()
         database.readableDatabase.rawQuery(
             """

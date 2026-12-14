@@ -33,6 +33,8 @@ import com.example.medcare.ui.components.MedCareTopBar
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -68,12 +70,22 @@ fun DoctorReportsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(accountId, repository) {
+        if (repository == null || accountId < 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(3_000)
+            reloadKey++
+        }
+    }
+
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(DoctorReportsData(totalPatients = 2, appointments = emptyList()))
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
+        if (uiState !is UiState.Success) {
+            uiState = UiState.Loading
+        }
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val patients = repository.getPatientOverviewsForDoctor(accountId)

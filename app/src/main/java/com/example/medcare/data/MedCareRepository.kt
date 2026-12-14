@@ -18,6 +18,9 @@ class MedCareRepository(
     private val useRemoteApi: Boolean
         get() = apiClient != null && apiClient.isConfigured && !isDemoModeProvider()
 
+    val isRemoteApiEnabled: Boolean
+        get() = useRemoteApi
+
     fun getRoleCode(accountId: Long): String? {
         val db = database.readableDatabase
         db.rawQuery(

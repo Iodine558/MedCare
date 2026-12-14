@@ -93,7 +93,10 @@ fun PatientAppointmentsScreen(
                     )
                 } else {
                     UiState.Success(
-                        BookingCheckInRepository(context).getPatientBookings(
+                        BookingCheckInRepository(
+                            context,
+                            appointmentRepository = repository
+                        ).getPatientBookings(
                             patientId = patient.id,
                             requestingAccountId = accountId,
                             includeCancelled = true
