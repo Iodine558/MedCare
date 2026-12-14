@@ -80,6 +80,16 @@ class MainActivity : ComponentActivity() {
                                 authenticatedAccount = null
                                 sessionNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
                             }
+                        },
+                        onConnectionLost = {
+                            runOnUiThread {
+                                sessionManager.revoke()
+                                pendingAccessToken = null
+                                pendingIsDemo = false
+                                isDemoMode = false
+                                authenticatedAccount = null
+                                sessionNotice = "Server connection lost. You have been logged out."
+                            }
                         }
                     )
                 }
