@@ -1,4 +1,4 @@
-/*
+﻿/*
     MedCare SQL Server schema and demo data
 
     Source: app/src/main/java/com/example/medcare/data/MedCareDatabase.kt
@@ -6,6 +6,7 @@
     access it through a backend API, never through a direct SQL Server connection.
 
     Run with SQL Server Management Studio or sqlcmd.
+    When using sqlcmd, specify UTF-8 input/output: sqlcmd -f 65001 -i database\MedCare.sql.
 */
 
 IF DB_ID(N'MedCare') IS NULL
@@ -629,11 +630,6 @@ IF NOT EXISTS (SELECT 1 FROM dbo.results WHERE result_code = N'RES-DEMO-002')
     VALUES
         (N'RES-DEMO-002', @OrderTwoId, @EncounterTwoId, @PatientTwoId,
          N'Không phát hiện bất thường', NULL, NULL, N'DA_KET_THUC', '2026-12-09T11:30:00');
-UPDATE dbo.results
-SET result_value = N'Không phát hiện bất thường'
-WHERE result_code = N'RES-DEMO-002'
-  AND result_value <> N'Không phát hiện bất thường';
-
 IF NOT EXISTS (SELECT 1 FROM dbo.charges WHERE charge_code = N'CH-DEMO-001')
     INSERT dbo.charges
         (charge_code, encounter_id, patient_id, description, amount_minor, status)
@@ -656,4 +652,48 @@ IF NOT EXISTS (
     VALUES
         (@AdminAccountId, N'RESET_SEED', N'DATABASE', NULL,
          N'Khởi tạo dữ liệu mẫu hư cấu', '2026-12-06T07:00:00');
+
+UPDATE dbo.encounters
+SET diagnosis = CASE encounter_code
+                    WHEN N'ENC-DEMO-001' THEN N'Theo dõi sức khỏe'
+                    WHEN N'ENC-DEMO-002' THEN N'Theo dõi triệu chứng hô hấp'
+                END,
+    notes = CASE encounter_code
+                WHEN N'ENC-DEMO-001' THEN N'Bệnh nhân mẫu; không dùng dữ liệu thật.'
+                WHEN N'ENC-DEMO-002' THEN N'Kết quả khám mẫu; không dùng dữ liệu thật.'
+            END
+WHERE encounter_code IN (N'ENC-DEMO-001', N'ENC-DEMO-002');
+
+UPDATE dbo.prescriptions
+SET dosage = CASE prescription_code
+                 WHEN N'RX-DEMO-001' THEN N'500mg/ngày'
+                 WHEN N'RX-DEMO-002' THEN N'500mg khi cần'
+             END,
+    instructions = CASE prescription_code
+                       WHEN N'RX-DEMO-001' THEN N'Uống 1 viên sau bữa sáng trong 7 ngày'
+                       WHEN N'RX-DEMO-002' THEN N'Không quá 3 viên/ngày'
+                   END
+WHERE prescription_code IN (N'RX-DEMO-001', N'RX-DEMO-002');
+
+UPDATE dbo.orders
+SET description = CASE order_code
+                      WHEN N'ORD-DEMO-001' THEN N'Xét nghiệm máu tổng quát'
+                      WHEN N'ORD-DEMO-002' THEN N'Chụp X-quang ngực'
+                  END
+WHERE order_code IN (N'ORD-DEMO-001', N'ORD-DEMO-002');
+
+UPDATE dbo.charges
+SET description = CASE charge_code
+                      WHEN N'CH-DEMO-001' THEN N'Khám và xét nghiệm mẫu'
+                      WHEN N'CH-DEMO-002' THEN N'Khám và chụp X-quang mẫu'
+                  END
+WHERE charge_code IN (N'CH-DEMO-001', N'CH-DEMO-002');
+
+UPDATE dbo.results
+SET result_value = N'Không phát hiện bất thường'
+WHERE result_code = N'RES-DEMO-002';
+
+UPDATE dbo.audit_logs
+SET details = N'Khởi tạo dữ liệu mẫu hư cấu'
+WHERE [action] = N'RESET_SEED' AND entity_type = N'DATABASE';
 GO
