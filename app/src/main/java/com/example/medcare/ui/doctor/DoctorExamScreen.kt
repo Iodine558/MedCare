@@ -79,6 +79,8 @@ import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -123,12 +125,23 @@ fun DoctorExamScreen(
         queueLoading = true
         try {
             queueEntries = withContext(Dispatchers.IO) {
-                BookingCheckInRepository(context).getClinicQueueForStaff(accountId)
+                BookingCheckInRepository(
+                    context,
+                    appointmentRepository = repository
+                ).getClinicQueueForStaff(accountId)
             }
         } catch (exception: Exception) {
             queueError = exception.message ?: "Không thể tải hàng đợi khám."
         } finally {
             queueLoading = false
+        }
+    }
+
+    LaunchedEffect(accountId, repository) {
+        if (repository == null || accountId < 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(3_000)
+            queueReloadKey++
         }
     }
 
@@ -230,7 +243,10 @@ fun DoctorExamScreen(
                             queueActionMessage = null
                             try {
                                 val result = withContext(Dispatchers.IO) {
-                                    BookingCheckInRepository(context).advanceQueueStatus(
+                                    BookingCheckInRepository(
+                                        context,
+                                        appointmentRepository = repository
+                                    ).advanceQueueStatus(
                                         requestingAccountId = accountId,
                                         appointmentId = entry.appointmentId,
                                         nextStatus = nextStatus

@@ -1474,7 +1474,10 @@ class MedCareRepository(
         doctorId = optLong("doctor_id", 0L),
         time = optString("appointment_time", optString("time", "")),
         status = optString("status", "CHO_KHAM"),
-        reason = optNullableString("reason")
+        reason = optNullableString("reason"),
+        queueNumber = if (isNull("queue_number") || !has("queue_number")) null else optInt("queue_number"),
+        roomName = optNullableString("room_name"),
+        checkedInAt = optNullableString("checked_in_at")
     )
 
     private fun JSONObject.toAppointmentDetails() = AppointmentDetails(
@@ -2465,6 +2468,15 @@ class MedCareRepository(
         appointmentId: Long,
         newStatus: String
     ): Boolean {
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.putJsonObject(
+                    "/appointments/$appointmentId/status",
+                    JSONObject().put("status", newStatus)
+                )
+            }
+            return true
+        }
         if (!hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return false
         return database.writableDatabase.update(
             "appointments",
