@@ -658,6 +658,36 @@ class MedCareDatabaseInstrumentedTest {
         ))
     }
 
+    @Test
+    fun deletePatientWithPasswordCheckSuccessAndWrongPasswordRejected() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+
+        // Create temporary patient to test deletion
+        val createResult = repository.createPatient(
+            doctorAccountId,
+            fullName = "Bệnh Nhân Cần Xóa",
+            identityCard = "079088888888"
+        )
+        assertTrue(createResult is PatientOperationResult.Success)
+        val createdPatient = (createResult as PatientOperationResult.Success).patient
+
+        // Wrong doctor password -> Rejected with error
+        val wrongPassResult = repository.deletePatientWithPasswordCheck(
+            requestingAccountId = doctorAccountId,
+            patientId = createdPatient.id,
+            doctorPassword = "wrong_password"
+        )
+        assertTrue(wrongPassResult is PatientOperationResult.Error)
+
+        // Correct doctor password -> Deleted successfully
+        val correctPassResult = repository.deletePatientWithPasswordCheck(
+            requestingAccountId = doctorAccountId,
+            patientId = createdPatient.id,
+            doctorPassword = "medcare123"
+        )
+        assertTrue(correctPassResult is PatientOperationResult.Success)
+    }
+
     companion object {
         private const val TEST_DATABASE = "medcare-test.db"
     }

@@ -248,7 +248,7 @@ fun DoctorPrescriptionScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("Tất cả", "Đường uống", "Khác").forEachIndexed { idx, label ->
+                    listOf("Tất cả", "Kháng sinh", "Giảm đau - Hạ sốt", "Kháng viêm NSAID", "Tiêu hóa", "Hô hấp", "Vitamin").forEachIndexed { idx, label ->
                         MedCareFilterChip(
                             title = label,
                             selected = selectedFilter == idx,

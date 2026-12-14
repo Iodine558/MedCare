@@ -2469,4 +2469,95 @@ class MedCareRepository(
             arrayOf(appointmentId.toString())
         ) > 0
     }
+
+    fun updateEncounterVitals(
+        requestingAccountId: Long,
+        encounterId: Long,
+        vitals: Vitals
+    ): Boolean {
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS) &&
+            !hasPermission(requestingAccountId, Permission.VIEW_PATIENT_RECORDS)
+        ) return false
+
+        val cv = ContentValues().apply {
+            vitals.bpSystolic?.let { put("bp_systolic", it) }
+            vitals.bpDiastolic?.let { put("bp_diastolic", it) }
+            vitals.pulse?.let { put("pulse", it) }
+            vitals.temperature?.let { put("temperature", it) }
+            vitals.weight?.let { put("weight", it) }
+            vitals.height?.let { put("height", it) }
+            vitals.spo2?.let { put("spo2", it) }
+        }
+        val rows = database.writableDatabase.update(
+            "encounters",
+            cv,
+            "id = ?",
+            arrayOf(encounterId.toString())
+        )
+        return rows > 0
+    }
+
+    fun deletePatientWithPasswordCheck(
+        requestingAccountId: Long,
+        patientId: Long,
+        doctorPassword: String
+    ): PatientOperationResult {
+        if (!canManagePatients(requestingAccountId)) {
+            return PatientOperationResult.Error("Tài khoản không có quyền xóa hồ sơ bệnh nhân")
+        }
+
+        val patient = getPatientForRequest(requestingAccountId, patientId)
+            ?: return PatientOperationResult.Error("Không tìm thấy hồ sơ bệnh nhân cần xóa")
+
+        val db = database.readableDatabase
+        var passwordHash: String? = null
+        var passwordSalt: String? = null
+        db.rawQuery(
+            "SELECT password_hash, password_salt FROM accounts WHERE id = ?",
+            arrayOf(requestingAccountId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                passwordHash = cursor.getString(0)
+                val saltIndex = cursor.getColumnIndex("password_salt")
+                passwordSalt = if (saltIndex >= 0 && !cursor.isNull(saltIndex)) cursor.getString(saltIndex) else null
+            }
+        }
+
+        val isValidPassword = if (passwordSalt != null) {
+            MedCareDatabase.sha256WithSalt(doctorPassword, passwordSalt) == passwordHash
+        } else {
+            MedCareDatabase.sha256(doctorPassword) == passwordHash
+        }
+
+        if (!isValidPassword) {
+            return PatientOperationResult.Error("Mật khẩu xác nhận bác sĩ không chính xác")
+        }
+
+        val wdb = database.writableDatabase
+        val deletedRows = wdb.delete("patients", "id = ?", arrayOf(patientId.toString()))
+        if (deletedRows == 0) {
+            return PatientOperationResult.Error("Xóa hồ sơ bệnh nhân thất bại")
+        }
+
+        val auditCv = ContentValues().apply {
+            put("account_id", requestingAccountId)
+            put("action", "DELETE_PATIENT_RECORD")
+            put("entity_type", "patients")
+            put("entity_id", patientId.toString())
+            put("details", "Bác sĩ đã xóa hồ sơ bệnh nhân ID $patientId (${patient.fullName}, Mã: ${patient.medicalRecordCode})")
+            put("created_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()))
+        }
+        wdb.insert("audit_logs", null, auditCv)
+
+        return PatientOperationResult.Success(patient)
+    }
+
+    fun deleteDoctorSchedule(
+        requestingAccountId: Long,
+        scheduleId: Long
+    ): Boolean {
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return false
+        val rows = database.writableDatabase.delete("doctor_schedules", "id = ?", arrayOf(scheduleId.toString()))
+        return rows > 0
+    }
 }
