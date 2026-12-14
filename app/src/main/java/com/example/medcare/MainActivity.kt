@@ -155,59 +155,9 @@ class MainActivity : ComponentActivity() {
                             if (lockUntil != null) {
                                 LoginResult.Locked(lockUntil)
                             } else {
-                                val isDemoCredential = identifier.trim().contains("-DEMO-", ignoreCase = true) ||
-                                        identifier.trim().endsWith(".demo", ignoreCase = true)
-
-                                if (!isDemoCredential && apiClient.isConfigured) {
-                                    try {
-                                        val auth = repository.authenticateWithApi(identifier, password, role.code)
-                                        if (auth == null) {
-                                            sessionManager.registerFailedAttempt(identifier, now)
-                                            val lockedUntil = sessionManager.isLocked(identifier)
-                                            if (lockedUntil != null) {
-                                                LoginResult.Locked(lockedUntil)
-                                            } else {
-                                                LoginResult.Failure("Sai định danh, mật khẩu hoặc vai trò.")
-                                            }
-                                        } else {
-                                            sessionManager.clearFailedAttempts(identifier)
-                                            pendingAccessToken = auth.accessToken
-                                            pendingIsDemo = false
-                                            val account = AuthenticatedAccount(auth.accountId, auth.role)
-                                            if (auth.requiresOtp) {
-                                                LoginResult.OtpRequired(account)
-                                            } else {
-                                                sessionManager.create(account, auth.accessToken, isDemo = false)
-                                                isDemoMode = false
-                                                LoginResult.Success(account)
-                                            }
-                                        }
-                                    } catch (e: ApiException.OfflineException) {
-                                        LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
-                                    } catch (e: ApiException.ServerException) {
-                                        sessionManager.registerFailedAttempt(identifier, now)
-                                        LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
-                                    } catch (e: Exception) {
-                                        LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
-                                    }
-                                } else {
-                                    // Chế độ Demo có nhãn dùng dữ liệu mẫu cục bộ
-                                    val accountId = database.readableDatabase.rawQuery(
-                                        """
-                                        SELECT a.id FROM accounts a
-                                        JOIN roles r ON r.id = a.role_id
-                                        WHERE a.active = 1 AND (a.identifier = ? OR a.username = ?)
-                                          AND a.password_hash = ? AND r.code = ?
-                                        """.trimIndent(),
-                                        arrayOf(
-                                            identifier.trim(),
-                                            identifier.trim(),
-                                            MedCareDatabase.sha256(password),
-                                            role.code
-                                        )
-                                    ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
-
-                                    if (accountId == null) {
+                                try {
+                                    val auth = repository.authenticateWithApi(identifier, password, role.code)
+                                    if (auth == null) {
                                         sessionManager.registerFailedAttempt(identifier, now)
                                         val lockedUntil = sessionManager.isLocked(identifier)
                                         if (lockedUntil != null) {
@@ -217,17 +167,24 @@ class MainActivity : ComponentActivity() {
                                         }
                                     } else {
                                         sessionManager.clearFailedAttempts(identifier)
-                                        pendingAccessToken = "demo-token-$accountId"
-                                        pendingIsDemo = true
-                                        val account = AuthenticatedAccount(accountId, role)
-                                        if (role == UserRole.PATIENT) {
-                                            sessionManager.create(account, pendingAccessToken, isDemo = true)
-                                            isDemoMode = true
-                                            LoginResult.Success(account)
-                                        } else {
+                                        pendingAccessToken = auth.accessToken
+                                        pendingIsDemo = !apiClient.isConfigured
+                                        val account = AuthenticatedAccount(auth.accountId, auth.role)
+                                        if (auth.requiresOtp) {
                                             LoginResult.OtpRequired(account)
+                                        } else {
+                                            sessionManager.create(account, auth.accessToken, isDemo = pendingIsDemo)
+                                            isDemoMode = pendingIsDemo
+                                            LoginResult.Success(account)
                                         }
                                     }
+                                } catch (e: ApiException.OfflineException) {
+                                    LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
+                                } catch (e: ApiException.ServerException) {
+                                    sessionManager.registerFailedAttempt(identifier, now)
+                                    LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
+                                } catch (e: Exception) {
+                                    LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
                                 }
                             }
                         },
