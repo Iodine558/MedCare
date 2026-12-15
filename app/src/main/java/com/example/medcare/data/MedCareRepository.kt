@@ -302,12 +302,11 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<LabOrderWithResult> {
         if (useRemoteApi) {
-            return runCatching {
-                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/lab-orders") }
-                arr.mapObjects { it.toLabOrderWithResult() }
-            }.getOrDefault(emptyList())
+            val response = runBlocking { apiClient!!.fetchJsonObject("/patients/$patientId/lab-orders") }
+            val items = response.optJSONArray("items") ?: response.getJSONArray("data")
+            return (0 until items.length()).map { items.getJSONObject(it).toLabOrderWithResult() }
         }
-        if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
+        check(canAccessPatient(requestingAccountId, patientId)) { "Không có quyền xem kết quả bệnh nhân." }
         return queryList(
             """
             SELECT o.id AS order_id, o.order_code, o.order_type, o.description, o.status AS order_status,
@@ -1531,7 +1530,7 @@ class MedCareRepository(
         value = optNullableString("result_value") ?: optNullableString("value"),
         unit = optNullableString("unit"),
         referenceRange = optNullableString("reference_range"),
-        status = optString("status", "BINH_THUONG"),
+        status = optString("status", ""),
         time = optNullableString("result_time") ?: optNullableString("time")
     )
 
