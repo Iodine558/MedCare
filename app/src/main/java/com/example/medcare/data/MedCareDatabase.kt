@@ -237,6 +237,22 @@ class MedCareDatabase private constructor(
         )
         db.execSQL(
             """
+            CREATE TABLE notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient_account_id INTEGER NOT NULL,
+                sender_account_id INTEGER,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                type TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(recipient_account_id) REFERENCES accounts(id)
+                    ON UPDATE CASCADE ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
             CREATE TABLE encounter_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 encounter_id INTEGER NOT NULL,
