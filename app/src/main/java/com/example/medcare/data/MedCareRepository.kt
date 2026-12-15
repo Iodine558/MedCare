@@ -21,6 +21,14 @@ class MedCareRepository(
     val isRemoteApiEnabled: Boolean
         get() = useRemoteApi
 
+    suspend fun chatWithAssistant(messages: List<AiChatTurn>): String {
+        val client = apiClient?.takeIf { it.isConfigured && !isDemoModeProvider() }
+            ?: throw ApiException.OfflineException(
+                "Trợ lý AI chỉ khả dụng khi kết nối tới máy chủ MedCare bằng tài khoản trực tuyến."
+            )
+        return client.sendAiChatMessage(messages)
+    }
+
     fun getRoleCode(accountId: Long): String? {
         val db = database.readableDatabase
         db.rawQuery(
