@@ -288,6 +288,7 @@ class MedCareDatabase private constructor(
             )
             """.trimIndent()
         )
+        createMedicationRemindersTable(db)
         db.execSQL(
             """
             CREATE TABLE orders (
@@ -502,6 +503,23 @@ class MedCareDatabase private constructor(
                 db.execSQL("ALTER TABLE relative_profiles ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
             }
         }
+        if (oldVersion < 11) {
+            createMedicationRemindersTable(db)
+        }
+    }
+
+    private fun createMedicationRemindersTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS medication_reminders (
+                account_id INTEGER NOT NULL,
+                prescription_id INTEGER NOT NULL,
+                medicine TEXT NOT NULL,
+                minute_of_day INTEGER NOT NULL CHECK(minute_of_day BETWEEN 0 AND 1439),
+                PRIMARY KEY(account_id, prescription_id, minute_of_day)
+            )
+            """.trimIndent()
+        )
     }
 
     private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean {
@@ -551,6 +569,7 @@ class MedCareDatabase private constructor(
             db.execSQL("DELETE FROM charges")
             db.execSQL("DELETE FROM results")
             db.execSQL("DELETE FROM orders")
+            db.execSQL("DELETE FROM medication_reminders")
             db.execSQL("DELETE FROM prescriptions")
             db.execSQL("DELETE FROM encounters")
             db.execSQL("DELETE FROM appointments")
@@ -1017,7 +1036,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 10
+        const val DATABASE_VERSION = 11
 
         @Volatile
         private var instance: MedCareDatabase? = null
