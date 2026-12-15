@@ -1094,8 +1094,17 @@ class MedCareRepository(
                 }
                 val data = response.optJSONObject("data") ?: response
                 AccountProvisionResult.Success(data.toAccountSummary())
-            }.getOrElse {
-                AccountProvisionResult.Error("Không thể cấp tài khoản trên máy chủ. Vui lòng kiểm tra dữ liệu và thử lại.")
+            }.getOrElse { error ->
+                val reason = when {
+                    error is ApiException.ServerException && error.code >= 500 ->
+                        "Máy chủ gặp lỗi nội bộ (HTTP ${error.code}). Vui lòng thử lại sau."
+                    error is ApiException -> error.message
+                    else -> null
+                }
+                AccountProvisionResult.Error(
+                    reason?.takeIf { it.isNotBlank() }?.let { "Không thể cấp tài khoản: $it" }
+                        ?: "Không thể cấp tài khoản trên máy chủ. Vui lòng kiểm tra dữ liệu và thử lại."
+                )
             }
         }
 
