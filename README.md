@@ -51,7 +51,7 @@ MedCare is an Android healthcare application designed to make everyday clinic wo
 
 - Separate experiences for each user role.
 - Demo mode with fictional sample data.
-- Optional connection to a MedCare backend.
+- Connection to a Render-hosted MedCare backend with a Neon-hosted PostgreSQL database.
 - Light and dark themes.
 - Layouts that adapt to phones and larger screens.
 - Offline connection status and retry support.
@@ -133,9 +133,11 @@ The generated APK is located at:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Optional backend connection
+## Backend connection
 
-MedCare can use its local demo data without any server configuration. If a compatible backend is available, set its base URL in the root `local.properties` file:
+The MedCare backend runs on Render and uses PostgreSQL hosted by Neon. The Android app communicates with the backend over its API; it does not connect directly to PostgreSQL. Local demo mode continues to use the app's SQLite database and does not require the backend.
+
+To connect the app to a compatible backend, set its base URL in the root `local.properties` file:
 
 ```properties
 MEDCARE_API_BASE_URL=https://your-medcare-api.example.com
@@ -150,7 +152,7 @@ MEDCARE_API_READ_TIMEOUT_MS=90000
 
 The default is 15000 ms. A longer timeout also delays network error feedback.
 
-Keep `local.properties` private and never commit access tokens, private keys, or real healthcare data.
+Gradle includes the API URL in the app's build configuration, so it must not contain credentials. Keep `local.properties` private, configure database credentials only on the backend, and never commit access tokens, private keys, or real healthcare data.
 
 ## Testing
 
@@ -168,7 +170,7 @@ Run the Android device tests with an emulator or connected device:
 
 ## Project status
 
-MedCare is an actively developed application prototype. The included data and accounts are fictional and intended for demos, coursework, and local development. A production deployment would require a backend, secure data handling, operational monitoring, and a review of applicable healthcare regulations.
+MedCare is an actively developed application prototype. The included data and accounts are fictional and intended for demos, coursework, and local development. Production use would require secure data handling, operational monitoring, and a review of applicable healthcare regulations.
 
 ## License
 

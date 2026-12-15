@@ -4,7 +4,7 @@ These instructions describe the architecture and conventions of the MedCare Andr
 
 ## Overview
 
-MedCare is a native Android application built with Kotlin, Jetpack Compose, and Material 3. It provides separate patient, doctor, and administrator experiences and can use local demo data or a MedCare server.
+MedCare is a native Android application built with Kotlin, Jetpack Compose, and Material 3. It provides separate patient, doctor, and administrator experiences and can use local demo data or a Render-hosted MedCare server backed by PostgreSQL on Neon.
 
 ## Repository Layout
 
@@ -25,6 +25,7 @@ MedCare is a native Android application built with Kotlin, Jetpack Compose, and 
 - `MainActivity` wires the database, session manager, network monitor, API client, and repository, then shows login or the app matching the authenticated user's role.
 - Compose screens receive the shared repository and invoke its operations; keep persistence and HTTP details in `data/`, not in UI screens.
 - `MedCareRepository` is the shared boundary for app data. It uses the remote API when the API URL is configured and the session is not in demo mode; otherwise it uses the local SQLite database. Preserve both paths when changing data behavior.
+- The remote backend runs on Render and connects to a Neon-hosted PostgreSQL database. The Android app accesses it through the API, not directly through PostgreSQL; keep database credentials on the backend.
 - `BookingCheckInRepository` owns booking availability, appointment booking, QR check-in, and clinic queue operations. Keep related behavior there rather than duplicating it in screens.
 - `MedCareApiClient` reads `MEDCARE_API_BASE_URL` from `local.properties` through the app's Gradle `BuildConfig`. Keep API paths and JSON contracts compatible with the backend.
 - The separate backend repository is located at `C:\Users\ASUS\Documents\University\HocKy126\repo\MedCareServer`. The Android app repository is the current workspace; do not assume backend source files are inside it.
