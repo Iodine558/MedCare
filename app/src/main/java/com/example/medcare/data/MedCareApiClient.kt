@@ -92,7 +92,7 @@ class MedCareApiClient(
         val connection = (URL("$baseUrl$normalizedPath").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 12_000
-            readTimeout = 15_000
+            readTimeout = BuildConfig.MEDCARE_API_READ_TIMEOUT_MS
             setRequestProperty("Accept", "application/json")
             if (body != null) {
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")

@@ -7,6 +7,11 @@ val localProperties = Properties().apply {
     }
 }
 val medCareApiBaseUrl = localProperties.getProperty("MEDCARE_API_BASE_URL") ?: ""
+val medCareApiReadTimeoutMs = localProperties.getProperty("MEDCARE_API_READ_TIMEOUT_MS")?.let { value ->
+    val timeout = requireNotNull(value.toIntOrNull()) { "MEDCARE_API_READ_TIMEOUT_MS must be a positive integer" }
+    require(timeout > 0) { "MEDCARE_API_READ_TIMEOUT_MS must be a positive integer" }
+    timeout
+} ?: 15_000
 
 plugins {
     alias(libs.plugins.android.application)
@@ -26,6 +31,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MEDCARE_API_BASE_URL", "\"$medCareApiBaseUrl\"")
+        buildConfigField("int", "MEDCARE_API_READ_TIMEOUT_MS", medCareApiReadTimeoutMs.toString())
     }
 
     buildTypes {

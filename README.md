@@ -141,6 +141,15 @@ MedCare can use its local demo data without any server configuration. If a compa
 MEDCARE_API_BASE_URL=https://your-medcare-api.example.com
 ```
 
+For a server that sleeps when idle, such as a Render free web service, you can
+increase the response timeout (in milliseconds) to allow it to wake up:
+
+```properties
+MEDCARE_API_READ_TIMEOUT_MS=90000
+```
+
+The default is 15000 ms. A longer timeout also delays network error feedback.
+
 Keep `local.properties` private and never commit access tokens, private keys, or real healthcare data.
 
 ## Testing
