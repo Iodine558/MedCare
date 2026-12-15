@@ -99,6 +99,7 @@ fun DoctorExamScreen(
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {},
+    onNotificationClick: (() -> Unit)? = null,
     onNavigateToPrescription: (Long) -> Unit = {},
     onOpenPatientExam: (Long) -> Unit = {},
     onBackToQueue: () -> Unit = {}
@@ -219,6 +220,7 @@ fun DoctorExamScreen(
             roleBadge = "Bác sĩ",
             hasAlertNotifications = true,
             notificationContentDescription = "Thông báo khẩn cấp",
+            onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
 

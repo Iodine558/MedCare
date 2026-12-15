@@ -48,7 +48,8 @@ data class DoctorReportsData(
 fun DoctorReportsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
-    onProfileClick: () -> Unit = {}
+    onProfileClick: () -> Unit = {},
+    onNotificationClick: (() -> Unit)? = null
 ) {
     var dateFilter by remember(accountId) { mutableIntStateOf(0) } // 0: Hôm nay, 1: Tháng này, 2: Quý này
     var autoReminder by remember(accountId) { mutableStateOf(true) }
@@ -114,6 +115,7 @@ fun DoctorReportsScreen(
             roleBadge = "Bác sĩ",
             hasAlertNotifications = true,
             notificationContentDescription = "Thông báo ca trực",
+            onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
 

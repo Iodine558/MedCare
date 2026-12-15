@@ -44,6 +44,7 @@ fun DoctorPatientRecordsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {},
+    onNotificationClick: (() -> Unit)? = null,
     onOpenPatientExam: (Long) -> Unit = {}
 ) {
     val requestingAccountId = accountId
@@ -128,8 +129,8 @@ fun DoctorPatientRecordsScreen(
                 IconButton(onClick = { showCreateDialog = true }) {
                     Icon(Icons.Default.PersonAdd, contentDescription = "Tạo hồ sơ mới", tint = Color(0xFF006194))
                 }
-                IconButton(onClick = { }) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFFBA1A1A))
+                IconButton(onClick = { onNotificationClick?.invoke() }) {
+                    Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFF006194))
                 }
                 Surface(
                     onClick = onProfileClick,

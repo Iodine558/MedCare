@@ -2123,9 +2123,18 @@ class MedCareRepository(
         }
 
         val trimmedCat = category?.trim()?.ifEmpty { null }
-        if (trimmedCat != null) {
-            clauses.add("category = ?")
-            args.add(trimmedCat)
+        if (trimmedCat != null && !trimmedCat.equals("Tất cả", ignoreCase = true)) {
+            val catPattern = when {
+                trimmedCat.contains("Kháng sinh", ignoreCase = true) -> "%Kháng sinh%"
+                trimmedCat.contains("Giảm đau", ignoreCase = true) || trimmedCat.contains("Hạ sốt", ignoreCase = true) -> "%Giảm đau%"
+                trimmedCat.contains("NSAID", ignoreCase = true) || trimmedCat.contains("Kháng viêm", ignoreCase = true) -> "%NSAID%"
+                trimmedCat.contains("Tiêu hóa", ignoreCase = true) -> "%Tiêu hóa%"
+                trimmedCat.contains("Hô hấp", ignoreCase = true) || trimmedCat.contains("Dị ứng", ignoreCase = true) -> "%Hô hấp%"
+                trimmedCat.contains("Vitamin", ignoreCase = true) || trimmedCat.contains("Bổ sung", ignoreCase = true) -> "%vitamin%"
+                else -> "%$trimmedCat%"
+            }
+            clauses.add("category LIKE ?")
+            args.add(catPattern)
         }
 
         val whereSql = if (clauses.isNotEmpty()) "WHERE " + clauses.joinToString(" AND ") else ""

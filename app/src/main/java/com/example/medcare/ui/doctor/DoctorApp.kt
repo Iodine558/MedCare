@@ -55,6 +55,10 @@ fun DoctorApp(
         selectedDestination
     }
 
+    var showDoctorNotificationDialog by remember(account.accountId) {
+        mutableStateOf(false)
+    }
+
     MedCareRoleScaffold(
         destinations = DoctorDestination.entries.filterNot {
             it == DoctorDestination.PRESCRIPTIONS
@@ -68,11 +72,14 @@ fun DoctorApp(
         onRetryConnection = onRetryConnection
     ) {
         val navigateToProfile = { selectedDestination = DoctorDestination.PROFILE }
+        val openNotificationDialog = { showDoctorNotificationDialog = true }
+
         when (selectedDestination) {
             DoctorDestination.RECORDS -> DoctorPatientRecordsScreen(
                 accountId = account.accountId,
                 repository = repository,
                 onProfileClick = navigateToProfile,
+                onNotificationClick = openNotificationDialog,
                 onOpenPatientExam = { patientId ->
                     examReturnDestination = DoctorDestination.RECORDS
                     selectedPatientId = patientId
@@ -84,6 +91,7 @@ fun DoctorApp(
                 selectedPatientId = selectedPatientId,
                 repository = repository,
                 onProfileClick = navigateToProfile,
+                onNotificationClick = openNotificationDialog,
                 onOpenPatientExam = { patientId ->
                     examReturnDestination = DoctorDestination.EXAM
                     selectedPatientId = patientId
@@ -98,18 +106,29 @@ fun DoctorApp(
                 accountId = account.accountId,
                 selectedPatientId = selectedPatientId,
                 repository = repository,
-                onProfileClick = navigateToProfile
+                onProfileClick = navigateToProfile,
+                onNotificationClick = openNotificationDialog
             )
             DoctorDestination.REPORTS -> DoctorReportsScreen(
                 accountId = account.accountId,
                 repository = repository,
-                onProfileClick = navigateToProfile
+                onProfileClick = navigateToProfile,
+                onNotificationClick = openNotificationDialog
             )
             DoctorDestination.PROFILE -> DoctorProfileScreen(
                 accountId = account.accountId,
                 repository = repository,
                 onProfileClick = navigateToProfile,
+                onNotificationClick = openNotificationDialog,
                 onLogout = onLogout
+            )
+        }
+
+        if (showDoctorNotificationDialog) {
+            DoctorNotificationDialog(
+                accountId = account.accountId,
+                repository = repository,
+                onDismiss = { showDoctorNotificationDialog = false }
             )
         }
     }

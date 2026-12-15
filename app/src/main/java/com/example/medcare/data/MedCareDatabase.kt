@@ -658,6 +658,34 @@ class MedCareDatabase private constructor(
                 db, "MED-005", "Vitamin C 500mg", "Bổ sung vitamin",
                 "Acid Ascorbic", "Viên", "Viên sủi", "Hòa tan 1 viên trong 200ml nước"
             )
+            insertMedicine(
+                db, "MED-006", "Cefuroxime 500mg", "Kháng sinh",
+                "Cefuroxime", "Viên", "Viên nén bao phim", "Uống 1 viên x 2 lần/ngày sau ăn"
+            )
+            insertMedicine(
+                db, "MED-007", "Omeprazole 20mg", "Tiêu hóa",
+                "Omeprazole", "Viên", "Viên nang", "Uống 1 viên trước bữa ăn sáng 30 phút"
+            )
+            insertMedicine(
+                db, "MED-008", "Esomeprazole 40mg", "Tiêu hóa",
+                "Esomeprazole", "Viên", "Viên nén bao tan trong ruột", "Uống 1 viên trước ăn sáng 30 phút"
+            )
+            insertMedicine(
+                db, "MED-009", "Cetirizine 10mg", "Hô hấp",
+                "Cetirizine Dihydrochloride", "Viên", "Viên nén bao phim", "Uống 1 viên buổi tối trước khi đi ngủ"
+            )
+            insertMedicine(
+                db, "MED-010", "Salbutamol 2mg", "Hô hấp",
+                "Salbutamol", "Viên", "Viên nén", "Uống 1 viên x 3-4 lần/ngày"
+            )
+            insertMedicine(
+                db, "MED-011", "Efferalgan 500mg", "Giảm đau hạ sốt",
+                "Paracetamol", "Viên", "Viên sủi", "Hòa tan 1 viên trong 150ml nước khi đau sốt"
+            )
+            insertMedicine(
+                db, "MED-012", "Meloxicam 7.5mg", "Kháng viêm NSAID",
+                "Meloxicam", "Viên", "Viên nén", "Uống 1 viên/ngày sau bữa ăn"
+            )
 
             // Seed medical services
             insertService(

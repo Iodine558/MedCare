@@ -47,6 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.example.medcare.data.Allergy
 import com.example.medcare.data.Medicine
 import com.example.medcare.data.MedCareRepository
@@ -81,7 +88,8 @@ fun DoctorPrescriptionScreen(
     accountId: Long = -1L,
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
-    onProfileClick: () -> Unit = {}
+    onProfileClick: () -> Unit = {},
+    onNotificationClick: (() -> Unit)? = null
 ) {
     var drugSearch by remember(accountId) { mutableStateOf("") }
     var selectedFilter by remember(accountId) { mutableIntStateOf(0) }
@@ -177,6 +185,7 @@ fun DoctorPrescriptionScreen(
             roleBadge = "Bác sĩ",
             hasAlertNotifications = true,
             notificationContentDescription = "Thông báo khẩn cấp",
+            onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
 
@@ -244,16 +253,75 @@ fun DoctorPrescriptionScreen(
                     placeholder = "Lọc thuốc trong đơn..."
                 )
 
+                val categoryLabels = listOf("Tất cả", "Kháng sinh", "Giảm đau - Hạ sốt", "Kháng viêm NSAID", "Tiêu hóa", "Hô hấp", "Vitamin")
+                val selectedCategoryLabel = categoryLabels.getOrElse(selectedFilter) { "Tất cả" }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("Tất cả", "Kháng sinh", "Giảm đau - Hạ sốt", "Kháng viêm NSAID", "Tiêu hóa", "Hô hấp", "Vitamin").forEachIndexed { idx, label ->
+                    categoryLabels.forEachIndexed { idx, label ->
                         MedCareFilterChip(
                             title = label,
                             selected = selectedFilter == idx,
                             onClick = { selectedFilter = idx }
                         )
+                    }
+                }
+
+                val matchingCategoryMedicines = medicines.filter { medicine ->
+                    if (selectedFilter == 0) true else when {
+                        selectedCategoryLabel.contains("Kháng sinh", ignoreCase = true) -> medicine.category.contains("Kháng sinh", ignoreCase = true)
+                        selectedCategoryLabel.contains("Giảm đau", ignoreCase = true) -> medicine.category.contains("Giảm đau", ignoreCase = true) || medicine.category.contains("hạ sốt", ignoreCase = true)
+                        selectedCategoryLabel.contains("NSAID", ignoreCase = true) -> medicine.category.contains("NSAID", ignoreCase = true) || medicine.category.contains("Kháng viêm", ignoreCase = true)
+                        selectedCategoryLabel.contains("Tiêu hóa", ignoreCase = true) -> medicine.category.contains("Tiêu hóa", ignoreCase = true)
+                        selectedCategoryLabel.contains("Hô hấp", ignoreCase = true) -> medicine.category.contains("Hô hấp", ignoreCase = true) || medicine.category.contains("Dị ứng", ignoreCase = true)
+                        selectedCategoryLabel.contains("Vitamin", ignoreCase = true) -> medicine.category.contains("Vitamin", ignoreCase = true) || medicine.category.contains("Bổ sung", ignoreCase = true)
+                        else -> medicine.category.contains(selectedCategoryLabel, ignoreCase = true)
+                    }
+                }
+
+                MedCareSectionHeader(title = "Danh mục thuốc nhóm ($selectedCategoryLabel)")
+
+                if (matchingCategoryMedicines.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        matchingCategoryMedicines.forEach { medicine ->
+                            MedCareCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(medicine.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF131B2E))
+                                        Text("${medicine.category} • Hoạt chất: ${medicine.activeIngredient ?: "N/A"}", fontSize = 12.sp, color = Color(0xFF3F4850))
+                                        Text(medicine.defaultUsage ?: "Theo chỉ định bác sĩ", fontSize = 11.sp, color = Color(0xFF006A61))
+                                    }
+                                    Button(
+                                        onClick = {
+                                            selectedMedicine = medicine
+                                            medicineInput = medicine.name
+                                            medicineSearchInput = ""
+                                            dosageInput = medicine.unit?.let { "1 $it/ngày" } ?: "500mg/ngày"
+                                            instructionsInput = medicine.defaultUsage.orEmpty()
+                                            val matchedAllergy = data.allergies.firstOrNull { allergy ->
+                                                medicine.name.contains(allergy.substance, ignoreCase = true) ||
+                                                    medicine.activeIngredient.orEmpty().contains(allergy.substance, ignoreCase = true)
+                                            }
+                                            allergyWarning = matchedAllergy?.let { "CẢNH BÁO DỊ ỨNG: Bệnh nhân có tiền sử dị ứng với ${it.substance}!" }
+                                            showAddRxDialog = true
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("+ Kê đơn thuốc này", fontSize = 11.sp, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

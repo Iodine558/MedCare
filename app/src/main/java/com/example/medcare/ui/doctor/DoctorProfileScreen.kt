@@ -44,6 +44,7 @@ fun DoctorProfileScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {},
+    onNotificationClick: (() -> Unit)? = null,
     onLogout: () -> Unit = {}
 ) {
     var uiState by remember(accountId) { mutableStateOf<UiState<Doctor>>(UiState.Loading) }
@@ -91,6 +92,7 @@ fun DoctorProfileScreen(
             roleSubtitle = "BÁC SĨ",
             hasAlertNotifications = true,
             notificationContentDescription = "Thông báo ca trực",
+            onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
 
