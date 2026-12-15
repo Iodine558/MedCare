@@ -118,13 +118,14 @@ fun PatientHomeScreen(
     onProfileClick: () -> Unit = {},
     onNavigateToBooking: () -> Unit = {},
     onNavigateToLabResults: () -> Unit = {},
-    onOpenTelehealthChat: () -> Unit = {}
+    onOpenTelehealthChat: () -> Unit = {},
+    onNotificationClick: () -> Unit = {},
+    hasUnreadNotifications: Boolean = false
 ) {
     var uiState by remember(accountId) { mutableStateOf<UiState<PatientHomeData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showPrescriptionsDialog by remember(accountId) { mutableStateOf(false) }
     var showCardQrDialog by remember(accountId) { mutableStateOf(false) }
-    var notificationMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var selectedBookingForQr by remember(accountId) { mutableStateOf<PatientBookingItem?>(null) }
     var bookingActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var isCheckingIn by remember(accountId) { mutableStateOf(false) }
@@ -287,9 +288,8 @@ fun PatientHomeScreen(
     ) {
         MedCareTopBar(
             roleSubtitle = "BỆNH NHÂN",
-            onNotificationClick = {
-                notificationMessage = "Bạn có lịch nhắc tái khám và kết quả xét nghiệm mới."
-            },
+            onNotificationClick = onNotificationClick,
+            showNotificationDot = hasUnreadNotifications,
             onProfileClick = onProfileClick
         )
 
@@ -1017,19 +1017,6 @@ fun PatientHomeScreen(
         )
     }
 
-    notificationMessage?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { notificationMessage = null },
-            title = { Text("Thông báo sức khỏe") },
-            text = { Text(msg) },
-            confirmButton = {
-                MedCarePrimaryButton(
-                    text = "Đã hiểu",
-                    onClick = { notificationMessage = null }
-                )
-            }
-        )
-    }
 }
 
 @Composable

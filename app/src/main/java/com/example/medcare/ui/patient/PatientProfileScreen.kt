@@ -93,7 +93,9 @@ fun PatientProfileScreen(
     repository: MedCareRepository? = null,
     onProfileClick: () -> Unit = {},
     onLogout: () -> Unit = {},
-    onHelpClick: (() -> Unit)? = null
+    onHelpClick: (() -> Unit)? = null,
+    onNotificationClick: () -> Unit = {},
+    hasUnreadNotifications: Boolean = false
 ) {
     var showInternalHelp by remember(accountId) { mutableStateOf(false) }
     var activeFeature by remember(accountId) { mutableStateOf<PatientProfileFeature?>(null) }
@@ -200,6 +202,8 @@ fun PatientProfileScreen(
     ) {
         MedCareTopBar(
             roleSubtitle = "CÁ NHÂN • BỆNH NHÂN",
+            onNotificationClick = onNotificationClick,
+            showNotificationDot = hasUnreadNotifications,
             onProfileClick = onProfileClick
         )
 
