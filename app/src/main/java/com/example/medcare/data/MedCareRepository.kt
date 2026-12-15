@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -734,6 +735,7 @@ class MedCareRepository(
         if (getPatientForRequest(requestingAccountId, patientId) == null) return null
         if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
         val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
+        val parsedVitals = parseVitals(vitalSigns)
         val nowIso = currentIsoTimestamp()
         val code = "ENC-${System.currentTimeMillis().toString().takeLast(6)}"
         val db = database.writableDatabase
@@ -750,6 +752,15 @@ class MedCareRepository(
                 put("status", "DRAFT")
                 put("symptoms", symptoms.trim().ifBlank { null })
                 put("vital_signs", vitalSigns.trim().ifBlank { null })
+                parsedVitals?.let { values ->
+                    values.bpSystolic?.let { put("bp_systolic", it) }
+                    values.bpDiastolic?.let { put("bp_diastolic", it) }
+                    values.pulse?.let { put("pulse", it) }
+                    values.temperature?.let { put("temperature", it) }
+                    values.weight?.let { put("weight", it) }
+                    values.height?.let { put("height", it) }
+                    values.spo2?.let { put("spo2", it) }
+                }
                 put("updated_at", nowIso)
             }
         )
@@ -768,7 +779,8 @@ class MedCareRepository(
             status = "DRAFT",
             symptoms = symptoms.trim().ifBlank { null },
             vitalSigns = vitalSigns.trim().ifBlank { null },
-            updatedAt = nowIso
+            updatedAt = nowIso,
+            vitals = parsedVitals
         )
     }
 
@@ -1503,21 +1515,25 @@ class MedCareRepository(
         doctorSpecialty = optNullableString("doctor_specialty")
     )
 
-    private fun JSONObject.toEncounter() = Encounter(
-        id = getLong("id"),
-        code = optString("encounter_code", optString("code", "")),
-        appointmentId = if (isNull("appointment_id") || !has("appointment_id")) null else optLong("appointment_id"),
-        patientId = optLong("patient_id", 0L),
-        doctorId = optLong("doctor_id", 0L),
-        time = optString("encounter_time", optString("time", "")),
-        diagnosis = optNullableString("diagnosis"),
-        notes = optNullableString("notes"),
-        status = optString("status", "DRAFT"),
-        symptoms = optNullableString("symptoms"),
-        vitalSigns = optNullableString("vital_signs") ?: optNullableString("vitalSigns"),
-        completedAt = optNullableString("completed_at"),
-        updatedAt = optNullableString("updated_at")
-    )
+    private fun JSONObject.toEncounter(): Encounter {
+        val vitalSigns = optNullableString("vital_signs") ?: optNullableString("vitalSigns")
+        return Encounter(
+            id = getLong("id"),
+            code = optString("encounter_code", optString("code", "")),
+            appointmentId = if (isNull("appointment_id") || !has("appointment_id")) null else optLong("appointment_id"),
+            patientId = optLong("patient_id", 0L),
+            doctorId = optLong("doctor_id", 0L),
+            time = optString("encounter_time", optString("time", "")),
+            diagnosis = optNullableString("diagnosis"),
+            notes = optNullableString("notes"),
+            status = optString("status", "DRAFT"),
+            symptoms = optNullableString("symptoms"),
+            vitalSigns = vitalSigns,
+            completedAt = optNullableString("completed_at"),
+            updatedAt = optNullableString("updated_at"),
+            vitals = parseVitals(vitalSigns)
+        )
+    }
 
     private fun JSONObject.toPrescription() = Prescription(
         id = getLong("id"),
@@ -1647,21 +1663,25 @@ class MedCareRepository(
         reason = getNullableString("reason")
     )
 
-    private fun Cursor.toEncounter() = Encounter(
-        id = getLong(getColumnIndexOrThrow("id")),
-        code = getString(getColumnIndexOrThrow("encounter_code")),
-        appointmentId = getNullableLong("appointment_id"),
-        patientId = getLong(getColumnIndexOrThrow("patient_id")),
-        doctorId = getLong(getColumnIndexOrThrow("doctor_id")),
-        time = getString(getColumnIndexOrThrow("encounter_time")),
-        diagnosis = getNullableString("diagnosis"),
-        notes = getNullableString("notes"),
-        status = getNullableString("status") ?: "DRAFT",
-        symptoms = getNullableString("symptoms"),
-        vitalSigns = getNullableString("vital_signs"),
-        completedAt = getNullableString("completed_at"),
-        updatedAt = getNullableString("updated_at")
-    )
+    private fun Cursor.toEncounter(): Encounter {
+        val vitalSigns = getNullableString("vital_signs")
+        return Encounter(
+            id = getLong(getColumnIndexOrThrow("id")),
+            code = getString(getColumnIndexOrThrow("encounter_code")),
+            appointmentId = getNullableLong("appointment_id"),
+            patientId = getLong(getColumnIndexOrThrow("patient_id")),
+            doctorId = getLong(getColumnIndexOrThrow("doctor_id")),
+            time = getString(getColumnIndexOrThrow("encounter_time")),
+            diagnosis = getNullableString("diagnosis"),
+            notes = getNullableString("notes"),
+            status = getNullableString("status") ?: "DRAFT",
+            symptoms = getNullableString("symptoms"),
+            vitalSigns = vitalSigns,
+            completedAt = getNullableString("completed_at"),
+            updatedAt = getNullableString("updated_at"),
+            vitals = parseVitals(vitalSigns)
+        )
+    }
 
     private fun Cursor.toPrescription() = Prescription(
         id = getLong(getColumnIndexOrThrow("id")),
@@ -2734,18 +2754,38 @@ class MedCareRepository(
         encounterId: Long,
         vitals: Vitals
     ): Boolean {
+        val vitalSigns = vitals.toStorageJson()
+        if (useRemoteApi) {
+            val response = runBlocking {
+                apiClient!!.putJsonObject(
+                    "/encounters/$encounterId/vitals",
+                    vitals.toRequestJson()
+                )
+            }
+            return response.optBoolean("success")
+        }
         if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS) &&
             !hasPermission(requestingAccountId, Permission.VIEW_PATIENT_RECORDS)
         ) return false
 
+        val patientId = database.readableDatabase.rawQuery(
+            "SELECT patient_id FROM encounters WHERE id = ?",
+            arrayOf(encounterId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
+        } ?: return false
+        if (getPatientForRequest(requestingAccountId, patientId) == null) return false
+
         val cv = ContentValues().apply {
-            vitals.bpSystolic?.let { put("bp_systolic", it) }
-            vitals.bpDiastolic?.let { put("bp_diastolic", it) }
-            vitals.pulse?.let { put("pulse", it) }
-            vitals.temperature?.let { put("temperature", it) }
-            vitals.weight?.let { put("weight", it) }
-            vitals.height?.let { put("height", it) }
-            vitals.spo2?.let { put("spo2", it) }
+            if (vitals.bpSystolic == null) putNull("bp_systolic") else put("bp_systolic", vitals.bpSystolic)
+            if (vitals.bpDiastolic == null) putNull("bp_diastolic") else put("bp_diastolic", vitals.bpDiastolic)
+            if (vitals.pulse == null) putNull("pulse") else put("pulse", vitals.pulse)
+            if (vitals.temperature == null) putNull("temperature") else put("temperature", vitals.temperature)
+            if (vitals.weight == null) putNull("weight") else put("weight", vitals.weight)
+            if (vitals.height == null) putNull("height") else put("height", vitals.height)
+            if (vitals.spo2 == null) putNull("spo2") else put("spo2", vitals.spo2)
+            put("vital_signs", vitalSigns)
+            put("updated_at", currentIsoTimestamp())
         }
         val rows = database.writableDatabase.update(
             "encounters",
@@ -2754,6 +2794,68 @@ class MedCareRepository(
             arrayOf(encounterId.toString())
         )
         return rows > 0
+    }
+
+    fun recordEncounterVitals(
+        requestingAccountId: Long,
+        patientId: Long,
+        encounterId: Long?,
+        vitals: Vitals
+    ): Boolean {
+        if (encounterId != null) {
+            return updateEncounterVitals(requestingAccountId, encounterId, vitals)
+        }
+        return saveEncounterDraft(
+            requestingAccountId = requestingAccountId,
+            patientId = patientId,
+            symptoms = "",
+            diagnosis = "",
+            notes = "",
+            vitalSigns = vitals.toStorageJson()
+        ) != null
+    }
+
+    private fun Vitals.toStorageJson(): String = JSONObject().apply {
+        putVitals(this@toStorageJson)
+    }.toString()
+
+    private fun Vitals.toRequestJson(): JSONObject = JSONObject().apply {
+        putVitals(this@toRequestJson)
+    }
+
+    private fun JSONObject.putVitals(vitals: Vitals) {
+        put("bp_systolic", vitals.bpSystolic ?: JSONObject.NULL)
+        put("bp_diastolic", vitals.bpDiastolic ?: JSONObject.NULL)
+        put("pulse", vitals.pulse ?: JSONObject.NULL)
+        put("temperature", vitals.temperature ?: JSONObject.NULL)
+        put("blood_glucose", vitals.bloodGlucose ?: JSONObject.NULL)
+        put("weight", vitals.weight ?: JSONObject.NULL)
+        put("height", vitals.height ?: JSONObject.NULL)
+        put("spo2", vitals.spo2 ?: JSONObject.NULL)
+    }
+
+    private fun parseVitals(value: String?): Vitals? {
+        if (value.isNullOrBlank()) return null
+        val json = try {
+            JSONObject(value)
+        } catch (_: JSONException) {
+            return null
+        }
+        val keys = listOf(
+            "bp_systolic", "bp_diastolic", "pulse", "temperature",
+            "blood_glucose", "weight", "height", "spo2"
+        )
+        if (keys.none { json.has(it) }) return null
+        return Vitals(
+            bpSystolic = json.optInt("bp_systolic").takeIf { json.has("bp_systolic") && !json.isNull("bp_systolic") },
+            bpDiastolic = json.optInt("bp_diastolic").takeIf { json.has("bp_diastolic") && !json.isNull("bp_diastolic") },
+            pulse = json.optInt("pulse").takeIf { json.has("pulse") && !json.isNull("pulse") },
+            temperature = json.optDouble("temperature").takeIf { json.has("temperature") && !json.isNull("temperature") },
+            bloodGlucose = json.optDouble("blood_glucose").takeIf { json.has("blood_glucose") && !json.isNull("blood_glucose") },
+            weight = json.optDouble("weight").takeIf { json.has("weight") && !json.isNull("weight") },
+            height = json.optDouble("height").takeIf { json.has("height") && !json.isNull("height") },
+            spo2 = json.optInt("spo2").takeIf { json.has("spo2") && !json.isNull("spo2") }
+        )
     }
 
     fun deletePatientWithPasswordCheck(

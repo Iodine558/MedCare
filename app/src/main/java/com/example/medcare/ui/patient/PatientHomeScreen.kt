@@ -78,6 +78,7 @@ import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.Patient
 import com.example.medcare.data.PatientBookingItem
 import com.example.medcare.data.Prescription
+import com.example.medcare.data.Vitals
 import com.example.medcare.data.formatMedicationReminderTime
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
@@ -106,7 +107,9 @@ data class PatientHomeData(
     val nextAppointment: AppointmentDetails?,
     val prescriptions: List<Prescription>,
     val bookings: List<PatientBookingItem> = emptyList(),
-    val medicationReminders: List<MedicationReminder> = emptyList()
+    val medicationReminders: List<MedicationReminder> = emptyList(),
+    val latestVitals: Vitals? = null,
+    val vitalsRecordedAt: String? = null
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -241,6 +244,8 @@ fun PatientHomeScreen(
                 } else {
                     val appointments = repository.getAppointmentDetailsForPatient(patient.id, accountId)
                     val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                    val latestVitalsEncounter = repository.getEncountersForPatient(patient.id, accountId)
+                        .firstOrNull { it.vitals != null }
                     val medicationReminders =
                         MedicationReminderManager.getForAccount(context, accountId)
                     val bookings = BookingCheckInRepository(
@@ -256,7 +261,9 @@ fun PatientHomeScreen(
                             },
                             prescriptions = prescriptions,
                             bookings = bookings,
-                            medicationReminders = medicationReminders
+                            medicationReminders = medicationReminders,
+                            latestVitals = latestVitalsEncounter?.vitals,
+                            vitalsRecordedAt = latestVitalsEncounter?.time
                         )
                     )
                 }
@@ -911,6 +918,16 @@ fun PatientHomeScreen(
                     }
                 }
 
+                val latestVitals = homeData.latestVitals
+                val bloodPressure = if (
+                    latestVitals?.bpSystolic != null && latestVitals.bpDiastolic != null
+                ) {
+                    "${latestVitals.bpSystolic}/${latestVitals.bpDiastolic}"
+                } else {
+                    "—"
+                }
+                val recordedStatus = if (latestVitals == null) "Chưa ghi nhận" else "Đã ghi nhận"
+
                 // Vital Signs Grid
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -924,7 +941,11 @@ fun PatientHomeScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Ghi nhận gần nhất",
+                            text = homeData.vitalsRecordedAt?.takeIf(String::isNotBlank)
+                                ?.replace("T", " ")
+                                ?.take(16)
+                                ?.let { "Ghi nhận gần nhất · $it" }
+                                ?: "Chưa có dữ liệu đo",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -933,35 +954,35 @@ fun PatientHomeScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         VitalCard(
                             title = "Huyết áp",
-                            value = "125/80",
+                            value = bloodPressure,
                             unit = "mmHg",
-                            status = "Ổn định",
-                            statusColor = MaterialTheme.medCareColors.success,
+                            status = if (bloodPressure == "—") "Chưa ghi nhận" else "Đã ghi nhận",
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
                         VitalCard(
-                            title = "Đường huyết đói",
-                            value = "5.4",
+                            title = "Đường huyết",
+                            value = latestVitals?.bloodGlucose.displayVital(),
                             unit = "mmol/L",
-                            status = "Bình thường",
-                            statusColor = MaterialTheme.medCareColors.success,
+                            status = if (latestVitals?.bloodGlucose == null) "Chưa ghi nhận" else recordedStatus,
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         VitalCard(
                             title = "Nhịp tim",
-                            value = "76",
+                            value = latestVitals?.pulse?.toString() ?: "—",
                             unit = "bpm",
-                            status = "Ổn định",
+                            status = if (latestVitals?.pulse == null) "Chưa ghi nhận" else recordedStatus,
                             statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
                         VitalCard(
                             title = "Nhiệt độ",
-                            value = "36.7",
+                            value = latestVitals?.temperature.displayVital(),
                             unit = "°C",
-                            status = "Bình thường",
+                            status = if (latestVitals?.temperature == null) "Chưa ghi nhận" else recordedStatus,
                             statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
@@ -1224,6 +1245,9 @@ fun VitalCard(
     }
 }
 
+private fun Double?.displayVital(): String =
+    this?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "—"
+
 private fun previewPatientHomeData() = PatientHomeData(
     patient = Patient(
         id = 1L,
@@ -1237,7 +1261,15 @@ private fun previewPatientHomeData() = PatientHomeData(
     ),
     nextAppointment = null,
     prescriptions = emptyList(),
-    bookings = emptyList()
+    bookings = emptyList(),
+    latestVitals = Vitals(
+        bpSystolic = 125,
+        bpDiastolic = 80,
+        pulse = 76,
+        temperature = 36.7,
+        bloodGlucose = 5.4
+    ),
+    vitalsRecordedAt = "2026-12-08T09:15:00"
 )
 
 @Preview(showBackground = true)

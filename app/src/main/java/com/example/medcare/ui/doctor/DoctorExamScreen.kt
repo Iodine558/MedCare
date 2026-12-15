@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -52,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -65,6 +68,7 @@ import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
 import com.example.medcare.data.QueueEntry
 import com.example.medcare.data.Prescription
+import com.example.medcare.data.Vitals
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
@@ -92,6 +96,30 @@ data class DoctorExamData(
     val prescriptions: List<Prescription>
 )
 
+internal data class DoctorVitalsForm(
+    val bpSystolic: String = "",
+    val bpDiastolic: String = "",
+    val bloodGlucose: String = "",
+    val pulse: String = "",
+    val temperature: String = "",
+    val spo2: String = "",
+    val weight: String = "",
+    val height: String = ""
+) {
+    companion object {
+        fun from(vitals: Vitals?) = DoctorVitalsForm(
+            bpSystolic = vitals?.bpSystolic?.toString().orEmpty(),
+            bpDiastolic = vitals?.bpDiastolic?.toString().orEmpty(),
+            bloodGlucose = vitals?.bloodGlucose.toInputString(),
+            pulse = vitals?.pulse?.toString().orEmpty(),
+            temperature = vitals?.temperature.toInputString(),
+            spo2 = vitals?.spo2?.toString().orEmpty(),
+            weight = vitals?.weight.toInputString(),
+            height = vitals?.height.toInputString()
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DoctorExamScreen(
@@ -110,6 +138,11 @@ fun DoctorExamScreen(
     var diagnosisInput by remember(accountId) { mutableStateOf("") }
     var notesInput by remember(accountId) { mutableStateOf("") }
     var symptomsInput by remember(accountId) { mutableStateOf("") }
+    var showVitalsDialog by remember(accountId, selectedPatientId) { mutableStateOf(false) }
+    var vitalsForm by remember(accountId, selectedPatientId) { mutableStateOf(DoctorVitalsForm()) }
+    var vitalsError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
+    var isSavingVitals by remember(accountId, selectedPatientId) { mutableStateOf(false) }
+    var vitalsMessage by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
     var queueEntries by remember(accountId) { mutableStateOf<List<QueueEntry>>(emptyList()) }
     var queueError by remember(accountId) { mutableStateOf<String?>(null) }
     var queueActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
@@ -285,6 +318,10 @@ fun DoctorExamScreen(
                     onRetry = { reloadKey++ }
                 ) { data ->
                 val patient = data.patient
+                val latestVitalsEncounter = data.encounters.firstOrNull { it.vitals != null }
+                val encounterToUpdate = data.encounters.firstOrNull {
+                    it.appointmentId == activeAppointmentId && it.status != "COMPLETED"
+                } ?: data.encounters.firstOrNull { it.status == "DRAFT" }
 
                 if (data.allergies.isNotEmpty()) {
                     MedCareAlertBanner(
@@ -336,32 +373,187 @@ fun DoctorExamScreen(
                             }
                         }
 
-                        Surface(
-                            color = MaterialTheme.medCareColors.surfaceSubtle,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
+                    }
+                }
+
+                vitalsMessage?.let { message ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = message,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                DoctorVitalsCard(
+                    vitals = latestVitalsEncounter?.vitals,
+                    recordedAt = latestVitalsEncounter?.time,
+                    onEdit = {
+                        vitalsForm = DoctorVitalsForm.from(
+                            encounterToUpdate?.vitals ?: latestVitalsEncounter?.vitals
+                        )
+                        vitalsError = null
+                        showVitalsDialog = true
+                    }
+                )
+
+                if (showVitalsDialog) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!isSavingVitals) showVitalsDialog = false
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.MedicalServices,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = { Text("Cập nhật chỉ số sinh hiệu") },
+                        text = {
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .heightIn(max = 480.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column {
-                                    Text("Huyết áp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("125/80 mmHg", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = "Lưu kết quả đo vào bệnh án của ${patient.fullName}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DoctorVitalInput(
+                                        value = vitalsForm.bpSystolic,
+                                        label = "HA tâm thu",
+                                        unit = "mmHg",
+                                        keyboardType = KeyboardType.Number,
+                                        onValueChange = { vitalsForm = vitalsForm.copy(bpSystolic = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DoctorVitalInput(
+                                        value = vitalsForm.bpDiastolic,
+                                        label = "HA tâm trương",
+                                        unit = "mmHg",
+                                        keyboardType = KeyboardType.Number,
+                                        onValueChange = { vitalsForm = vitalsForm.copy(bpDiastolic = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                Column {
-                                    Text("Nhịp tim", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("76 bpm", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DoctorVitalInput(
+                                        value = vitalsForm.bloodGlucose,
+                                        label = "Đường huyết",
+                                        unit = "mmol/L",
+                                        onValueChange = { vitalsForm = vitalsForm.copy(bloodGlucose = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DoctorVitalInput(
+                                        value = vitalsForm.pulse,
+                                        label = "Nhịp tim",
+                                        unit = "bpm",
+                                        keyboardType = KeyboardType.Number,
+                                        onValueChange = { vitalsForm = vitalsForm.copy(pulse = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                Column {
-                                    Text("SpO2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("98%", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.medCareColors.success)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DoctorVitalInput(
+                                        value = vitalsForm.temperature,
+                                        label = "Nhiệt độ",
+                                        unit = "°C",
+                                        onValueChange = { vitalsForm = vitalsForm.copy(temperature = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DoctorVitalInput(
+                                        value = vitalsForm.spo2,
+                                        label = "SpO₂",
+                                        unit = "%",
+                                        keyboardType = KeyboardType.Number,
+                                        onValueChange = { vitalsForm = vitalsForm.copy(spo2 = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DoctorVitalInput(
+                                        value = vitalsForm.weight,
+                                        label = "Cân nặng",
+                                        unit = "kg",
+                                        onValueChange = { vitalsForm = vitalsForm.copy(weight = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DoctorVitalInput(
+                                        value = vitalsForm.height,
+                                        label = "Chiều cao",
+                                        unit = "cm",
+                                        onValueChange = { vitalsForm = vitalsForm.copy(height = it) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                vitalsError?.let { message ->
+                                    Text(
+                                        text = message,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
                             }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = !isSavingVitals && repository != null,
+                                onClick = {
+                                    val (vitals, validationError) = vitalsForm.toVitalsOrError()
+                                    if (vitals == null) {
+                                        vitalsError = validationError
+                                        return@Button
+                                    }
+                                    scope.launch {
+                                        isSavingVitals = true
+                                        vitalsError = null
+                                        try {
+                                            val saved = withContext(Dispatchers.IO) {
+                                                repository?.recordEncounterVitals(
+                                                    requestingAccountId = accountId,
+                                                    patientId = patient.id,
+                                                    encounterId = encounterToUpdate?.id,
+                                                    vitals = vitals
+                                                ) ?: false
+                                            }
+                                            if (saved) {
+                                                showVitalsDialog = false
+                                                vitalsMessage = "Đã lưu chỉ số sinh hiệu vào bệnh án."
+                                                reloadKey++
+                                            } else {
+                                                vitalsError = "Không thể lưu sinh hiệu. Vui lòng kiểm tra quyền truy cập và thử lại."
+                                            }
+                                        } catch (exception: Exception) {
+                                            vitalsError = exception.message
+                                                ?: "Không thể lưu sinh hiệu. Vui lòng thử lại."
+                                        } finally {
+                                            isSavingVitals = false
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(if (isSavingVitals) "Đang lưu..." else "Lưu sinh hiệu")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !isSavingVitals,
+                                onClick = { showVitalsDialog = false }
+                            ) {
+                                Text("Hủy")
+                            }
                         }
-                    }
+                    )
                 }
 
                 FlowRow(
@@ -718,6 +910,221 @@ fun DoctorExamScreen(
         }
     }
 }
+
+@Composable
+private fun DoctorVitalsCard(
+    vitals: Vitals?,
+    recordedAt: String?,
+    onEdit: () -> Unit
+) {
+    MedCareCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.MedicalServices,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Chỉ số sinh hiệu",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = recordedAt?.takeIf(String::isNotBlank)
+                                ?.replace("T", " ")
+                                ?.take(16)
+                                ?.let { "Ghi nhận gần nhất · $it" }
+                                ?: "Chưa có dữ liệu đo",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onEdit,
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EditNote,
+                        contentDescription = "Cập nhật chỉ số sinh hiệu"
+                    )
+                    Text("Sửa")
+                }
+            }
+
+            val bloodPressure = when {
+                vitals?.bpSystolic != null && vitals.bpDiastolic != null ->
+                    "${vitals.bpSystolic}/${vitals.bpDiastolic}"
+                vitals?.bpSystolic != null -> "${vitals.bpSystolic}/—"
+                vitals?.bpDiastolic != null -> "—/${vitals.bpDiastolic}"
+                else -> null
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DoctorVitalTile("Huyết áp", bloodPressure ?: "—", "mmHg", Modifier.weight(1f))
+                DoctorVitalTile("Đường huyết", vitals?.bloodGlucose.displayVital(), "mmol/L", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DoctorVitalTile("Nhịp tim", vitals?.pulse?.toString() ?: "—", "bpm", Modifier.weight(1f))
+                DoctorVitalTile("Nhiệt độ", vitals?.temperature.displayVital(), "°C", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DoctorVitalTile("SpO₂", vitals?.spo2?.toString() ?: "—", "%", Modifier.weight(1f))
+                DoctorVitalTile("Cân nặng", vitals?.weight.displayVital(), "kg", Modifier.weight(1f))
+            }
+            DoctorVitalTile("Chiều cao", vitals?.height.displayVital(), "cm", Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun DoctorVitalTile(
+    label: String,
+    value: String,
+    unit: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (value != "—") {
+                    Text(
+                        text = unit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DoctorVitalInput(
+    value: String,
+    label: String,
+    unit: String,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Decimal,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        suffix = { Text(unit) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        modifier = modifier
+    )
+}
+
+internal fun DoctorVitalsForm.toVitalsOrError(): Pair<Vitals?, String?> {
+    val systolic = bpSystolic.takeIf(String::isNotBlank)?.toIntOrNull()
+    val diastolic = bpDiastolic.takeIf(String::isNotBlank)?.toIntOrNull()
+    val pulseValue = pulse.takeIf(String::isNotBlank)?.toIntOrNull()
+    val spo2Value = spo2.takeIf(String::isNotBlank)?.toIntOrNull()
+    val temperatureValue = temperature.toDecimalOrNull()
+    val glucoseValue = bloodGlucose.toDecimalOrNull()
+    val weightValue = weight.toDecimalOrNull()
+    val heightValue = height.toDecimalOrNull()
+
+    val invalidNumber = listOf(
+        bpSystolic to systolic,
+        bpDiastolic to diastolic,
+        pulse to pulseValue,
+        spo2 to spo2Value
+    ).any { (input, value) -> input.isNotBlank() && value == null } || listOf(
+        bloodGlucose to glucoseValue,
+        temperature to temperatureValue,
+        weight to weightValue,
+        height to heightValue
+    ).any { (input, value) -> input.isNotBlank() && value == null }
+    if (invalidNumber) return null to "Nhập giá trị số hợp lệ cho từng chỉ số."
+    if ((systolic == null) != (diastolic == null)) {
+        return null to "Nhập đủ cả huyết áp tâm thu và tâm trương."
+    }
+    if (systolic != null &&
+        (systolic !in 40..300 || diastolic == null || diastolic !in 20..200 || systolic <= diastolic)
+    ) {
+        return null to "Kiểm tra lại giá trị huyết áp."
+    }
+    if (pulseValue != null && pulseValue !in 20..250) return null to "Nhịp tim phải từ 20 đến 250 bpm."
+    if (spo2Value != null && spo2Value !in 50..100) return null to "SpO₂ phải từ 50 đến 100%."
+    if (temperatureValue != null && temperatureValue !in 25.0..45.0) return null to "Nhiệt độ phải từ 25 đến 45 °C."
+    if (glucoseValue != null && glucoseValue !in 1.0..50.0) return null to "Đường huyết phải từ 1 đến 50 mmol/L."
+    if (weightValue != null && weightValue !in 0.2..500.0) return null to "Cân nặng phải từ 0,2 đến 500 kg."
+    if (heightValue != null && heightValue !in 20.0..250.0) return null to "Chiều cao phải từ 20 đến 250 cm."
+    if (listOf(systolic, diastolic, pulseValue, spo2Value, temperatureValue, glucoseValue, weightValue, heightValue)
+            .all { it == null }
+    ) {
+        return null to "Nhập ít nhất một chỉ số sinh hiệu."
+    }
+
+    return Vitals(
+        bpSystolic = systolic,
+        bpDiastolic = diastolic,
+        pulse = pulseValue,
+        temperature = temperatureValue,
+        bloodGlucose = glucoseValue,
+        weight = weightValue,
+        height = heightValue,
+        spo2 = spo2Value
+    ) to null
+}
+
+private fun String.toDecimalOrNull(): Double? =
+    trim().replace(',', '.').takeIf(String::isNotEmpty)?.toDoubleOrNull()
+
+private fun Double?.toInputString(): String =
+    this?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()
+
+private fun Double?.displayVital(): String = toInputString().ifBlank { "—" }
 
 @Composable
 private fun DoctorQueueCard(
