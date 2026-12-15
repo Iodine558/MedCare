@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.example.medcare.data.ApiException
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.AuthSessionManager
@@ -33,6 +34,7 @@ import com.example.medcare.data.LoginResult
 import com.example.medcare.data.MedCareApiClient
 import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.NetworkMonitor
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.admin.AdminApp
@@ -53,6 +55,9 @@ class MainActivity : ComponentActivity() {
         val sessionManager = AuthSessionManager(applicationContext)
         val networkMonitor = NetworkMonitor(applicationContext)
         database.writableDatabase
+        lifecycleScope.launch(Dispatchers.IO) {
+            MedicationReminderManager.scheduleAll(applicationContext)
+        }
         enableEdgeToEdge()
         setContent {
             MedCareTheme {
