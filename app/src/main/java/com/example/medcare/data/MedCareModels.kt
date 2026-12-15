@@ -327,3 +327,24 @@ sealed interface AllergyOperationResult {
     data class Success(val allergy: PatientAllergy) : AllergyOperationResult
     data class Error(val message: String) : AllergyOperationResult
 }
+
+data class AppNotification(
+    val id: Long,
+    val recipientAccountId: Long,
+    val senderAccountId: Long?,
+    val title: String,
+    val message: String,
+    val type: String, // "NEW_APPOINTMENT", "DOCTOR_ADVICE", "SYSTEM_ALERT"
+    val isRead: Boolean = false,
+    val createdAt: String
+)
+
+data class DoctorReportMetrics(
+    val filterType: Int, // 0: Hom nay, 1: Thang nay, 2: Quy nay
+    val examinedPatientsCount: Int,
+    val bookedAppointmentsCount: Int,
+    val prescriptionsIssuedCount: Int,
+    val labOrdersRequestedCount: Int,
+    val totalRevenueMinor: Int,
+    val calculationFormulaText: String
+)
