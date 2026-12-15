@@ -1,5 +1,7 @@
 package com.example.medcare.ui.patient
 
+import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,13 +20,12 @@ import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,11 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.LabOrderWithResult
-import com.example.medcare.data.LabResult
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
@@ -47,10 +44,10 @@ import com.example.medcare.ui.components.MedCareEmptyState
 import com.example.medcare.ui.components.MedCareFilterChip
 import com.example.medcare.ui.components.MedCareStateContent
 import com.example.medcare.ui.components.MedCareStatusBadge
+import com.example.medcare.ui.components.MedCareSecondaryButton
 import com.example.medcare.ui.components.MedCareTonalButton
 import com.example.medcare.ui.components.MedCareTopBar
 import com.example.medcare.ui.state.UiState
-import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,51 +55,40 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LabResultsScreen(
-    accountId: Long = -1L,
-    repository: MedCareRepository? = null,
+    accountId: Long,
+    repository: MedCareRepository?,
     onProfileClick: () -> Unit = {}
 ) {
-    var selectedFilter by remember(accountId) { mutableIntStateOf(0) } // 0: Tất cả, 1: Xét nghiệm, 2: Chẩn đoán hình ảnh
+    var selectedFilter by remember(accountId) { mutableStateOf(LabResultsFilter.ALL) }
     var uiState by remember(accountId) { mutableStateOf<UiState<List<LabOrderWithResult>>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var selectedItem by remember(accountId) { mutableStateOf<LabOrderWithResult?>(null) }
 
-    LaunchedEffect(accountId, reloadKey) {
-        if (repository == null || accountId < 0L) {
-            uiState = UiState.Success(previewLabOrders())
-            return@LaunchedEffect
-        }
+    LaunchedEffect(accountId, repository, reloadKey) {
         uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
-            runCatching {
-                val patient = repository.getPatientByAccountId(accountId)
-                if (patient == null) {
-                    UiState.Empty(
-                        title = "Chưa có hồ sơ bệnh nhân",
-                        message = "Không tìm thấy hồ sơ bệnh nhân gắn với tài khoản này."
-                    )
-                } else {
-                    val items = repository.getLabOrdersWithResultsForPatient(patient.id, accountId)
-                    if (items.isEmpty()) {
-                        UiState.Empty(
-                            title = "Chưa có kết quả cận lâm sàng",
-                            message = "Các phiếu xét nghiệm và chẩn đoán hình ảnh sẽ hiển thị tại đây khi có chỉ định.",
-                            actionLabel = "Tải lại"
-                        )
-                    } else {
-                        UiState.Success(items)
-                    }
-                }
-            }.getOrElse {
+            if (repository == null || accountId < 0L) {
                 UiState.Error(
                     title = "Không thể tải kết quả CLS",
-                    message = "Vui lòng kiểm tra lại hoặc thử tải lại."
+                    message = "Không có tài khoản hoặc dịch vụ dữ liệu hợp lệ."
+                )
+            } else {
+                loadLabResults(
+                    findPatientId = { repository.getPatientByAccountId(accountId)?.id },
+                    loadOrders = { repository.getLabOrdersWithResultsForPatient(it, accountId) },
+                    onError = { Log.w("LabResultsScreen", "Unable to load lab results: ${it.javaClass.simpleName}") }
                 )
             }
         }
     }
 
     val scrollState = rememberScrollState()
+    val detail = selectedItem
+    BackHandler(enabled = detail != null) { selectedItem = null }
+    if (detail != null) {
+        LabResultDetailScreen(item = detail, onBack = { selectedItem = null })
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -133,10 +119,20 @@ fun LabResultsScreen(
                 MedCareAlertBanner(
                     icon = Icons.Default.NotificationsActive,
                     title = "THÔNG BÁO KẾT QUẢ",
-                    message = "Có ${allItems.count { it.result != null }} kết quả cận lâm sàng đã sẵn sàng cho hồ sơ của bạn.",
+                    message = "Có ${allItems.count { it.result != null }} phiếu kết quả được trả cho hồ sơ của bạn.",
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     accentColor = MaterialTheme.colorScheme.primary
+                )
+
+                MedCareSecondaryButton(
+                    text = "Tải lại kết quả",
+                    icon = Icons.Default.Refresh,
+                    onClick = {
+                        selectedItem = null
+                        reloadKey++
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 FlowRow(
@@ -146,28 +142,24 @@ fun LabResultsScreen(
                     MedCareFilterChip(
                         title = "Tất cả",
                         count = allItems.size,
-                        selected = selectedFilter == 0,
-                        onClick = { selectedFilter = 0 }
+                        selected = selectedFilter == LabResultsFilter.ALL,
+                        onClick = { selectedFilter = LabResultsFilter.ALL }
                     )
                     MedCareFilterChip(
                         title = "Xét nghiệm",
                         count = labCount,
-                        selected = selectedFilter == 1,
-                        onClick = { selectedFilter = 1 }
+                        selected = selectedFilter == LabResultsFilter.LAB,
+                        onClick = { selectedFilter = LabResultsFilter.LAB }
                     )
                     MedCareFilterChip(
                         title = "Chẩn đoán hình ảnh",
                         count = imagingCount,
-                        selected = selectedFilter == 2,
-                        onClick = { selectedFilter = 2 }
+                        selected = selectedFilter == LabResultsFilter.IMAGING,
+                        onClick = { selectedFilter = LabResultsFilter.IMAGING }
                     )
                 }
 
-                val filteredItems = when (selectedFilter) {
-                    1 -> allItems.filter { it.orderType == "XET_NGHIEM" }
-                    2 -> allItems.filter { it.orderType == "CHAN_DOAN_HINH_ANH" }
-                    else -> allItems
-                }
+                val filteredItems = filterLabOrders(allItems, selectedFilter)
 
                 if (filteredItems.isEmpty()) {
                     MedCareEmptyState(
@@ -175,7 +167,7 @@ fun LabResultsScreen(
                         message = "Không có kết quả nào trong danh mục đã chọn.",
                         icon = Icons.Default.Science,
                         actionLabel = "Xem tất cả",
-                        onAction = { selectedFilter = 0 }
+                        onAction = { selectedFilter = LabResultsFilter.ALL }
                     )
                 } else {
                     filteredItems.forEach { item ->
@@ -189,41 +181,6 @@ fun LabResultsScreen(
         }
     }
 
-    selectedItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { selectedItem = null },
-            title = { Text(item.description, style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Mã chỉ định: ${item.orderCode}")
-                    Text("Bác sĩ chỉ định: ${item.doctorName}")
-                    val res = item.result
-                    if (res != null) {
-                        Text(
-                            text = "Kết quả: ${res.value ?: "Đang cập nhật"} ${res.unit ?: ""}".trim(),
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (!res.referenceRange.isNullOrBlank()) {
-                            Text("Khoảng tham chiếu: ${res.referenceRange}")
-                        }
-                        if (!res.time.isNullOrBlank()) {
-                            Text("Thời gian trả kết quả: ${res.time.replace("T", " ")}")
-                        }
-                    } else {
-                        Text("Trạng thái: Đang chờ phòng cận lâm sàng trả kết quả.")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { selectedItem = null },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("Đóng")
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -231,8 +188,8 @@ private fun LabOrderCard(
     item: LabOrderWithResult,
     onViewDetail: () -> Unit
 ) {
-    val isReady = item.result != null
-    val statusText = if (isReady) "Đã có kết quả" else "Đang xử lý"
+    val isReady = item.result != null && item.orderStatus != "DA_HUY"
+    val statusText = labOrderStatus(item)
     val icon = if (item.orderType == "CHAN_DOAN_HINH_ANH") Icons.Default.Image else Icons.Default.Assignment
 
     MedCareCard {
@@ -311,7 +268,8 @@ private fun LabOrderCard(
                     )
                     if (item.result != null) {
                         Text(
-                            text = "Giá trị: ${item.result.value ?: "-"} ${item.result.unit ?: ""}".trim(),
+                            text = "Kết quả: ${item.result.value?.takeIf { it.isNotBlank() } ?: "Chưa được cung cấp"}" +
+                                (item.result.unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -320,41 +278,11 @@ private fun LabOrderCard(
             }
 
             MedCareTonalButton(
-                text = "Xem phiếu kết quả",
+                text = if (item.result == null) "Xem chỉ định" else "Xem kết quả",
                 icon = Icons.Default.Description,
                 onClick = onViewDetail,
                 modifier = Modifier.fillMaxWidth()
             )
         }
-    }
-}
-
-private fun previewLabOrders() = listOf(
-    LabOrderWithResult(
-        orderId = 1L,
-        orderCode = "ORD-DEMO-001",
-        orderType = "XET_NGHIEM",
-        description = "Xét nghiệm máu tổng quát",
-        orderStatus = "DA_CO_KET_QUA",
-        doctorName = "BS. Lê Thu Hà",
-        result = LabResult(
-            id = 1L,
-            code = "RES-DEMO-001",
-            orderId = 1L,
-            patientId = 1L,
-            value = "7.2",
-            unit = "g/dL",
-            referenceRange = "12-16",
-            status = "BINH_THUONG",
-            time = "2026-12-08T10:00:00"
-        )
-    )
-)
-
-@Preview(showBackground = true)
-@Composable
-fun LabResultsScreenPreview() {
-    MedCareTheme {
-        LabResultsScreen()
     }
 }
