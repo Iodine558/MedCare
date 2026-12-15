@@ -95,6 +95,7 @@ data class Vitals(
     val bpDiastolic: Int? = null,
     val pulse: Int? = null,
     val temperature: Double? = null,
+    val bloodGlucose: Double? = null,
     val weight: Double? = null,
     val height: Double? = null,
     val spo2: Int? = null

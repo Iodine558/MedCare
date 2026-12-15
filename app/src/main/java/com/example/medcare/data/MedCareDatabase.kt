@@ -524,6 +524,16 @@ class MedCareDatabase private constructor(
         }
     }
 
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (newVersion != DATABASE_VERSION) {
+            super.onDowngrade(db, oldVersion, newVersion)
+            return
+        }
+        if (!hasTable(db, "medication_reminders")) {
+            createMedicationRemindersTable(db)
+        }
+    }
+
     private fun createMedicationRemindersTable(db: SQLiteDatabase) {
         db.execSQL(
             """

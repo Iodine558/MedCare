@@ -225,6 +225,42 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
+    fun downgradingVersionTwelveDatabasePreservesDataAndReminderSchema() {
+        database.writableDatabase.execSQL(
+            "INSERT INTO medication_reminders(account_id, prescription_id, medicine, minute_of_day) " +
+                "VALUES(7, 42, 'Test medicine', 480)"
+        )
+        database.close()
+
+        context.openOrCreateDatabase(
+            TEST_DATABASE,
+            android.content.Context.MODE_PRIVATE,
+            null
+        ).use { newerDatabase ->
+            newerDatabase.execSQL("CREATE TABLE newer_schema_marker (value TEXT NOT NULL)")
+            newerDatabase.version = 12
+        }
+
+        database = MedCareDatabase.forTesting(context, TEST_DATABASE)
+        val currentDatabase = database.readableDatabase
+        assertEquals(MedCareDatabase.DATABASE_VERSION, currentDatabase.version)
+        currentDatabase.rawQuery(
+            "SELECT medicine, minute_of_day FROM medication_reminders WHERE account_id = 7",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Test medicine", cursor.getString(0))
+            assertEquals(480, cursor.getInt(1))
+        }
+        currentDatabase.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'newer_schema_marker'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+        }
+    }
+
+    @Test
     fun resetRestoresSeedDataAndRemovesExtraData() {
         database.writableDatabase.execSQL(
             "INSERT INTO audit_logs(account_id, `action`, entity_type, details, created_at) " +

@@ -57,7 +57,9 @@ import kotlinx.coroutines.withContext
 fun LabResultsScreen(
     accountId: Long,
     repository: MedCareRepository?,
-    onProfileClick: () -> Unit = {}
+    onProfileClick: () -> Unit = {},
+    onNotificationClick: () -> Unit = {},
+    hasUnreadNotifications: Boolean = false
 ) {
     var selectedFilter by remember(accountId) { mutableStateOf(LabResultsFilter.ALL) }
     var uiState by remember(accountId) { mutableStateOf<UiState<List<LabOrderWithResult>>>(UiState.Loading) }
@@ -99,6 +101,8 @@ fun LabResultsScreen(
     ) {
         MedCareTopBar(
             roleSubtitle = "KẾT QUẢ CẬN LÂM SÀNG",
+            onNotificationClick = onNotificationClick,
+            showNotificationDot = hasUnreadNotifications,
             onProfileClick = onProfileClick
         )
 
