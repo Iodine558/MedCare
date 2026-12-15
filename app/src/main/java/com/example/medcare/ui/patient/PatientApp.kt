@@ -1,16 +1,14 @@
 package com.example.medcare.ui.patient
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
@@ -34,6 +32,9 @@ fun PatientApp(
     }
     var openAiChatSignal by remember(account.accountId) {
         mutableStateOf(0)
+    }
+    var isAiBubbleVisible by remember(account.accountId) {
+        mutableStateOf(true)
     }
 
     BackHandler(enabled = showHelpScreen || selectedDestination != PatientDestination.HOME) {
@@ -61,12 +62,14 @@ fun PatientApp(
         onRetryConnection = onRetryConnection,
         floatingOverlay = {
             AiChatBox(
+                repository = repository,
                 isOnline = isOnline,
                 onRetryConnection = onRetryConnection,
                 externalOpenSignal = openAiChatSignal,
+                isBubbleVisible = isAiBubbleVisible,
+                onDismissBubble = { isAiBubbleVisible = false },
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
+                    .fillMaxSize()
             )
         }
     ) {
@@ -79,7 +82,10 @@ fun PatientApp(
                 onProfileClick = navigateToProfile,
                 onNavigateToBooking = { selectedDestination = PatientDestination.BOOKING },
                 onNavigateToLabResults = { selectedDestination = PatientDestination.LAB_RESULTS },
-                onOpenTelehealthChat = { openAiChatSignal++ }
+                onOpenTelehealthChat = {
+                    isAiBubbleVisible = true
+                    openAiChatSignal++
+                }
             )
             PatientDestination.LAB_RESULTS -> LabResultsScreen(
                 accountId = account.accountId,

@@ -1,12 +1,14 @@
 package com.example.medcare
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.AdminDestination
 import com.example.medcare.ui.components.DoctorDestination
 import com.example.medcare.ui.components.MedCareModuleRegistry
 import com.example.medcare.ui.components.PatientDestination
 import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.patient.isAiBubbleInDismissTarget
 import com.example.medcare.ui.theme.DarkExtendedColors
 import com.example.medcare.ui.theme.LightExtendedColors
 import com.example.medcare.ui.theme.MedCareDarkColorScheme
@@ -23,6 +25,16 @@ import kotlin.math.min
 import kotlin.math.pow
 
 class SharedUiAndNavigationTest {
+
+    @Test
+    fun aiBubbleDismissTarget_acceptsDropsWithinRadiusOnly() {
+        val target = Offset(180f, 600f)
+
+        assertTrue(isAiBubbleInDismissTarget(target, target, 40f))
+        assertTrue(isAiBubbleInDismissTarget(Offset(204f, 632f), target, 40f))
+        assertTrue(!isAiBubbleInDismissTarget(Offset(221f, 600f), target, 40f))
+        assertTrue(!isAiBubbleInDismissTarget(Offset(180f, 559f), target, 40f))
+    }
 
     @Test
     fun windowSizeClass_classifiesSmallStandardMediumAndExpandedWidths() {

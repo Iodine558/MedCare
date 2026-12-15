@@ -154,6 +154,11 @@ The default is 15000 ms. A longer timeout also delays network error feedback.
 
 Gradle includes the API URL in the app's build configuration, so it must not contain credentials. Keep `local.properties` private, configure database credentials only on the backend, and never commit access tokens, private keys, or real healthcare data.
 
+The patient AI chat requires an authenticated online account and a backend
+configured with `MEDCARE_AI_API_KEY` and `MEDCARE_AI_MODEL`. Chat text is sent
+to the AI provider configured by the backend; demo mode does not contact an AI
+provider.
+
 ## Testing
 
 Run the local unit tests with:

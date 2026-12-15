@@ -23,6 +23,16 @@ data class ApiAuthResponse(
     val requiresOtp: Boolean = false
 )
 
+enum class AiChatRole(val wireValue: String) {
+    USER("user"),
+    ASSISTANT("assistant")
+}
+
+data class AiChatTurn(
+    val role: AiChatRole,
+    val content: String
+)
+
 class MedCareApiClient(
     private val baseUrl: String = BuildConfig.MEDCARE_API_BASE_URL.trimEnd('/'),
     private val tokenProvider: () -> String? = { null },
@@ -79,11 +89,40 @@ class MedCareApiClient(
         requestJson("DELETE", path, null, requireAuth = true)
     }
 
+    suspend fun sendAiChatMessage(messages: List<AiChatTurn>): String = withContext(Dispatchers.IO) {
+        require(messages.isNotEmpty()) { "At least one chat message is required." }
+        val payload = JSONObject().put(
+            "messages",
+            JSONArray().apply {
+                messages.forEach { message ->
+                    put(
+                        JSONObject()
+                            .put("role", message.role.wireValue)
+                            .put("content", message.content)
+                    )
+                }
+            }
+        )
+        val response = requestJson(
+            "POST",
+            "/ai/chat",
+            payload,
+            requireAuth = true,
+            notifyConnectionLost = false,
+            readTimeoutMs = 60_000
+        )
+        val data = response.optJSONObject("data") ?: response
+        data.optString("reply").trim().takeIf { it.isNotEmpty() }
+            ?: throw ApiException.ServerException(502, "Máy chủ AI trả về phản hồi không hợp lệ.")
+    }
+
     private fun requestJson(
         method: String,
         path: String,
         body: JSONObject?,
-        requireAuth: Boolean
+        requireAuth: Boolean,
+        notifyConnectionLost: Boolean = true,
+        readTimeoutMs: Int = BuildConfig.MEDCARE_API_READ_TIMEOUT_MS
     ): JSONObject {
         if (!isConfigured) {
             throw ApiException.OfflineException("Chưa cấu hình MEDCARE_API_BASE_URL trong local.properties.")
@@ -92,7 +131,7 @@ class MedCareApiClient(
         val connection = (URL("$baseUrl$normalizedPath").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 12_000
-            readTimeout = BuildConfig.MEDCARE_API_READ_TIMEOUT_MS
+            readTimeout = readTimeoutMs
             setRequestProperty("Accept", "application/json")
             if (body != null) {
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -136,10 +175,10 @@ class MedCareApiClient(
         } catch (e: ApiException) {
             throw e
         } catch (e: SocketTimeoutException) {
-            if (requireAuth) onConnectionLost()
+            if (requireAuth && notifyConnectionLost) onConnectionLost()
             throw ApiException.OfflineException("Hết thời gian kết nối tới máy chủ thử nghiệm.")
         } catch (e: IOException) {
-            if (requireAuth) onConnectionLost()
+            if (requireAuth && notifyConnectionLost) onConnectionLost()
             throw ApiException.OfflineException("Mất kết nối mạng hoặc không thể truy cập máy chủ.")
         } finally {
             connection.disconnect()
