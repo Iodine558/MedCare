@@ -63,7 +63,9 @@ import java.util.Locale
 fun PatientAppointmentsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
-    onProfileClick: () -> Unit = {}
+    onProfileClick: () -> Unit = {},
+    onNotificationClick: () -> Unit = {},
+    hasUnreadNotifications: Boolean = false
 ) {
     var uiState by remember(accountId) {
         mutableStateOf<UiState<List<PatientBookingItem>>>(UiState.Loading)
@@ -131,7 +133,8 @@ fun PatientAppointmentsScreen(
     ) {
         MedCareTopBar(
             roleSubtitle = "LỊCH KHÁM",
-            onNotificationClick = {},
+            onNotificationClick = onNotificationClick,
+            showNotificationDot = hasUnreadNotifications,
             onProfileClick = onProfileClick
         )
         MedCareStateContent(

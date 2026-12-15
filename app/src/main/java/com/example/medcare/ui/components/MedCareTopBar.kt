@@ -42,6 +42,7 @@ fun MedCareTopBar(
     roleBadgeContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     roleBadgeContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     hasAlertNotifications: Boolean = false,
+    showNotificationDot: Boolean = !hasAlertNotifications,
     notificationContentDescription: String = "Thông báo",
     onNotificationClick: () -> Unit = {},
     onProfileClick: (() -> Unit)? = null
@@ -131,7 +132,7 @@ fun MedCareTopBar(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
-                    if (!hasAlertNotifications) {
+                    if (showNotificationDot) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
