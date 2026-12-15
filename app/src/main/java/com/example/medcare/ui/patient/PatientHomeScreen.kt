@@ -25,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -969,23 +968,6 @@ fun PatientHomeScreen(
                     }
                 }
 
-                // Doctor Advice
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MedCareSectionHeader(title = "Lời khuyên từ Bác sĩ")
-                    AdviceCard(
-                        category = "HÔ HẤP & MIỄN DỊCH",
-                        title = "Phòng ngừa các bệnh hô hấp cấp tính thời điểm giao mùa",
-                        meta = "BS. Lê Thu Hà • 4 phút đọc",
-                        categoryColor = MaterialTheme.colorScheme.primary
-                    )
-                    AdviceCard(
-                        category = "TIM MẠCH & DINH DƯỠNG",
-                        title = "Chế độ ăn giảm muối và duy trì huyết áp an toàn tại nhà",
-                        meta = "Khoa Dinh Dưỡng Lâm Sàng • 6 phút đọc",
-                        categoryColor = MaterialTheme.medCareColors.warning
-                    )
-                }
-
                 if (showPrescriptionsDialog) {
                     AlertDialog(
                         onDismissRequest = { showPrescriptionsDialog = false },
@@ -1251,57 +1233,6 @@ fun VitalCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor
             )
-        }
-    }
-}
-
-@Composable
-fun AdviceCard(
-    category: String,
-    title: String,
-    meta: String,
-    categoryColor: Color
-) {
-    MedCareCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.size(72.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Article,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = categoryColor
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2
-                )
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }
