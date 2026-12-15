@@ -1,5 +1,6 @@
 package com.example.medcare.ui.doctor
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,9 +33,8 @@ import com.example.medcare.ui.components.MedCareStatusBadge
 import com.example.medcare.ui.components.MedCareTopBar
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -70,14 +70,6 @@ fun DoctorReportsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(accountId, repository) {
-        if (repository == null || accountId < 0L) return@LaunchedEffect
-        while (isActive) {
-            delay(3_000)
-            reloadKey++
-        }
-    }
-
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(DoctorReportsData(totalPatients = 2, appointments = emptyList()))
@@ -87,11 +79,14 @@ fun DoctorReportsScreen(
             uiState = UiState.Loading
         }
         uiState = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val patients = repository.getPatientOverviewsForDoctor(accountId)
                 val appointments = repository.getAppointmentsForDoctor(accountId)
                 UiState.Success(DoctorReportsData(patients.size, appointments))
-            }.getOrElse {
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("DoctorReports", "Could not load doctor reports", error)
                 UiState.Error(
                     title = "Không thể tải báo cáo",
                     message = "Vui lòng thử lại sau."

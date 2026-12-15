@@ -77,4 +77,35 @@ object NotificationHelper {
             .build()
         notifications.notify(notificationId, notification)
     }
+
+    @Suppress("MissingPermission")
+    fun sendConsultationResult(context: Context, eventId: Long) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        createNotificationChannel(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Kết quả tư vấn đã có")
+            .setContentText("Xem kết quả tư vấn mới trong MedCare.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .build()
+
+        val notificationManager = NotificationManagerCompat.from(context)
+        if (notificationManager.areNotificationsEnabled()) {
+            notificationManager.notify(
+                "consultation_result",
+                eventId.toInt(),
+                notification
+            )
+        }
+    }
 }
