@@ -92,8 +92,8 @@ fun LoginScreen(
     sessionNotice: String? = null,
     onDismissSessionNotice: () -> Unit = {},
     onRetryConnection: () -> Unit = {},
-    onLogin: (String, String, UserRole) -> LoginResult = { _, _, _ ->
-        LoginResult.Failure("Đăng nhập demo chưa được kích hoạt")
+    onLogin: (String, String, UserRole, (LoginResult) -> Unit) -> Unit = { _, _, _, complete ->
+        complete(LoginResult.Failure("Đăng nhập demo chưa được kích hoạt"))
     },
     onLoginSuccess: (AuthenticatedAccount) -> Unit = {}
 ) {
@@ -502,20 +502,22 @@ fun LoginScreen(
                             isLoggingIn = true
                             loginError = null
                             onDismissSessionNotice()
-                            when (val result = onLogin(idNumber, password, selectedRole)) {
-                                is LoginResult.Success -> onLoginSuccess(result.account)
-                                is LoginResult.OtpRequired -> {
-                                    pendingOtpAccount = result.account
-                                    otpCode = ""
+                            onLogin(idNumber, password, selectedRole) { result ->
+                                when (result) {
+                                    is LoginResult.Success -> onLoginSuccess(result.account)
+                                    is LoginResult.OtpRequired -> {
+                                        pendingOtpAccount = result.account
+                                        otpCode = ""
+                                    }
+                                    is LoginResult.Failure -> loginError = result.message
+                                    is LoginResult.Locked -> {
+                                        val time = SimpleDateFormat("HH:mm", Locale("vi", "VN"))
+                                            .format(Date(result.lockedUntilMillis))
+                                        loginError = "Tài khoản tạm khóa đến $time do nhập sai quá nhiều lần."
+                                    }
                                 }
-                                is LoginResult.Failure -> loginError = result.message
-                                is LoginResult.Locked -> {
-                                    val time = SimpleDateFormat("HH:mm", Locale("vi", "VN"))
-                                        .format(Date(result.lockedUntilMillis))
-                                    loginError = "Tài khoản tạm khóa đến $time do nhập sai quá nhiều lần."
-                                }
+                                isLoggingIn = false
                             }
-                            isLoggingIn = false
                         },
                         modifier = Modifier.fillMaxWidth()
                     )

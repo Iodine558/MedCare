@@ -52,6 +52,8 @@ import com.example.medcare.ui.components.MedCareTopBar
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -76,12 +78,22 @@ fun PatientAppointmentsScreen(
     var selectedBooking by remember(accountId) { mutableStateOf<PatientBookingItem?>(null) }
     val context = LocalContext.current
 
+    LaunchedEffect(accountId, repository) {
+        if (repository == null || accountId < 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(3_000)
+            reloadKey++
+        }
+    }
+
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(emptyList())
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
+        if (uiState !is UiState.Success) {
+            uiState = UiState.Loading
+        }
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val patient = repository.getPatientByAccountId(accountId)
@@ -93,10 +105,13 @@ fun PatientAppointmentsScreen(
                     )
                 } else {
                     UiState.Success(
-                        BookingCheckInRepository(context).getPatientBookings(
+                        BookingCheckInRepository(
+                            context,
+                            appointmentRepository = repository
+                        ).getPatientBookings(
                             patientId = patient.id,
                             requestingAccountId = accountId,
-                            includeCancelled = true
+                            includeCancelled = false
                         )
                     )
                 }
@@ -124,7 +139,10 @@ fun PatientAppointmentsScreen(
             loadingMessage = "Đang tải lịch khám...",
             onRetry = { reloadKey++ }
         ) { bookings ->
-            val bookingsByDate = bookings.groupBy { it.dateLabel.take(10) }
+            val upcomingBookings = bookings.filter {
+                it.status !in setOf("DA_HUY", "HOAN_THANH")
+            }
+            val bookingsByDate = upcomingBookings.groupBy { it.dateLabel.take(10) }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(

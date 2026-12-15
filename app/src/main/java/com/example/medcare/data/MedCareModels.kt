@@ -49,7 +49,10 @@ data class Appointment(
     val doctorId: Long,
     val time: String,
     val status: String,
-    val reason: String?
+    val reason: String?,
+    val queueNumber: Int? = null,
+    val roomName: String? = null,
+    val checkedInAt: String? = null
 )
 
 data class AppointmentDetails(
@@ -122,7 +125,16 @@ data class RelativeProfile(
     val phone: String?,
     val dateOfBirth: String?,
     val gender: String?,
-    val identityCard: String? = null
+    val identityCard: String? = null,
+    val linkedPatientId: Long? = null,
+    val linkedPatientMedicalRecordCode: String? = null
+)
+
+data class HealthInsurance(
+    val cardNumber: String,
+    val validFrom: String?,
+    val validUntil: String?,
+    val registeredFacility: String?
 )
 
 data class HealthArticle(

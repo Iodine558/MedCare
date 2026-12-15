@@ -217,8 +217,24 @@ class MedCareDatabase private constructor(
                 date_of_birth TEXT,
                 gender TEXT,
                 identity_card TEXT,
+                linked_patient_id INTEGER,
+                active INTEGER NOT NULL DEFAULT 1,
                 FOREIGN KEY(patient_id) REFERENCES patients(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE
+                    ON UPDATE CASCADE ON DELETE CASCADE,
+                FOREIGN KEY(linked_patient_id) REFERENCES patients(id)
+                    ON UPDATE CASCADE ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE health_insurance (
+                patient_id INTEGER PRIMARY KEY,
+                card_number TEXT NOT NULL,
+                valid_from TEXT,
+                valid_until TEXT,
+                registered_facility TEXT,
+                FOREIGN KEY(patient_id) REFERENCES patients(id) ON DELETE CASCADE
             )
             """.trimIndent()
         )
@@ -288,6 +304,7 @@ class MedCareDatabase private constructor(
             )
             """.trimIndent()
         )
+        createMedicationRemindersTable(db)
         db.execSQL(
             """
             CREATE TABLE orders (
@@ -373,6 +390,20 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 10) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS health_insurance (
+                    patient_id INTEGER PRIMARY KEY,
+                    card_number TEXT NOT NULL,
+                    valid_from TEXT,
+                    valid_until TEXT,
+                    registered_facility TEXT,
+                    FOREIGN KEY(patient_id) REFERENCES patients(id) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+        }
         if (oldVersion < 3) {
             if (!hasColumn(db, "patients", "identity_card")) {
                 db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
@@ -480,6 +511,31 @@ class MedCareDatabase private constructor(
                 "CREATE INDEX IF NOT EXISTS idx_patients_identity_card ON patients(identity_card)"
             )
         }
+        if (oldVersion < 10) {
+            if (!hasColumn(db, "relative_profiles", "linked_patient_id")) {
+                db.execSQL("ALTER TABLE relative_profiles ADD COLUMN linked_patient_id INTEGER REFERENCES patients(id)")
+            }
+            if (!hasColumn(db, "relative_profiles", "active")) {
+                db.execSQL("ALTER TABLE relative_profiles ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+        if (oldVersion < 11) {
+            createMedicationRemindersTable(db)
+        }
+    }
+
+    private fun createMedicationRemindersTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS medication_reminders (
+                account_id INTEGER NOT NULL,
+                prescription_id INTEGER NOT NULL,
+                medicine TEXT NOT NULL,
+                minute_of_day INTEGER NOT NULL CHECK(minute_of_day BETWEEN 0 AND 1439),
+                PRIMARY KEY(account_id, prescription_id, minute_of_day)
+            )
+            """.trimIndent()
+        )
     }
 
     private fun hasColumn(db: SQLiteDatabase, tableName: String, columnName: String): Boolean {
@@ -529,6 +585,7 @@ class MedCareDatabase private constructor(
             db.execSQL("DELETE FROM charges")
             db.execSQL("DELETE FROM results")
             db.execSQL("DELETE FROM orders")
+            db.execSQL("DELETE FROM medication_reminders")
             db.execSQL("DELETE FROM prescriptions")
             db.execSQL("DELETE FROM encounters")
             db.execSQL("DELETE FROM appointments")
@@ -995,7 +1052,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 9
+        const val DATABASE_VERSION = 11
 
         @Volatile
         private var instance: MedCareDatabase? = null

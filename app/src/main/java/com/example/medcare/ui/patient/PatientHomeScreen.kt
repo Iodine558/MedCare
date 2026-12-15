@@ -1,5 +1,10 @@
 package com.example.medcare.ui.patient
 
+import android.Manifest
+import android.app.TimePickerDialog
+import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteException
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -33,12 +37,15 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,9 +73,12 @@ import com.example.medcare.data.AppointmentDetails
 import com.example.medcare.data.BookingActionResult
 import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.MedicationReminder
+import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.Patient
 import com.example.medcare.data.PatientBookingItem
 import com.example.medcare.data.Prescription
+import com.example.medcare.data.formatMedicationReminderTime
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
 import com.example.medcare.ui.components.MedCarePrimaryButton
@@ -81,8 +91,11 @@ import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import android.graphics.Bitmap
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -92,7 +105,8 @@ data class PatientHomeData(
     val patient: Patient,
     val nextAppointment: AppointmentDetails?,
     val prescriptions: List<Prescription>,
-    val bookings: List<PatientBookingItem> = emptyList()
+    val bookings: List<PatientBookingItem> = emptyList(),
+    val medicationReminders: List<MedicationReminder> = emptyList()
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -115,15 +129,105 @@ fun PatientHomeScreen(
     var bookingActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var isCheckingIn by remember(accountId) { mutableStateOf(false) }
     var resolvedPatientId by remember(accountId) { mutableStateOf<Long?>(null) }
+    var reminderTimesByPrescription by remember(accountId) {
+        mutableStateOf<Map<Long, List<Int>>>(emptyMap())
+    }
+    var pendingReminderPrescription by remember(accountId) {
+        mutableStateOf<Prescription?>(null)
+    }
+    var reminderMessage by remember(accountId) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    fun showReminderTimePicker(prescription: Prescription) {
+        val now = Calendar.getInstance()
+        TimePickerDialog(
+            context,
+            { _, hourOfDay, minute ->
+                val minuteOfDay = hourOfDay * 60 + minute
+                scope.launch {
+                    try {
+                        val added = withContext(Dispatchers.IO) {
+                            MedicationReminderManager.add(
+                                context = context,
+                                accountId = accountId,
+                                prescriptionId = prescription.id,
+                                medicine = prescription.medicine,
+                                minuteOfDay = minuteOfDay
+                            )
+                        }
+                        if (added) {
+                            val times = reminderTimesByPrescription[prescription.id].orEmpty()
+                            reminderTimesByPrescription =
+                                reminderTimesByPrescription +
+                                    (prescription.id to (times + minuteOfDay).distinct().sorted())
+                        } else {
+                            reminderMessage = "Giờ nhắc này đã được đặt cho thuốc này."
+                        }
+                    } catch (error: SQLiteException) {
+                        reminderMessage =
+                            "Không thể lưu giờ nhắc. Vui lòng thử lại. ${error.message.orEmpty()}"
+                    }
+                }
+            },
+            now.get(Calendar.HOUR_OF_DAY),
+            now.get(Calendar.MINUTE),
+            true
+        ).show()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val prescription = pendingReminderPrescription
+        pendingReminderPrescription = null
+        if (granted && prescription != null) {
+            if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                showReminderTimePicker(prescription)
+            } else {
+                reminderMessage =
+                    "Thông báo đang bị tắt cho MedCare. Hãy bật quyền thông báo trong Cài đặt rồi thử lại."
+            }
+        } else {
+            reminderMessage =
+                "Cần cho phép thông báo để MedCare có thể nhắc bạn uống thuốc."
+        }
+    }
+
+    fun requestReminderTime(prescription: Prescription) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingReminderPrescription = prescription
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            reminderMessage =
+                "Thông báo đang bị tắt cho MedCare. Hãy bật quyền thông báo trong Cài đặt rồi thử lại."
+        } else {
+            showReminderTimePicker(prescription)
+        }
+    }
+
+    LaunchedEffect(accountId, repository) {
+        if (repository == null || accountId < 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(3_000)
+            reloadKey++
+        }
+    }
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(previewPatientHomeData())
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
+        if (uiState !is UiState.Success) {
+            uiState = UiState.Loading
+        }
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val patient = repository.getPatientByAccountId(accountId)
@@ -136,14 +240,22 @@ fun PatientHomeScreen(
                 } else {
                     val appointments = repository.getAppointmentDetailsForPatient(patient.id, accountId)
                     val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
-                    val bookings = BookingCheckInRepository(context)
+                    val medicationReminders =
+                        MedicationReminderManager.getForAccount(context, accountId)
+                    val bookings = BookingCheckInRepository(
+                        context,
+                        appointmentRepository = repository
+                    )
                         .getPatientBookings(patient.id, accountId)
                     UiState.Success(
                         PatientHomeData(
                             patient = patient,
-                            nextAppointment = appointments.firstOrNull(),
+                            nextAppointment = appointments.firstOrNull {
+                                it.appointment.status !in setOf("DA_HUY", "HOAN_THANH")
+                            },
                             prescriptions = prescriptions,
-                            bookings = bookings
+                            bookings = bookings,
+                            medicationReminders = medicationReminders
                         )
                     )
                 }
@@ -155,6 +267,13 @@ fun PatientHomeScreen(
                 )
             }
         }
+    }
+
+    LaunchedEffect(accountId, uiState) {
+        val homeData = (uiState as? UiState.Success)?.data ?: return@LaunchedEffect
+        reminderTimesByPrescription = homeData.medicationReminders
+            .groupBy { it.prescriptionId }
+            .mapValues { (_, reminders) -> reminders.map { it.minuteOfDay } }
     }
 
     val scrollState = rememberScrollState()
@@ -607,7 +726,6 @@ fun PatientHomeScreen(
                             )
                         } else {
                             homeData.prescriptions.forEach { rx ->
-                                var checked by remember(rx.id) { mutableStateOf(false) }
                                 Surface(
                                     color = MaterialTheme.medCareColors.surfaceSubtle,
                                     shape = MaterialTheme.shapes.medium,
@@ -641,14 +759,66 @@ fun PatientHomeScreen(
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
-                                        }
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { checked = it },
-                                            modifier = Modifier.semantics {
-                                                contentDescription = "Đánh dấu đã uống ${rx.medicine}"
+                                            val reminderTimes =
+                                                reminderTimesByPrescription[rx.id].orEmpty()
+                                            if (reminderTimes.isEmpty()) {
+                                                Text(
+                                                    text = "Chưa đặt giờ nhắc uống thuốc.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                reminderTimes.forEach { minuteOfDay ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Hằng ngày lúc ${formatMedicationReminderTime(minuteOfDay)}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        TextButton(
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    try {
+                                                                        val removed = withContext(Dispatchers.IO) {
+                                                                            MedicationReminderManager.remove(
+                                                                                context,
+                                                                                MedicationReminder(
+                                                                                    accountId = accountId,
+                                                                                    prescriptionId = rx.id,
+                                                                                    medicine = rx.medicine,
+                                                                                    minuteOfDay = minuteOfDay
+                                                                                )
+                                                                            )
+                                                                        }
+                                                                        if (removed) {
+                                                                            reminderTimesByPrescription =
+                                                                                reminderTimesByPrescription +
+                                                                                    (rx.id to reminderTimes
+                                                                                        .filterNot { it == minuteOfDay })
+                                                                        }
+                                                                    } catch (error: SQLiteException) {
+                                                                        reminderMessage =
+                                                                            "Không thể xóa giờ nhắc. Vui lòng thử lại. ${error.message.orEmpty()}"
+                                                                    }
+                                                                }
+                                                            }
+                                                        ) {
+                                                            Text("Xóa")
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        )
+                                            MedCareTonalButton(
+                                                text = "Thêm giờ nhắc",
+                                                onClick = { requestReminderTime(rx) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                enabled = accountId > 0L
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -798,23 +968,6 @@ fun PatientHomeScreen(
                     }
                 }
 
-                // Doctor Advice
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MedCareSectionHeader(title = "Lời khuyên từ Bác sĩ")
-                    AdviceCard(
-                        category = "HÔ HẤP & MIỄN DỊCH",
-                        title = "Phòng ngừa các bệnh hô hấp cấp tính thời điểm giao mùa",
-                        meta = "BS. Lê Thu Hà • 4 phút đọc",
-                        categoryColor = MaterialTheme.colorScheme.primary
-                    )
-                    AdviceCard(
-                        category = "TIM MẠCH & DINH DƯỠNG",
-                        title = "Chế độ ăn giảm muối và duy trì huyết áp an toàn tại nhà",
-                        meta = "Khoa Dinh Dưỡng Lâm Sàng • 6 phút đọc",
-                        categoryColor = MaterialTheme.medCareColors.warning
-                    )
-                }
-
                 if (showPrescriptionsDialog) {
                     AlertDialog(
                         onDismissRequest = { showPrescriptionsDialog = false },
@@ -845,29 +998,23 @@ fun PatientHomeScreen(
                 }
 
                 if (showCardQrDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showCardQrDialog = false },
-                        title = { Text("Thẻ Khám Chữa Bệnh") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Họ tên: ${patient.fullName}", fontWeight = FontWeight.Bold)
-                                Text("Mã hồ sơ: ${patient.medicalRecordCode}")
-                                Text("Ngày sinh: ${patient.dateOfBirth ?: "Chưa cập nhật"}")
-                                Text("Giới tính: ${patient.gender ?: "Chưa cập nhật"}")
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = { showCardQrDialog = false },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text("Đóng")
-                            }
-                        }
-                    )
+                    PatientCardQrDialog(patient = patient, onDismiss = { showCardQrDialog = false })
                 }
             }
         }
+    }
+
+    reminderMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { reminderMessage = null },
+            title = { Text("Nhắc uống thuốc") },
+            text = { Text(msg) },
+            confirmButton = {
+                TextButton(onClick = { reminderMessage = null }) {
+                    Text("Đóng")
+                }
+            }
+        )
     }
 
     notificationMessage?.let { msg ->
@@ -883,6 +1030,50 @@ fun PatientHomeScreen(
             }
         )
     }
+}
+
+@Composable
+internal fun PatientCardQrDialog(patient: Patient, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Thẻ Khám Chữa Bệnh") },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val qrBitmap = remember(patient.medicalRecordCode) {
+                    createQrBitmap(patient.medicalRecordCode, sizePx = 512)
+                }
+                if (qrBitmap != null) {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "Mã QR thẻ khám chữa bệnh của ${patient.fullName}",
+                        modifier = Modifier.size(220.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Không thể tạo mã QR.",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    text = "Đưa mã QR này tại quầy tiếp đón hoặc kiosk.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Đóng")
+            }
+        }
+    )
 }
 
 private fun createQrBitmap(payload: String, sizePx: Int): Bitmap? {
@@ -1042,57 +1233,6 @@ fun VitalCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor
             )
-        }
-    }
-}
-
-@Composable
-fun AdviceCard(
-    category: String,
-    title: String,
-    meta: String,
-    categoryColor: Color
-) {
-    MedCareCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.size(72.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Article,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = categoryColor
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2
-                )
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }

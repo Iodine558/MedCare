@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.example.medcare.data.ApiException
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.AuthSessionManager
@@ -33,6 +34,7 @@ import com.example.medcare.data.LoginResult
 import com.example.medcare.data.MedCareApiClient
 import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.NetworkMonitor
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.admin.AdminApp
@@ -40,8 +42,10 @@ import com.example.medcare.ui.doctor.DoctorApp
 import com.example.medcare.ui.login.LoginScreen
 import com.example.medcare.ui.patient.PatientApp
 import com.example.medcare.ui.theme.MedCareTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 class MainActivity : ComponentActivity() {
@@ -51,6 +55,9 @@ class MainActivity : ComponentActivity() {
         val sessionManager = AuthSessionManager(applicationContext)
         val networkMonitor = NetworkMonitor(applicationContext)
         database.writableDatabase
+        lifecycleScope.launch(Dispatchers.IO) {
+            MedicationReminderManager.scheduleAll(applicationContext)
+        }
         enableEdgeToEdge()
         setContent {
             MedCareTheme {
@@ -77,6 +84,16 @@ class MainActivity : ComponentActivity() {
                                 isDemoMode = false
                                 authenticatedAccount = null
                                 sessionNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+                            }
+                        },
+                        onConnectionLost = {
+                            runOnUiThread {
+                                sessionManager.revoke()
+                                pendingAccessToken = null
+                                pendingIsDemo = false
+                                isDemoMode = false
+                                authenticatedAccount = null
+                                sessionNotice = "Server connection lost. You have been logged out."
                             }
                         }
                     )
@@ -149,42 +166,47 @@ class MainActivity : ComponentActivity() {
                         sessionNotice = sessionNotice,
                         onDismissSessionNotice = { sessionNotice = null },
                         onRetryConnection = { networkMonitor.refresh() },
-                        onLogin = { identifier, password, role ->
+                        onLogin = { identifier, password, role, complete ->
                             val now = System.currentTimeMillis()
                             val lockUntil = sessionManager.isLocked(identifier, now)
                             if (lockUntil != null) {
-                                LoginResult.Locked(lockUntil)
+                                complete(LoginResult.Locked(lockUntil))
                             } else {
-                                try {
-                                    val auth = repository.authenticateWithApi(identifier, password, role.code)
-                                    if (auth == null) {
+                                scope.launch {
+                                    val result = try {
+                                        val auth = withContext(Dispatchers.IO) {
+                                            repository.authenticateWithApi(identifier, password, role.code)
+                                        }
+                                        if (auth == null) {
+                                            sessionManager.registerFailedAttempt(identifier, now)
+                                            val lockedUntil = sessionManager.isLocked(identifier)
+                                            if (lockedUntil != null) {
+                                                LoginResult.Locked(lockedUntil)
+                                            } else {
+                                                LoginResult.Failure("Sai định danh, mật khẩu hoặc vai trò.")
+                                            }
+                                        } else {
+                                            sessionManager.clearFailedAttempts(identifier)
+                                            pendingAccessToken = auth.accessToken
+                                            pendingIsDemo = !apiClient.isConfigured
+                                            val account = AuthenticatedAccount(auth.accountId, auth.role)
+                                            if (auth.requiresOtp) {
+                                                LoginResult.OtpRequired(account)
+                                            } else {
+                                                sessionManager.create(account, auth.accessToken, isDemo = pendingIsDemo)
+                                                isDemoMode = pendingIsDemo
+                                                LoginResult.Success(account)
+                                            }
+                                        }
+                                    } catch (e: ApiException.OfflineException) {
+                                        LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
+                                    } catch (e: ApiException.ServerException) {
                                         sessionManager.registerFailedAttempt(identifier, now)
-                                        val lockedUntil = sessionManager.isLocked(identifier)
-                                        if (lockedUntil != null) {
-                                            LoginResult.Locked(lockedUntil)
-                                        } else {
-                                            LoginResult.Failure("Sai định danh, mật khẩu hoặc vai trò.")
-                                        }
-                                    } else {
-                                        sessionManager.clearFailedAttempts(identifier)
-                                        pendingAccessToken = auth.accessToken
-                                        pendingIsDemo = !apiClient.isConfigured
-                                        val account = AuthenticatedAccount(auth.accountId, auth.role)
-                                        if (auth.requiresOtp) {
-                                            LoginResult.OtpRequired(account)
-                                        } else {
-                                            sessionManager.create(account, auth.accessToken, isDemo = pendingIsDemo)
-                                            isDemoMode = pendingIsDemo
-                                            LoginResult.Success(account)
-                                        }
+                                        LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
+                                    } catch (e: Exception) {
+                                        LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
                                     }
-                                } catch (e: ApiException.OfflineException) {
-                                    LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
-                                } catch (e: ApiException.ServerException) {
-                                    sessionManager.registerFailedAttempt(identifier, now)
-                                    LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
-                                } catch (e: Exception) {
-                                    LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
+                                    complete(result)
                                 }
                             }
                         },

@@ -82,7 +82,8 @@ sealed class BookingActionResult<out T> {
 
 class BookingCheckInRepository(
     private val context: Context,
-    private val database: MedCareDatabase = MedCareDatabase.getInstance(context.applicationContext)
+    private val database: MedCareDatabase = MedCareDatabase.getInstance(context.applicationContext),
+    private val appointmentRepository: MedCareRepository? = null
 ) {
     private val baseUrl: String by lazy {
         runCatching {
@@ -291,6 +292,14 @@ class BookingCheckInRepository(
         }
 
         val fullTime = "$dateIso ${slot.timeRange}"
+        val reasonText = buildString {
+            append("[$specialty] ")
+            append(symptoms.trim().ifEmpty { "Khám theo lịch hẹn trực tuyến" })
+        }
+
+        val bookingAccountId = requestingAccountId
+            ?: return BookingActionResult.Error("Không xác định được tài khoản đặt lịch.")
+
         val db = database.writableDatabase
 
         // Kiểm tra chống đặt trùng khung giờ / lượt khám cho cùng bệnh nhân
@@ -312,12 +321,45 @@ class BookingCheckInRepository(
             }
         }
 
-        val code = "APT-${System.currentTimeMillis().toString().takeLast(6)}"
-        val reasonText = buildString {
-            append("[$specialty] ")
-            append(symptoms.trim().ifEmpty { "Khám theo lịch hẹn trực tuyến" })
+        appointmentRepository?.let { repository ->
+            val appointment = try {
+                repository.createAppointment(
+                    requestingAccountId = bookingAccountId,
+                    doctorId = doctorId,
+                    appointmentTime = toApiAppointmentTime(dateIso, slot.timeRange),
+                    reason = reasonText,
+                    status = "DA_XAC_NHAN"
+                )
+            } catch (exception: ApiException) {
+                return BookingActionResult.Error(
+                    exception.message ?: "Không thể kết nối để lưu lịch khám.",
+                    isNetworkError = exception is ApiException.OfflineException
+                )
+            } ?: return BookingActionResult.Error("Không thể lưu lịch khám. Vui lòng thử lại.")
+
+            val doctorName = getDoctorsForSpecialty(specialty)
+                .firstOrNull { it.doctorId == doctorId }?.fullName
+                ?: "BS. CKI Nguyễn Văn Quang"
+            return BookingActionResult.Success(
+                data = PatientBookingItem(
+                    appointmentId = appointment.id,
+                    appointmentCode = appointment.code,
+                    doctorName = doctorName,
+                    specialty = specialty,
+                    dateLabel = dateIso,
+                    timeRange = slot.timeRange,
+                    reason = reasonText,
+                    status = appointment.status,
+                    queueNumber = null,
+                    aheadCount = 0,
+                    roomName = "Phòng khám 204",
+                    qrPayload = buildQrPayload(appointment.code, patientId)
+                ),
+                message = "Đặt lịch thành công (${appointment.code}). Đã tạo mã QR check-in."
+            )
         }
 
+        val code = "APT-${System.currentTimeMillis().toString().takeLast(6)}"
         val insertedId = db.insert(
             "appointments",
             null,
@@ -368,6 +410,32 @@ class BookingCheckInRepository(
     ): List<PatientBookingItem> {
         if (requestingAccountId != null && !canViewPatientRecord(requestingAccountId, patientId)) {
             return emptyList()
+        }
+        if (appointmentRepository?.isRemoteApiEnabled == true && requestingAccountId != null) {
+            return appointmentRepository.getAppointmentDetailsForPatient(patientId, requestingAccountId)
+                .asSequence()
+                .filter { includeCancelled || it.appointment.status != "DA_HUY" }
+                .map { details ->
+                    val appointment = details.appointment
+                    val normalizedTime = appointment.time.replace('T', ' ')
+                    val dateLabel = normalizedTime.substringBefore(' ')
+                    val startTime = normalizedTime.substringAfter(' ', "08:00").take(5)
+                    PatientBookingItem(
+                        appointmentId = appointment.id,
+                        appointmentCode = appointment.code,
+                        doctorName = details.doctorName,
+                        specialty = details.doctorSpecialty ?: "Nội Hô hấp",
+                        dateLabel = dateLabel,
+                        timeRange = startTime,
+                        reason = appointment.reason ?: "Khám theo lịch hẹn",
+                        status = appointment.status,
+                        queueNumber = null,
+                        aheadCount = 0,
+                        roomName = "Phòng khám 204",
+                        qrPayload = buildQrPayload(appointment.code, patientId)
+                    )
+                }
+                .toList()
         }
         val list = mutableListOf<PatientBookingItem>()
         database.readableDatabase.rawQuery(
@@ -587,6 +655,40 @@ class BookingCheckInRepository(
      */
     fun getClinicQueueForStaff(requestingAccountId: Long? = null): List<QueueEntry> {
         if (requestingAccountId == null || !hasStaffAccess(requestingAccountId)) return emptyList()
+        if (appointmentRepository?.isRemoteApiEnabled == true) {
+            return appointmentRepository.getAppointmentsForDoctor(requestingAccountId)
+                .asSequence()
+                .filter { it.appointment.status in setOf("DA_XAC_NHAN", "CHO_KHAM", "DA_CHECK_IN", "DANG_KHAM") }
+                .mapIndexed { index, details ->
+                    val appointment = details.appointment
+                    val patient = appointmentRepository.getPatientForRequest(
+                        requestingAccountId,
+                        appointment.patientId
+                    )
+                    val queueStatus = when (appointment.status) {
+                        "DA_XAC_NHAN", "CHO_KHAM" -> "CHO_CHECK_IN"
+                        "DA_CHECK_IN" -> "DANG_CHO_KHAM"
+                        else -> appointment.status
+                    }
+                    QueueEntry(
+                        appointmentId = appointment.id,
+                        patientId = appointment.patientId,
+                        appointmentCode = appointment.code,
+                        queueNumber = appointment.queueNumber ?: (index + 101),
+                        patientName = details.patientName.ifBlank {
+                            patient?.fullName ?: "Bệnh nhân"
+                        },
+                        medicalRecordCode = patient?.medicalRecordCode
+                            ?: "MR-${appointment.patientId}",
+                        specialty = details.doctorSpecialty ?: "Nội tổng quát",
+                        roomName = appointment.roomName ?: "Phòng khám 204",
+                        timeRange = appointment.time.replace('T', ' '),
+                        status = queueStatus,
+                        checkedInAt = appointment.checkedInAt
+                    )
+                }
+                .toList()
+        }
         return getClinicQueueForStaff(requestingAccountId, null, null, null)
     }
 
@@ -674,6 +776,44 @@ class BookingCheckInRepository(
         }
         if (nextStatus !in setOf("DA_CHECK_IN", "DANG_KHAM", "HOAN_THANH", "DA_HUY")) {
             return BookingActionResult.Error("Trạng thái hàng đợi không hợp lệ.")
+        }
+        if (appointmentRepository?.isRemoteApiEnabled == true) {
+            val appointment = appointmentRepository.getAppointmentsForDoctor(requestingAccountId)
+                .firstOrNull { it.appointment.id == appointmentId }
+                ?.appointment
+                ?: return BookingActionResult.Error("Không tìm thấy lịch khám trong hàng đợi.")
+            val allowed = when (nextStatus) {
+                "DA_CHECK_IN" -> appointment.status in setOf("DA_XAC_NHAN", "CHO_KHAM")
+                "DANG_KHAM" -> appointment.status == "DA_CHECK_IN"
+                "HOAN_THANH" -> appointment.status == "DANG_KHAM"
+                "DA_HUY" -> appointment.status in setOf(
+                    "DA_XAC_NHAN",
+                    "CHO_KHAM",
+                    "DA_CHECK_IN",
+                    "DANG_KHAM"
+                )
+                else -> false
+            }
+            if (!allowed) {
+                return BookingActionResult.Error("Lịch khám đã thay đổi trạng thái. Vui lòng tải lại.")
+            }
+            return try {
+                if (appointmentRepository.updateAppointmentStatus(
+                        requestingAccountId,
+                        appointmentId,
+                        nextStatus
+                    )
+                ) {
+                    BookingActionResult.Success(Unit, "Đã cập nhật hàng đợi.")
+                } else {
+                    BookingActionResult.Error("Không thể cập nhật hàng đợi.")
+                }
+            } catch (exception: ApiException) {
+                BookingActionResult.Error(
+                    exception.message ?: "Không thể cập nhật hàng đợi.",
+                    exception is ApiException.OfflineException
+                )
+            }
         }
         val db = database.writableDatabase
         db.beginTransaction()
@@ -913,5 +1053,10 @@ class BookingCheckInRepository(
                 notice = json.optString("notice", "Tạm tính BHYT từ hệ thống KAN-8.")
             )
         }.getOrNull()
+    }
+
+    private fun toApiAppointmentTime(dateIso: String, timeRange: String): String {
+        val startTime = timeRange.substringBefore("-").trim()
+        return "${dateIso}T${startTime}:00"
     }
 }

@@ -1,12 +1,22 @@
 package com.example.medcare
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import com.example.medcare.data.UserRole
+import com.example.medcare.data.ApiException
+import com.example.medcare.data.LabOrderWithResult
+import com.example.medcare.data.LabResult
 import com.example.medcare.ui.components.AdminDestination
 import com.example.medcare.ui.components.DoctorDestination
 import com.example.medcare.ui.components.MedCareModuleRegistry
 import com.example.medcare.ui.components.PatientDestination
 import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.patient.isAiBubbleInDismissTarget
+import com.example.medcare.ui.patient.LabResultsFilter
+import com.example.medcare.ui.patient.filterLabOrders
+import com.example.medcare.ui.patient.labOrderStatus
+import com.example.medcare.ui.patient.labResultStatus
+import com.example.medcare.ui.patient.loadLabResults
 import com.example.medcare.ui.theme.DarkExtendedColors
 import com.example.medcare.ui.theme.LightExtendedColors
 import com.example.medcare.ui.theme.MedCareDarkColorScheme
@@ -18,11 +28,66 @@ import com.example.medcare.ui.theme.getMedCareWindowSizeClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CancellationException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
 class SharedUiAndNavigationTest {
+
+    @Test
+    fun labResults_distinguishesEmptyOfflineAndFailedLoads() {
+        var reported: Exception? = null
+        val noPatient = loadLabResults({ null }, { error("Unexpected query") }, { reported = it })
+        val noOrders = loadLabResults({ 7L }, { emptyList() }, { reported = it })
+        val offline = loadLabResults({ 7L }, { throw ApiException.OfflineException() }, { reported = it })
+        assertTrue(noPatient is UiState.Empty)
+        assertTrue(noOrders is UiState.Empty)
+        assertTrue(offline is UiState.Error && offline.isOffline)
+        assertTrue(reported is ApiException.OfflineException)
+
+        val failed = loadLabResults({ 7L }, { throw IllegalStateException() }, { reported = it })
+        assertTrue(failed is UiState.Error && !failed.isOffline)
+        assertTrue(reported is IllegalStateException)
+    }
+
+    @Test
+    fun labResults_rethrowsCancellation() {
+        val cancellation = CancellationException("cancelled")
+        try {
+            loadLabResults({ throw cancellation }, { emptyList() }, { error("Must not report cancellation") })
+            throw AssertionError("Cancellation must be propagated")
+        } catch (e: CancellationException) {
+            assertTrue(e === cancellation)
+        }
+    }
+
+    @Test
+    fun labResults_filtersOrdersAndDoesNotInventResultStatus() {
+        val result = LabResult(1, "R1", 1, 7, "Some finding", null, null, "", null)
+        val lab = LabOrderWithResult(1, "O1", "XET_NGHIEM", "Lab", "DA_CO_KET_QUA", "Doctor", result)
+        val pending = LabOrderWithResult(2, "O2", "CHAN_DOAN_HINH_ANH", "Image", "CHO_KET_QUA", "Doctor", null)
+        val cancelled = pending.copy(orderStatus = "DA_HUY")
+        val orders = listOf(lab, pending)
+        assertEquals(orders, filterLabOrders(orders, LabResultsFilter.ALL))
+        assertEquals(listOf(lab), filterLabOrders(orders, LabResultsFilter.LAB))
+        assertEquals(listOf(pending), filterLabOrders(orders, LabResultsFilter.IMAGING))
+        assertEquals("Đã có kết quả", labOrderStatus(lab))
+        assertEquals("Đang chờ kết quả", labOrderStatus(pending))
+        assertEquals("Đã hủy", labOrderStatus(cancelled))
+        assertEquals(null, labResultStatus(result.status))
+        assertEquals("Tùy chỉnh", labResultStatus("Tùy chỉnh"))
+    }
+
+    @Test
+    fun aiBubbleDismissTarget_acceptsDropsWithinRadiusOnly() {
+        val target = Offset(180f, 600f)
+
+        assertTrue(isAiBubbleInDismissTarget(target, target, 40f))
+        assertTrue(isAiBubbleInDismissTarget(Offset(204f, 632f), target, 40f))
+        assertTrue(!isAiBubbleInDismissTarget(Offset(221f, 600f), target, 40f))
+        assertTrue(!isAiBubbleInDismissTarget(Offset(180f, 559f), target, 40f))
+    }
 
     @Test
     fun windowSizeClass_classifiesSmallStandardMediumAndExpandedWidths() {

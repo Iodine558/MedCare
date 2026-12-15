@@ -1,5 +1,6 @@
 package com.example.medcare.ui.patient
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +82,11 @@ private data class PatientProfileEditData(
     val errorMessage: String? = null
 )
 
+private enum class PatientProfileFeature {
+    HEALTH_INSURANCE,
+    RELATIVES
+}
+
 @Composable
 fun PatientProfileScreen(
     accountId: Long = -1L,
@@ -90,16 +96,52 @@ fun PatientProfileScreen(
     onHelpClick: (() -> Unit)? = null
 ) {
     var showInternalHelp by remember(accountId) { mutableStateOf(false) }
+    var activeFeature by remember(accountId) { mutableStateOf<PatientProfileFeature?>(null) }
+    var activeFeaturePatient by remember(accountId) { mutableStateOf<Patient?>(null) }
     val handleHelpClick = onHelpClick ?: { showInternalHelp = true }
+
+    BackHandler(enabled = activeFeature != null) {
+        activeFeature = null
+        activeFeaturePatient = null
+    }
 
     if (showInternalHelp) {
         PatientHelpScreen(onBack = { showInternalHelp = false })
         return
     }
 
+    val featurePatient = activeFeaturePatient
+    when {
+        featurePatient != null && activeFeature == PatientProfileFeature.HEALTH_INSURANCE -> {
+            PatientHealthInsuranceScreen(
+                patient = featurePatient,
+                accountId = accountId,
+                repository = repository,
+                onBack = {
+                    activeFeature = null
+                    activeFeaturePatient = null
+                }
+            )
+            return
+        }
+        featurePatient != null && activeFeature == PatientProfileFeature.RELATIVES -> {
+            PatientRelativesScreen(
+                patient = featurePatient,
+                accountId = accountId,
+                repository = repository,
+                onBack = {
+                    activeFeature = null
+                    activeFeaturePatient = null
+                }
+            )
+            return
+        }
+    }
+
     var uiState by remember(accountId) { mutableStateOf<UiState<PatientProfileData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
+    var showCardQrDialog by remember(accountId) { mutableStateOf(false) }
     var infoDialogTitle by remember(accountId) { mutableStateOf<String?>(null) }
     var infoDialogBody by remember(accountId) { mutableStateOf<String?>(null) }
     var editingProfile by remember(accountId) { mutableStateOf<PatientProfileEditData?>(null) }
@@ -290,10 +332,7 @@ fun PatientProfileScreen(
                                 icon = Icons.Default.QrCode,
                                 containerColor = MaterialTheme.colorScheme.onPrimary,
                                 contentColor = MaterialTheme.colorScheme.primary,
-                                onClick = {
-                                    infoDialogTitle = "Mã QR Thẻ Khám Chữa Bệnh"
-                                    infoDialogBody = "Mã định danh QR: ${patient.medicalRecordCode}\nBệnh nhân: ${patient.fullName}\nDùng mã này tại Kiosk tiếp đón bệnh viện."
-                                },
+                                onClick = { showCardQrDialog = true },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -322,8 +361,8 @@ fun PatientProfileScreen(
                                 title = "Bảo hiểm y tế",
                                 subtitle = "Quản lý thông tin bảo hiểm (KAN-24)",
                                 onClick = {
-                                    infoDialogTitle = "Bảo hiểm y tế"
-                                    infoDialogBody = "Thông tin BHYT chi tiết sẽ được đồng bộ trong mô-đun KAN-24."
+                                    activeFeaturePatient = patient
+                                    activeFeature = PatientProfileFeature.HEALTH_INSURANCE
                                 }
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -332,8 +371,8 @@ fun PatientProfileScreen(
                                 title = "Hồ sơ người thân",
                                 subtitle = "Thêm và quản lý người thân (KAN-24)",
                                 onClick = {
-                                    infoDialogTitle = "Hồ sơ người thân"
-                                    infoDialogBody = "Tính năng liên kết hồ sơ người thân đang được theo dõi tại KAN-24."
+                                    activeFeaturePatient = patient
+                                    activeFeature = PatientProfileFeature.RELATIVES
                                 }
                             )
                         }
@@ -422,6 +461,10 @@ fun PatientProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center
                     )
+                }
+
+                if (showCardQrDialog) {
+                    PatientCardQrDialog(patient = patient, onDismiss = { showCardQrDialog = false })
                 }
             }
         }

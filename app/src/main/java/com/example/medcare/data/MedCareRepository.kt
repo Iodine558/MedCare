@@ -18,6 +18,17 @@ class MedCareRepository(
     private val useRemoteApi: Boolean
         get() = apiClient != null && apiClient.isConfigured && !isDemoModeProvider()
 
+    val isRemoteApiEnabled: Boolean
+        get() = useRemoteApi
+
+    suspend fun chatWithAssistant(messages: List<AiChatTurn>): String {
+        val client = apiClient?.takeIf { it.isConfigured && !isDemoModeProvider() }
+            ?: throw ApiException.OfflineException(
+                "Trợ lý AI chỉ khả dụng khi kết nối tới máy chủ MedCare bằng tài khoản trực tuyến."
+            )
+        return client.sendAiChatMessage(messages)
+    }
+
     fun getRoleCode(accountId: Long): String? {
         val db = database.readableDatabase
         db.rawQuery(
@@ -291,12 +302,11 @@ class MedCareRepository(
         requestingAccountId: Long
     ): List<LabOrderWithResult> {
         if (useRemoteApi) {
-            return runCatching {
-                val arr = runBlocking { apiClient!!.fetchJsonArray("/patients/$patientId/lab-orders") }
-                arr.mapObjects { it.toLabOrderWithResult() }
-            }.getOrDefault(emptyList())
+            val response = runBlocking { apiClient!!.fetchJsonObject("/patients/$patientId/lab-orders") }
+            val items = response.optJSONArray("items") ?: response.getJSONArray("data")
+            return (0 until items.length()).map { items.getJSONObject(it).toLabOrderWithResult() }
         }
-        if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
+        check(canAccessPatient(requestingAccountId, patientId)) { "Không có quyền xem kết quả bệnh nhân." }
         return queryList(
             """
             SELECT o.id AS order_id, o.order_code, o.order_type, o.description, o.status AS order_status,
@@ -496,7 +506,8 @@ class MedCareRepository(
         requestingAccountId: Long,
         doctorId: Long,
         appointmentTime: String,
-        reason: String?
+        reason: String?,
+        status: String = "CHO_KHAM"
     ): Appointment? {
         if (useRemoteApi) {
             val body = JSONObject().apply {
@@ -519,7 +530,7 @@ class MedCareRepository(
                 put("patient_id", patient.id)
                 put("doctor_id", doctorId)
                 put("appointment_time", appointmentTime)
-                put("status", "CHO_KHAM")
+                put("status", status)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
             }
         )
@@ -537,7 +548,7 @@ class MedCareRepository(
             patientId = patient.id,
             doctorId = doctorId,
             time = appointmentTime,
-            status = "CHO_KHAM",
+            status = status,
             reason = reason
         )
     }
@@ -1470,7 +1481,10 @@ class MedCareRepository(
         doctorId = optLong("doctor_id", 0L),
         time = optString("appointment_time", optString("time", "")),
         status = optString("status", "CHO_KHAM"),
-        reason = optNullableString("reason")
+        reason = optNullableString("reason"),
+        queueNumber = if (isNull("queue_number") || !has("queue_number")) null else optInt("queue_number"),
+        roomName = optNullableString("room_name"),
+        checkedInAt = optNullableString("checked_in_at")
     )
 
     private fun JSONObject.toAppointmentDetails() = AppointmentDetails(
@@ -1516,7 +1530,7 @@ class MedCareRepository(
         value = optNullableString("result_value") ?: optNullableString("value"),
         unit = optNullableString("unit"),
         referenceRange = optNullableString("reference_range"),
-        status = optString("status", "BINH_THUONG"),
+        status = optString("status", ""),
         time = optNullableString("result_time") ?: optNullableString("time")
     )
 
@@ -2410,10 +2424,145 @@ class MedCareRepository(
         return list
     }
 
-    fun getPatientRelatives(patientId: Long): List<RelativeProfile> {
+    fun getPatientHealthInsurance(patientId: Long, requestingAccountId: Long): HealthInsurance? {
+        if (!canAccessPatientProfile(requestingAccountId, patientId)) return null
+        if (useRemoteApi) {
+            val response = runBlocking {
+                apiClient!!.fetchJsonObject("/patients/$patientId/health-insurance")
+            }
+            val data = response.optJSONObject("data") ?: response
+            return if (!data.has("card_number")) null else data.toHealthInsurance()
+        }
+
+        database.readableDatabase.rawQuery(
+            """
+            SELECT card_number, valid_from, valid_until, registered_facility
+            FROM health_insurance
+            WHERE patient_id = ?
+            """.trimIndent(),
+            arrayOf(patientId.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) {
+                HealthInsurance(
+                    cardNumber = cursor.getString(0),
+                    validFrom = cursor.getNullableString("valid_from"),
+                    validUntil = cursor.getNullableString("valid_until"),
+                    registeredFacility = cursor.getNullableString("registered_facility")
+                )
+            } else null
+        }
+    }
+
+    fun savePatientHealthInsurance(
+        patientId: Long,
+        requestingAccountId: Long,
+        cardNumber: String,
+        validFrom: String?,
+        validUntil: String?,
+        registeredFacility: String?
+    ): Boolean {
+        val normalizedCardNumber = cardNumber.trim()
+        if (normalizedCardNumber.isEmpty() || !canAccessPatientProfile(requestingAccountId, patientId)) {
+            return false
+        }
+        val insurance = HealthInsurance(
+            cardNumber = normalizedCardNumber,
+            validFrom = validFrom?.trim()?.ifEmpty { null },
+            validUntil = validUntil?.trim()?.ifEmpty { null },
+            registeredFacility = registeredFacility?.trim()?.ifEmpty { null }
+        )
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.putJsonObject(
+                    "/patients/$patientId/health-insurance",
+                    JSONObject()
+                        .put("card_number", insurance.cardNumber)
+                        .put("valid_from", insurance.validFrom)
+                        .put("valid_until", insurance.validUntil)
+                        .put("registered_facility", insurance.registeredFacility)
+                )
+            }
+            return true
+        }
+
+        val values = ContentValues().apply {
+            put("card_number", insurance.cardNumber)
+            insurance.validFrom?.let { put("valid_from", it) } ?: putNull("valid_from")
+            insurance.validUntil?.let { put("valid_until", it) } ?: putNull("valid_until")
+            insurance.registeredFacility?.let { put("registered_facility", it) }
+                ?: putNull("registered_facility")
+        }
+        return database.writableDatabase.insertWithOnConflict(
+            "health_insurance",
+            null,
+            values.apply { put("patient_id", patientId) },
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        ) != -1L
+    }
+
+    fun resolvePatientIdByMedicalRecordCode(
+        requestingAccountId: Long,
+        medicalRecordCode: String
+    ): Long? {
+        val code = medicalRecordCode.trim()
+        if (code.isEmpty()) return null
+        if (useRemoteApi) {
+            val encodedCode = URLEncoder.encode(code, Charsets.UTF_8.name())
+            val response = runBlocking {
+                apiClient!!.fetchJsonObject("/patients/lookup/by-medical-record-code?code=$encodedCode")
+            }
+            val data = response.optJSONObject("data") ?: response
+            return data.optLong("id").takeIf { it > 0L }
+        }
+
+        if (!canManagePatients(requestingAccountId) &&
+            !hasPermission(requestingAccountId, Permission.VIEW_OWN_PATIENT_DATA)
+        ) {
+            return null
+        }
+        database.readableDatabase.rawQuery(
+            "SELECT id FROM patients WHERE medical_record_code = ?",
+            arrayOf(code)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
+    }
+
+    fun getPatientRelatives(patientId: Long, requestingAccountId: Long): List<RelativeProfile> {
+        if (!canAccessPatientProfile(requestingAccountId, patientId)) return emptyList()
+        if (useRemoteApi) {
+            val relatives = runBlocking {
+                apiClient!!.fetchJsonArray("/patients/$patientId/relatives")
+            }
+            return (0 until relatives.length()).mapNotNull { index ->
+                val item = relatives.optJSONObject(index) ?: return@mapNotNull null
+                RelativeProfile(
+                    id = item.optLong("id"),
+                    patientId = item.optLong("patient_id", patientId),
+                    fullName = item.optString("full_name"),
+                    relationship = item.optString("relationship"),
+                    phone = item.optString("phone").takeIf(String::isNotBlank),
+                    dateOfBirth = item.optString("date_of_birth").takeIf(String::isNotBlank),
+                    gender = item.optString("gender").takeIf(String::isNotBlank),
+                    identityCard = item.optString("identity_card").takeIf(String::isNotBlank),
+                    linkedPatientId = item.optLong("linked_patient_id").takeIf { it > 0L },
+                    linkedPatientMedicalRecordCode = item.optString("linked_patient_medical_record_code")
+                        .takeIf(String::isNotBlank)
+                )
+            }
+        }
+
         val list = mutableListOf<RelativeProfile>()
         database.readableDatabase.rawQuery(
-            "SELECT id, patient_id, full_name, relationship, phone, date_of_birth, gender, identity_card FROM relative_profiles WHERE patient_id = ? ORDER BY id DESC",
+            """
+            SELECT r.id, r.patient_id, r.full_name, r.relationship, r.phone, r.date_of_birth,
+                   r.gender, r.identity_card, r.linked_patient_id,
+                   p.medical_record_code AS linked_patient_medical_record_code
+            FROM relative_profiles r
+            LEFT JOIN patients p ON p.id = r.linked_patient_id
+            WHERE r.patient_id = ? AND r.active = 1
+            ORDER BY r.id DESC
+            """.trimIndent(),
             arrayOf(patientId.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -2425,7 +2574,9 @@ class MedCareRepository(
                     phone = cursor.getNullableString("phone"),
                     dateOfBirth = cursor.getNullableString("date_of_birth"),
                     gender = cursor.getNullableString("gender"),
-                    identityCard = cursor.getNullableString("identity_card")
+                    identityCard = cursor.getNullableString("identity_card"),
+                    linkedPatientId = cursor.getNullableLong("linked_patient_id"),
+                    linkedPatientMedicalRecordCode = cursor.getNullableString("linked_patient_medical_record_code")
                 )
             }
         }
@@ -2440,27 +2591,126 @@ class MedCareRepository(
         phone: String? = null,
         dateOfBirth: String? = null,
         gender: String? = null,
-        identityCard: String? = null
+        identityCard: String? = null,
+        linkedPatientId: Long? = null
     ): Boolean {
-        val ownedPatientId = getPatientByAccountId(requestingAccountId)?.id
-        if (ownedPatientId != patientId && !canManagePatients(requestingAccountId)) return false
+        if (!canAccessPatientProfile(requestingAccountId, patientId) ||
+            relationship.isBlank() ||
+            (!useRemoteApi && fullName.isBlank()) ||
+            (useRemoteApi && (linkedPatientId == null || linkedPatientId <= 0L))
+        ) {
+            return false
+        }
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.postJsonObject(
+                    "/patients/$patientId/relatives",
+                    JSONObject()
+                        .put("linked_patient_id", linkedPatientId)
+                        .put("relationship", relationship.trim())
+                )
+            }
+            return true
+        }
         val values = ContentValues().apply {
             put("patient_id", patientId)
             put("full_name", fullName.trim())
-            put("relationship", relationship)
-            phone?.let { put("phone", it.trim()) }
-            dateOfBirth?.let { put("date_of_birth", it.trim()) }
-            gender?.let { put("gender", it.trim()) }
-            identityCard?.let { put("identity_card", it.trim()) }
+            put("relationship", relationship.trim())
+            put("active", 1)
+            linkedPatientId?.let { put("linked_patient_id", it) }
+            phone?.trim()?.takeIf(String::isNotEmpty)?.let { put("phone", it) }
+            dateOfBirth?.trim()?.takeIf(String::isNotEmpty)?.let { put("date_of_birth", it) }
+            gender?.trim()?.takeIf(String::isNotEmpty)?.let { put("gender", it) }
+            identityCard?.trim()?.takeIf(String::isNotEmpty)?.let { put("identity_card", it) }
         }
         return database.writableDatabase.insert("relative_profiles", null, values) != -1L
     }
+
+    fun updateRelativeProfile(
+        requestingAccountId: Long,
+        relative: RelativeProfile
+    ): Boolean {
+        if (!canAccessPatientProfile(requestingAccountId, relative.patientId) ||
+            relative.relationship.isBlank() ||
+            (!useRemoteApi && relative.fullName.isBlank()) ||
+            (useRemoteApi && (relative.linkedPatientId == null || relative.linkedPatientId <= 0L))
+        ) {
+            return false
+        }
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.putJsonObject(
+                    "/patients/${relative.patientId}/relatives/${relative.id}",
+                    JSONObject()
+                        .put("linked_patient_id", relative.linkedPatientId)
+                        .put("relationship", relative.relationship.trim())
+                )
+            }
+            return true
+        }
+        val contentValues = ContentValues().apply {
+            put("full_name", relative.fullName.trim())
+            put("relationship", relative.relationship.trim())
+            relative.phone?.trim()?.takeIf(String::isNotEmpty)?.let { put("phone", it) } ?: putNull("phone")
+            relative.dateOfBirth?.trim()?.takeIf(String::isNotEmpty)?.let { put("date_of_birth", it) }
+                ?: putNull("date_of_birth")
+            relative.gender?.trim()?.takeIf(String::isNotEmpty)?.let { put("gender", it) } ?: putNull("gender")
+            relative.identityCard?.trim()?.takeIf(String::isNotEmpty)?.let { put("identity_card", it) }
+                ?: putNull("identity_card")
+            relative.linkedPatientId?.let { put("linked_patient_id", it) } ?: putNull("linked_patient_id")
+        }
+        return database.writableDatabase.update(
+            "relative_profiles",
+            contentValues,
+            "id = ? AND patient_id = ? AND active = 1",
+            arrayOf(relative.id.toString(), relative.patientId.toString())
+        ) > 0
+    }
+
+    fun deleteRelativeProfile(requestingAccountId: Long, relative: RelativeProfile): Boolean {
+        if (!canAccessPatientProfile(requestingAccountId, relative.patientId)) return false
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.deleteJsonObject(
+                    "/patients/${relative.patientId}/relatives/${relative.id}"
+                )
+            }
+            return true
+        }
+        return database.writableDatabase.update(
+            "relative_profiles",
+            ContentValues().apply { put("active", 0) },
+            "id = ? AND patient_id = ? AND active = 1",
+            arrayOf(relative.id.toString(), relative.patientId.toString())
+        ) > 0
+    }
+
+    private fun canAccessPatientProfile(requestingAccountId: Long, patientId: Long): Boolean {
+        if (canManagePatients(requestingAccountId)) return true
+        return getPatientByAccountId(requestingAccountId)?.id == patientId
+    }
+
+    private fun JSONObject.toHealthInsurance() = HealthInsurance(
+        cardNumber = optString("card_number"),
+        validFrom = optString("valid_from").takeIf(String::isNotBlank),
+        validUntil = optString("valid_until").takeIf(String::isNotBlank),
+        registeredFacility = optString("registered_facility").takeIf(String::isNotBlank)
+    )
 
     fun updateAppointmentStatus(
         requestingAccountId: Long,
         appointmentId: Long,
         newStatus: String
     ): Boolean {
+        if (useRemoteApi) {
+            runBlocking {
+                apiClient!!.putJsonObject(
+                    "/appointments/$appointmentId/status",
+                    JSONObject().put("status", newStatus)
+                )
+            }
+            return true
+        }
         if (!hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return false
         return database.writableDatabase.update(
             "appointments",
