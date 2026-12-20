@@ -11,24 +11,22 @@ class AuthSessionManager(context: Context) {
     fun create(
         account: AuthenticatedAccount,
         accessToken: String? = null,
-        isDemo: Boolean = false,
-        nowMillis: Long = System.currentTimeMillis()
+        isDemo: Boolean = false
     ) {
         prefs.edit()
             .putLong(KEY_ACCOUNT_ID, account.accountId)
             .putString(KEY_ROLE_CODE, account.role.code)
             .putString(KEY_ACCESS_TOKEN, accessToken.orEmpty())
             .putBoolean(KEY_IS_DEMO, isDemo)
-            .putLong(KEY_EXPIRES_AT, nowMillis + SESSION_DURATION_MILLIS)
+            .remove(KEY_EXPIRES_AT)
             .apply()
     }
 
-    fun restore(nowMillis: Long = System.currentTimeMillis()): AuthenticatedAccount? {
+    fun restore(): AuthenticatedAccount? {
         val accountId = prefs.getLong(KEY_ACCOUNT_ID, -1L)
         val roleCode = prefs.getString(KEY_ROLE_CODE, null) ?: return null
-        val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
 
-        if (accountId <= 0L || nowMillis >= expiresAt) {
+        if (accountId <= 0L) {
             revoke()
             return null
         }
@@ -41,8 +39,8 @@ class AuthSessionManager(context: Context) {
         return AuthenticatedAccount(accountId = accountId, role = role)
     }
 
-    fun getAccessToken(nowMillis: Long = System.currentTimeMillis()): String? {
-        if (restore(nowMillis) == null) return null
+    fun getAccessToken(): String? {
+        if (restore() == null) return null
         return prefs.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
     }
 
@@ -98,7 +96,6 @@ class AuthSessionManager(context: Context) {
         private const val KEY_IS_DEMO = "is_demo_session"
         private const val KEY_EXPIRES_AT = "expires_at"
 
-        const val SESSION_DURATION_MILLIS = 30 * 60 * 1000L // 30 phút
         private const val LOCK_DURATION_MILLIS = 5 * 60 * 1000L // Khóa 5 phút
         private const val MAX_FAILED_ATTEMPTS = 5
     }

@@ -273,7 +273,7 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
-    fun authenticationRejectsWrongRoleAndInactiveSession() {
+    fun authenticationRejectsWrongRoleAndSessionDoesNotExpireAfterThirtyMinutes() {
         assertNull(repository.authenticate("BN-DEMO-001", "medcare123", "ADMIN"))
 
         val patientAccountId = repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT")
@@ -283,10 +283,14 @@ class MedCareDatabaseInstrumentedTest {
 
         val sessionManager = AuthSessionManager(context)
         val account = AuthenticatedAccount(requireNotNull(patientAccountId), UserRole.PATIENT)
-        val now = 1_000L
-        sessionManager.create(account, nowMillis = now)
-        assertNotNull(sessionManager.restore(now + 1_000L))
-        assertNull(sessionManager.restore(now + AuthSessionManager.SESSION_DURATION_MILLIS + 1L))
+        sessionManager.create(account, accessToken = "test-token")
+        context.getSharedPreferences("medcare_auth_session", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putLong("expires_at", 1L)
+            .commit()
+
+        assertNotNull(sessionManager.restore())
+        assertEquals("test-token", sessionManager.getAccessToken())
     }
 
     @Test

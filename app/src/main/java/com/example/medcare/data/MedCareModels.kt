@@ -12,6 +12,13 @@ data class Patient(
     val address: String?
 )
 
+data class PatientAccountOption(
+    val accountId: Long,
+    val username: String,
+    val displayName: String,
+    val patient: Patient?
+)
+
 data class Doctor(
     val id: Long,
     val accountId: Long,
