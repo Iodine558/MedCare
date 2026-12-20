@@ -1589,6 +1589,15 @@ class MedCareRepository(
         active = optBoolean("active", optInt("active", 1) == 1)
     )
 
+    private fun JSONObject.toPatientAccountOption() = PatientAccountOption(
+        accountId = getLong("account_id"),
+        username = optString("username", ""),
+        displayName = optString("display_name", optString("username", "")),
+        patient = optJSONObject("patient")
+            ?.takeIf { it.has("id") && !it.isNull("id") }
+            ?.toPatient()
+    )
+
     private fun JSONObject.toAuditLogEntry() = AuditLogEntry(
         id = getLong("id"),
         accountId = if (isNull("account_id") || !has("account_id")) null else optLong("account_id"),
@@ -1823,6 +1832,166 @@ class MedCareRepository(
             }
         }
         return list
+    }
+
+    fun getPatientAccountOptionsForDoctor(requestingAccountId: Long): List<PatientAccountOption> {
+        if (useRemoteApi) {
+            val arr = runBlocking { apiClient!!.fetchJsonArray("/doctors/patient-accounts") }
+            return arr.mapObjects { it.toPatientAccountOption() }
+        }
+        if (!canManagePatients(requestingAccountId)) return emptyList()
+
+        return queryList(
+            """
+            SELECT a.id AS user_account_id, a.username,
+                   COALESCE(p.full_name, a.username) AS display_name,
+                   p.id AS patient_id, p.account_id, p.medical_record_code,
+                   p.full_name, p.identity_card, p.date_of_birth, p.gender,
+                   p.phone, p.address
+            FROM accounts a
+            JOIN roles r ON r.id = a.role_id
+            LEFT JOIN patients p ON p.account_id = a.id
+            WHERE r.code = 'PATIENT' AND a.active = 1
+            ORDER BY display_name ASC
+            """.trimIndent(),
+            emptyArray()
+        ) { cursor ->
+            val accountId = cursor.getLong(cursor.getColumnIndexOrThrow("user_account_id"))
+            val patient = cursor.getNullableLong("patient_id")?.let { patientId ->
+                Patient(
+                    id = patientId,
+                    accountId = accountId,
+                    medicalRecordCode = cursor.getString(cursor.getColumnIndexOrThrow("medical_record_code")),
+                    fullName = cursor.getString(cursor.getColumnIndexOrThrow("full_name")),
+                    identityCard = cursor.getNullableString("identity_card"),
+                    dateOfBirth = cursor.getNullableString("date_of_birth"),
+                    gender = cursor.getNullableString("gender"),
+                    phone = cursor.getNullableString("phone"),
+                    address = cursor.getNullableString("address")
+                )
+            }
+            PatientAccountOption(
+                accountId = accountId,
+                username = cursor.getString(cursor.getColumnIndexOrThrow("username")),
+                displayName = cursor.getString(cursor.getColumnIndexOrThrow("display_name")),
+                patient = patient
+            )
+        }
+    }
+
+    fun createPatientForAccount(
+        requestingAccountId: Long,
+        patientAccountId: Long,
+        fullName: String,
+        identityCard: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null,
+        phone: String? = null,
+        address: String? = null
+    ): PatientOperationResult {
+        if (!canManagePatients(requestingAccountId)) {
+            return PatientOperationResult.Error("Tài khoản không có quyền tạo hồ sơ bệnh nhân")
+        }
+
+        val trimmedName = fullName.trim()
+        if (trimmedName.isEmpty()) {
+            return PatientOperationResult.Error("Họ và tên bệnh nhân không được để trống")
+        }
+        val trimmedCard = identityCard?.trim()?.ifEmpty { null }
+        val trimmedPhone = phone?.trim()?.ifEmpty { null }
+        if (trimmedPhone != null && (trimmedPhone.length < 8 || !trimmedPhone.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
+            return PatientOperationResult.Error("Số điện thoại không hợp lệ")
+        }
+
+        if (useRemoteApi) {
+            val body = JSONObject().apply {
+                put("full_name", trimmedName)
+                put("identity_card", trimmedCard)
+                put("date_of_birth", dateOfBirth?.trim()?.ifEmpty { null })
+                put("gender", gender?.trim()?.ifEmpty { null })
+                put("phone", trimmedPhone)
+                put("address", address?.trim()?.ifEmpty { null })
+            }
+            return try {
+                val response = runBlocking {
+                    apiClient!!.postJsonObject(
+                        "/doctors/patient-accounts/$patientAccountId/profile",
+                        body
+                    )
+                }
+                val data = response.optJSONObject("data") ?: response
+                PatientOperationResult.Success(data.toPatient())
+            } catch (exception: ApiException) {
+                PatientOperationResult.Error(exception.message ?: "Không thể liên kết hồ sơ với tài khoản.")
+            }
+        }
+
+        val db = database.writableDatabase
+        val accountExists = db.rawQuery(
+            """
+            SELECT a.id
+            FROM accounts a
+            JOIN roles r ON r.id = a.role_id
+            WHERE a.id = ? AND a.active = 1 AND r.code = 'PATIENT'
+            """.trimIndent(),
+            arrayOf(patientAccountId.toString())
+        ).use { it.moveToFirst() }
+        if (!accountExists) {
+            return PatientOperationResult.Error("Không tìm thấy tài khoản bệnh nhân đang hoạt động.")
+        }
+
+        val existingPatient = queryList(
+            """
+            SELECT id, account_id, medical_record_code, full_name,
+                   identity_card, date_of_birth, gender, phone, address
+            FROM patients
+            WHERE account_id = ?
+            """.trimIndent(),
+            arrayOf(patientAccountId.toString())
+        ) { it.toPatient() }.firstOrNull()
+        if (existingPatient != null) {
+            return PatientOperationResult.Success(existingPatient)
+        }
+
+        if (trimmedCard != null) {
+            val cardExists = db.rawQuery(
+                "SELECT 1 FROM patients WHERE identity_card = ? LIMIT 1",
+                arrayOf(trimmedCard)
+            ).use { it.moveToFirst() }
+            if (cardExists) {
+                return PatientOperationResult.Error("Số CCCD đã tồn tại trên hệ thống.")
+            }
+        }
+
+        val medicalRecordCode = "MR-${java.util.UUID.randomUUID().toString().take(8).uppercase(Locale.ROOT)}"
+        val values = ContentValues().apply {
+            put("account_id", patientAccountId)
+            put("medical_record_code", medicalRecordCode)
+            put("full_name", trimmedName)
+            trimmedCard?.let { put("identity_card", it) }
+            dateOfBirth?.trim()?.ifEmpty { null }?.let { put("date_of_birth", it) }
+            gender?.trim()?.ifEmpty { null }?.let { put("gender", it) }
+            trimmedPhone?.let { put("phone", it) }
+            address?.trim()?.ifEmpty { null }?.let { put("address", it) }
+        }
+        val patientId = db.insert("patients", null, values)
+        if (patientId == -1L) {
+            return PatientOperationResult.Error("Không thể liên kết hồ sơ với tài khoản bệnh nhân.")
+        }
+
+        return PatientOperationResult.Success(
+            Patient(
+                id = patientId,
+                accountId = patientAccountId,
+                medicalRecordCode = medicalRecordCode,
+                fullName = trimmedName,
+                identityCard = trimmedCard,
+                dateOfBirth = dateOfBirth?.trim()?.ifEmpty { null },
+                gender = gender?.trim()?.ifEmpty { null },
+                phone = trimmedPhone,
+                address = address?.trim()?.ifEmpty { null }
+            )
+        )
     }
 
     fun createPatient(

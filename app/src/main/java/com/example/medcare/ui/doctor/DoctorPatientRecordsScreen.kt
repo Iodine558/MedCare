@@ -1,5 +1,6 @@
 package com.example.medcare.ui.doctor
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -16,11 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.medcare.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
@@ -32,9 +35,11 @@ import com.example.medcare.data.DuplicatePatientGroup
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MergePatientResult
 import com.example.medcare.data.Patient
+import com.example.medcare.data.PatientAccountOption
 import com.example.medcare.data.PatientOperationResult
 import com.example.medcare.data.BookingActionResult
 import com.example.medcare.data.BookingCheckInRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,6 +60,11 @@ fun DoctorPatientRecordsScreen(
 
     var refreshTrigger by remember(accountId) { mutableIntStateOf(0) }
     var showCreateDialog by remember(accountId) { mutableStateOf(false) }
+    var showPatientAccountPicker by remember(accountId) { mutableStateOf(false) }
+    var patientAccounts by remember(accountId) { mutableStateOf<List<PatientAccountOption>>(emptyList()) }
+    var patientAccountsLoading by remember(accountId) { mutableStateOf(false) }
+    var patientAccountsError by remember(accountId) { mutableStateOf<String?>(null) }
+    var accountForNewPatient by remember(accountId) { mutableStateOf<PatientAccountOption?>(null) }
     var patientToEdit by remember(accountId) { mutableStateOf<Patient?>(null) }
     var patientToDelete by remember(accountId) { mutableStateOf<Patient?>(null) }
     var mergeGroupToConfirm by remember(accountId) { mutableStateOf<DuplicatePatientGroup?>(null) }
@@ -103,6 +113,11 @@ fun DoctorPatientRecordsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Image(
+                    painter = painterResource(id = R.mipmap.ic_launcher_foreground),
+                    contentDescription = "MedCare app icon",
+                    modifier = Modifier.size(36.dp)
+                )
                 Column {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -126,8 +141,34 @@ fun DoctorPatientRecordsScreen(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showCreateDialog = true }) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = "Tạo hồ sơ mới", tint = Color(0xFF006194))
+                IconButton(
+                    enabled = repository != null && accountId > 0L,
+                    onClick = {
+                        val activeRepository = repository
+                        if (activeRepository != null && accountId > 0L) {
+                            showPatientAccountPicker = true
+                            patientAccounts = emptyList()
+                            patientAccountsError = null
+                            errorMessage = null
+                            patientAccountsLoading = true
+                            scope.launch {
+                                try {
+                                    patientAccounts = withContext(Dispatchers.IO) {
+                                        activeRepository.getPatientAccountOptionsForDoctor(accountId)
+                                    }
+                                } catch (exception: CancellationException) {
+                                    throw exception
+                                } catch (exception: Exception) {
+                                    patientAccountsError = exception.message?.takeIf { it.isNotBlank() }
+                                        ?: "Không thể tải danh sách tài khoản bệnh nhân."
+                                } finally {
+                                    patientAccountsLoading = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Icon(Icons.Default.PersonAdd, contentDescription = "Chọn tài khoản bệnh nhân", tint = Color(0xFF006194))
                 }
                 IconButton(onClick = { onNotificationClick?.invoke() }) {
                     Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFF006194))
@@ -243,11 +284,11 @@ fun DoctorPatientRecordsScreen(
                 modifier = Modifier.horizontalScroll(doctorFilterScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val totalCount = if (repository != null) dbPatients.size else 1248
+                val totalCount = if (repository != null) dbPatients.size else 3
                 DoctorFilterChip(title = "Tất cả ($totalCount)", selected = selectedFilter == 0, onClick = { selectedFilter = 0 })
-                DoctorFilterChip(title = "Nội trú (42)", selected = selectedFilter == 1, onClick = { selectedFilter = 1 })
-                DoctorFilterChip(title = "Ngoại trú (118)", selected = selectedFilter == 2, onClick = { selectedFilter = 2 })
-                DoctorFilterChip(title = "Cấp cứu (5)", selected = selectedFilter == 3, onClick = { selectedFilter = 3 }, isAlert = true)
+                DoctorFilterChip(title = "Nội trú", selected = selectedFilter == 1, onClick = { selectedFilter = 1 })
+                DoctorFilterChip(title = "Ngoại trú", selected = selectedFilter == 2, onClick = { selectedFilter = 2 })
+                DoctorFilterChip(title = "Cấp cứu", selected = selectedFilter == 3, onClick = { selectedFilter = 3 }, isAlert = true)
             }
 
             // Triage Alert Banner: Duplicate Data (Dynamic from DB or static sample)
@@ -424,38 +465,62 @@ fun DoctorPatientRecordsScreen(
         }
     }
 
-    // Dialog Create Patient
-    if (showCreateDialog) {
+    if (showPatientAccountPicker) {
+        PatientAccountPickerDialog(
+            accounts = patientAccounts,
+            isLoading = patientAccountsLoading,
+            errorMessage = patientAccountsError,
+            onDismiss = { showPatientAccountPicker = false },
+            onSelect = { accountOption ->
+                showPatientAccountPicker = false
+                val existingPatient = accountOption.patient
+                if (existingPatient != null) {
+                    patientToEdit = existingPatient
+                    statusMessage = "Tài khoản đã có hồ sơ bệnh nhân: ${existingPatient.fullName}"
+                } else {
+                    accountForNewPatient = accountOption
+                    showCreateDialog = true
+                }
+            }
+        )
+    }
+
+    val selectedAccount = accountForNewPatient
+    if (showCreateDialog && selectedAccount != null) {
         PatientFormDialog(
-            title = "Tạo hồ sơ bệnh nhân mới",
-            initialName = "",
+            title = "Liên kết hồ sơ với tài khoản bệnh nhân",
+            initialName = selectedAccount.displayName,
             initialCccd = "",
             initialDob = "",
             initialGender = "Nam",
             initialPhone = "",
             initialAddress = "",
-            onDismiss = { showCreateDialog = false },
+            linkedAccountLabel = "Tài khoản hiện có: @${selectedAccount.username}",
+            onDismiss = {
+                showCreateDialog = false
+                accountForNewPatient = null
+            },
             onConfirm = { name, cccd, dob, gender, phone, address ->
                 showCreateDialog = false
-                if (repository != null) {
-                    val result = repository.createPatient(
-                        requestingAccountId = requestingAccountId,
-                        fullName = name,
-                        identityCard = cccd,
-                        dateOfBirth = dob,
-                        gender = gender,
-                        phone = phone,
-                        address = address
-                    )
-                    when (result) {
-                        is PatientOperationResult.Success -> {
-                            statusMessage = "Đã tạo hồ sơ bệnh nhân mới: ${result.patient.fullName} (${result.patient.medicalRecordCode})"
-                            errorMessage = null
-                            refreshTrigger++
-                        }
-                        is PatientOperationResult.Error -> {
-                            errorMessage = result.message
-                        }
+                accountForNewPatient = null
+                val result = repository?.createPatientForAccount(
+                    requestingAccountId = requestingAccountId,
+                    patientAccountId = selectedAccount.accountId,
+                    fullName = name,
+                    identityCard = cccd,
+                    dateOfBirth = dob,
+                    gender = gender,
+                    phone = phone,
+                    address = address
+                ) ?: PatientOperationResult.Error("Kho dữ liệu chưa sẵn sàng.")
+                when (result) {
+                    is PatientOperationResult.Success -> {
+                        statusMessage = "Đã liên kết hồ sơ ${result.patient.fullName} với tài khoản @${selectedAccount.username}."
+                        errorMessage = null
+                        refreshTrigger++
+                    }
+                    is PatientOperationResult.Error -> {
+                        errorMessage = result.message
                     }
                 }
             }
@@ -607,6 +672,7 @@ fun PatientFormDialog(
     initialGender: String,
     initialPhone: String,
     initialAddress: String,
+    linkedAccountLabel: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (name: String, cccd: String, dob: String, gender: String, phone: String, address: String) -> Unit
 ) {
@@ -627,6 +693,14 @@ fun PatientFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                linkedAccountLabel?.let {
+                    Text(
+                        text = it,
+                        color = Color(0xFF006194),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -684,6 +758,73 @@ fun PatientFormDialog(
         dismissButton = {
             OutlinedButton(onClick = onDismiss) {
                 Text("Hủy")
+            }
+        }
+    )
+}
+
+@Composable
+fun PatientAccountPickerDialog(
+    accounts: List<PatientAccountOption>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSelect: (PatientAccountOption) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chọn tài khoản bệnh nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        color = Color(0xFF006194)
+                    )
+                }
+                errorMessage?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                }
+                if (!isLoading && errorMessage == null && accounts.isEmpty()) {
+                    Text(
+                        "Không tìm thấy tài khoản bệnh nhân hiện có.",
+                        color = Color(0xFF707881),
+                        fontSize = 14.sp
+                    )
+                }
+                accounts.forEach { account ->
+                    Button(
+                        onClick = { onSelect(account) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEAEDFF))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                account.displayName,
+                                color = Color(0xFF131B2E),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "@${account.username} · " +
+                                    if (account.patient == null) "Chưa có hồ sơ — tạo hồ sơ liên kết"
+                                    else "Đã có hồ sơ — mở hồ sơ hiện tại",
+                                color = Color(0xFF44515E),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("Đóng")
             }
         }
     )
@@ -853,7 +994,8 @@ fun DoctorFilterChip(title: String, selected: Boolean, onClick: () -> Unit, isAl
         onClick = onClick,
         color = if (selected) Color(0xFF006194) else if (isAlert) Color(0xFFFFDAD6) else Color(0xFFF2F3FF),
         shape = RoundedCornerShape(99.dp),
-        shadowElevation = 1.dp
+        shadowElevation = 1.dp,
+        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -870,8 +1012,7 @@ fun DoctorFilterChip(title: String, selected: Boolean, onClick: () -> Unit, isAl
             }
             Text(
                 title,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
                 color = if (selected) Color.White else if (isAlert) Color(0xFF93000A) else Color(0xFF3F4850),
                 maxLines = 1,
                 softWrap = false,
@@ -920,53 +1061,43 @@ fun DoctorPatientCard(
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE2E7FF)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFE2E7FF)),
-                        contentAlignment = Alignment.Center
+                    Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF006194))
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        name,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF131B2E),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "($ageGender)",
+                        fontSize = 13.sp,
+                        color = Color(0xFF3F4850),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF006194))
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                name,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF131B2E),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Text(
-                                "($ageGender)",
-                                fontSize = 13.sp,
-                                color = Color(0xFF3F4850),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 id,
                                 fontSize = 12.sp,
@@ -976,33 +1107,30 @@ fun DoctorPatientCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (bhytInfo != null) {
-                                Text("•", color = Color(0xFF707881))
                                 Text(
                                     bhytInfo,
                                     fontSize = 13.sp,
                                     color = Color(0xFF3F4850),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+                        Surface(
+                            color = statusBg,
+                            shape = RoundedCornerShape(99.dp)
+                        ) {
+                            Text(
+                                status,
+                                color = statusColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                }
-                Surface(
-                    color = statusBg,
-                    shape = RoundedCornerShape(99.dp),
-                    modifier = Modifier.padding(start = 8.dp)
-                ) {
-                    Text(
-                        status,
-                        color = statusColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
                 }
             }
 
@@ -1102,11 +1230,11 @@ fun DoctorPatientCard(
                     Text(actionLabel, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
                         onClick = { onEditClick?.invoke() },
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xFFF2F3FF))
                     ) {
@@ -1116,7 +1244,7 @@ fun DoctorPatientCard(
                         IconButton(
                             onClick = onClick,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xFFFFDAD6))
                         ) {
@@ -1126,7 +1254,7 @@ fun DoctorPatientCard(
                     IconButton(
                         onClick = { },
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xFFF2F3FF))
                     ) {

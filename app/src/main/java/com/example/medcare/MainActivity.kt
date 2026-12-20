@@ -12,7 +12,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,7 +42,6 @@ import com.example.medcare.ui.login.LoginScreen
 import com.example.medcare.ui.patient.PatientApp
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -112,37 +110,15 @@ class MainActivity : ComponentActivity() {
                     onDispose { networkMonitor.stop() }
                 }
 
-                val expireSessionIfNeeded = {
-                    if (authenticatedAccount != null && sessionManager.restore() == null) {
-                        authenticatedAccount = null
-                        isDemoMode = false
-                        sessionNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-                    }
-                }
-
                 DisposableEffect(lifecycleOwner, authenticatedAccount?.accountId) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             networkMonitor.refresh()
-                            expireSessionIfNeeded()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
-                    }
-                }
-
-                LaunchedEffect(authenticatedAccount?.accountId) {
-                    authenticatedAccount?.accountId ?: return@LaunchedEffect
-                    while (true) {
-                        delay(AuthSessionManager.SESSION_DURATION_MILLIS / 30)
-                        if (sessionManager.restore() == null) {
-                            authenticatedAccount = null
-                            isDemoMode = false
-                            sessionNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-                            break
-                        }
                     }
                 }
 

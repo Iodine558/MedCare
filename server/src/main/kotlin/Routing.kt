@@ -46,6 +46,14 @@ data class PatientDto(
 )
 
 @Serializable
+data class DoctorPatientAccountDto(
+    @SerialName("account_id") val accountId: Long,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    val patient: PatientDto? = null
+)
+
+@Serializable
 data class DoctorDto(
     val id: Long,
     @SerialName("account_id") val accountId: Long,
@@ -1606,6 +1614,164 @@ fun Application.configureRouting(
                     }
                 }
                 call.respond(mapOf("items" to data))
+            }
+            get("/doctors/patient-accounts") {
+                if (!call.requireRole("DOCTOR", "ADMIN")) return@get
+                val data = database.query { connection ->
+                    connection.prepareStatement(
+                        """
+                        SELECT a.id AS user_account_id, a.username,
+                               COALESCE(p.full_name, a.username) AS display_name,
+                               p.id, p.account_id, p.medical_record_code, p.full_name,
+                               p.identity_card, p.date_of_birth, p.gender, p.phone, p.address
+                        FROM dbo.accounts a
+                        JOIN dbo.roles r ON r.id = a.role_id
+                        LEFT JOIN dbo.patients p ON p.account_id = a.id
+                        WHERE r.code = 'PATIENT' AND a.active = 1
+                        ORDER BY display_name ASC
+                        """.trimIndent()
+                    ).use { statement ->
+                        statement.executeQuery().use { rows ->
+                            buildList {
+                                while (rows.next()) {
+                                    add(
+                                        DoctorPatientAccountDto(
+                                            accountId = rows.getLong("user_account_id"),
+                                            username = rows.getString("username"),
+                                            displayName = rows.getString("display_name"),
+                                            patient = if (rows.getObject("id") == null) null else rows.patient()
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                call.respond(mapOf("items" to data))
+            }
+            post("/doctors/patient-accounts/{accountId}/profile") {
+                if (!call.requireRole("DOCTOR", "ADMIN")) return@post
+                val accountId = call.parameters["accountId"]?.toLongOrNull()
+                if (accountId == null || accountId <= 0L) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Tài khoản bệnh nhân không hợp lệ."))
+                    return@post
+                }
+                val request = call.receive<PatientUpdateRequest>()
+                val fullName = request.fullName.trim()
+                if (fullName.isBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Họ và tên bệnh nhân không được để trống."))
+                    return@post
+                }
+                val accountIsPatient = database.query { connection ->
+                    connection.prepareStatement(
+                        """
+                        SELECT a.active, r.code AS role_code
+                        FROM dbo.accounts a
+                        JOIN dbo.roles r ON r.id = a.role_id
+                        WHERE a.id = ?
+                        """.trimIndent()
+                    ).use { statement ->
+                        statement.setLong(1, accountId)
+                        statement.executeQuery().use { rows ->
+                            rows.next() && rows.getInt("active") == 1 && rows.getString("role_code") == "PATIENT"
+                        }
+                    }
+                }
+                if (!accountIsPatient) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Chỉ có thể liên kết tài khoản bệnh nhân đang hoạt động."))
+                    return@post
+                }
+
+                val existingPatient = database.query { connection ->
+                    connection.prepareStatement(
+                        "SELECT * FROM dbo.patients WHERE account_id = ?"
+                    ).use { statement ->
+                        statement.setLong(1, accountId)
+                        statement.executeQuery().use { rows ->
+                            if (rows.next()) rows.patient() else null
+                        }
+                    }
+                }
+                if (existingPatient != null) {
+                    call.respond(mapOf("data" to existingPatient, "created" to false))
+                    return@post
+                }
+
+                val identityCard = request.identityCard?.trim()?.ifEmpty { null }
+                if (identityCard != null) {
+                    val identityCardExists = database.query { connection ->
+                        connection.prepareStatement(
+                            "SELECT 1 FROM dbo.patients WHERE identity_card = ?"
+                        ).use { statement ->
+                            statement.setString(1, identityCard)
+                            statement.executeQuery().use { it.next() }
+                        }
+                    }
+                    if (identityCardExists) {
+                        call.respond(HttpStatusCode.Conflict, ApiError("Số CCCD đã tồn tại trên hệ thống."))
+                        return@post
+                    }
+                }
+
+                val dateOfBirthValue = request.dateOfBirth?.trim()?.takeIf { it.isNotEmpty() }
+                val dateOfBirth = try {
+                    dateOfBirthValue?.let(LocalDate::parse)
+                } catch (_: DateTimeParseException) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Ngày sinh phải theo định dạng YYYY-MM-DD."))
+                    return@post
+                }
+
+                val phone = request.phone?.trim()?.ifEmpty { null }
+                if (phone != null && (phone.length < 8 || phone.any { !it.isDigit() && it !in "+ -" })) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Số điện thoại không hợp lệ."))
+                    return@post
+                }
+
+                val (patient, created) = database.transaction { connection ->
+                    val linkedPatient = connection.prepareStatement(
+                        "SELECT * FROM dbo.patients WHERE account_id = ?"
+                    ).use { statement ->
+                        statement.setLong(1, accountId)
+                        statement.executeQuery().use { rows ->
+                            if (rows.next()) rows.patient() else null
+                        }
+                    }
+                    if (linkedPatient != null) {
+                        return@transaction linkedPatient to false
+                    }
+
+                    val medicalRecordCode = "MR-${UUID.randomUUID().toString().take(8).uppercase()}"
+                    val patientId = connection.generatedId(
+                        """
+                        INSERT INTO dbo.patients
+                            (account_id, medical_record_code, full_name, identity_card, date_of_birth, gender, phone, address)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ) { statement ->
+                        statement.setLong(1, accountId)
+                        statement.setString(2, medicalRecordCode)
+                        statement.setString(3, fullName)
+                        statement.setString(4, identityCard)
+                        statement.setDate(5, dateOfBirth?.let(java.sql.Date::valueOf))
+                        statement.setString(6, request.gender?.trim()?.ifEmpty { null })
+                        statement.setString(7, phone)
+                        statement.setString(8, request.address?.trim()?.ifEmpty { null })
+                    }
+                    val createdPatient = connection.prepareStatement(
+                        "SELECT * FROM dbo.patients WHERE id = ?"
+                    ).use { statement ->
+                        statement.setLong(1, patientId)
+                        statement.executeQuery().use { rows ->
+                            check(rows.next()) { "Patient profile was not created." }
+                            rows.patient()
+                        }
+                    }
+                    createdPatient to true
+                }
+                call.respond(
+                    if (created) HttpStatusCode.Created else HttpStatusCode.OK,
+                    mapOf("data" to patient, "created" to created)
+                )
             }
             get("/doctors/patients/overviews") {
                 if (!call.requireRole("DOCTOR", "ADMIN")) return@get
