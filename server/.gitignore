@@ -1,0 +1,9 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+.env
+.env.*
+start-server.txt
+ktor-sample.zip

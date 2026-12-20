@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: medcare-api
+    runtime: docker
+    branch: main
+    autoDeployTrigger: commit
+    rootDir: server
+    dockerfilePath: Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: MEDCARE_JDBC_URL
+        sync: false
+      - key: MEDCARE_DB_USER
+        sync: false
+      - key: MEDCARE_DB_PASSWORD
+        sync: false
+      - key: MEDCARE_JWT_SECRET
+        generateValue: true
+      - key: MEDCARE_CLINIC_TIME_ZONE
+        value: Asia/Ho_Chi_Minh
