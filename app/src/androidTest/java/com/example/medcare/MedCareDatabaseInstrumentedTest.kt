@@ -3,6 +3,8 @@ package com.example.medcare
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.EncounterType
+import com.example.medcare.data.PatientRegistrationResult
 import com.example.medcare.data.Permission
 import com.example.medcare.data.AuthSessionManager
 import com.example.medcare.data.AuthenticatedAccount
@@ -49,6 +51,33 @@ class MedCareDatabaseInstrumentedTest {
         assertNotNull(patientAccount)
         assertNotNull(doctorAccount)
         assertNotNull(adminAccount)
+    }
+
+    @Test
+    fun patientCanRegisterAndSignInWithNewProfile() {
+        val registration = repository.registerPatientAccount(
+            fullName = "Nguyễn Văn Đăng Ký",
+            identifier = "091234567",
+            phone = "0987654321",
+            password = "patient-pass-123"
+        )
+
+        assertTrue(registration is PatientRegistrationResult.Success)
+        val accountId = requireNotNull(
+            repository.authenticate("091234567", "patient-pass-123", UserRole.PATIENT.code)
+        )
+        val patient = requireNotNull(repository.getPatientByAccountId(accountId))
+        assertEquals("Nguyễn Văn Đăng Ký", patient.fullName)
+        assertEquals("091234567", patient.identityCard)
+        assertEquals("0987654321", patient.phone)
+        assertTrue(
+            repository.registerPatientAccount(
+                fullName = "Nguyễn Văn Đăng Ký",
+                identifier = "091234567",
+                phone = "0987654321",
+                password = "patient-pass-123"
+            ) is PatientRegistrationResult.Failure
+        )
     }
 
     @Test
@@ -394,6 +423,30 @@ class MedCareDatabaseInstrumentedTest {
 
         val byName = repository.searchPatients("Nguyễn Minh An", doctorAccountId)
         assertEquals(2, byName.size)
+    }
+
+    @Test
+    fun searchPatientsByEncounterTypeOnlyReturnsMatchingVisits() {
+        val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val patientOne = requireNotNull(repository.searchPatients("MR-DEMO-001", doctorAccountId).singleOrNull())
+        val patientTwo = requireNotNull(repository.searchPatients("MR-DEMO-002", doctorAccountId).singleOrNull())
+
+        assertNotNull(
+            repository.addEncounterNote(
+                requestingAccountId = doctorAccountId,
+                patientId = patientOne.id,
+                diagnosis = "Theo dõi nội trú",
+                notes = "Phân loại lượt khám",
+                encounterType = EncounterType.INPATIENT
+            )
+        )
+
+        val inpatients = repository.searchPatients("", doctorAccountId, EncounterType.INPATIENT)
+        val outpatients = repository.searchPatients("", doctorAccountId, EncounterType.OUTPATIENT)
+
+        assertEquals(listOf(patientOne.id), inpatients.map { it.id })
+        assertTrue(outpatients.any { it.id == patientTwo.id })
+        assertFalse(inpatients.any { it.id == patientTwo.id })
     }
 
     @Test

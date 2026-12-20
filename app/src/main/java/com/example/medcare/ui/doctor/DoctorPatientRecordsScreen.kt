@@ -1,6 +1,5 @@
 package com.example.medcare.ui.doctor
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,13 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.medcare.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
@@ -32,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import com.example.medcare.data.DuplicatePatientGroup
+import com.example.medcare.data.EncounterType
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MergePatientResult
 import com.example.medcare.data.Patient
@@ -87,6 +85,21 @@ fun DoctorPatientRecordsScreen(
     val dbPatients = remember(searchQuery, refreshTrigger, repository) {
         repository?.searchPatients(searchQuery, requestingAccountId) ?: emptyList()
     }
+    val selectedEncounterType = EncounterType.entries.getOrNull(selectedFilter - 1)
+    val visibleDbPatients = remember(
+        dbPatients,
+        searchQuery,
+        refreshTrigger,
+        selectedEncounterType,
+        repository
+    ) {
+        if (selectedEncounterType == null) {
+            dbPatients
+        } else {
+            repository?.searchPatients(searchQuery, requestingAccountId, selectedEncounterType)
+                ?: emptyList()
+        }
+    }
 
     val duplicateGroups = remember(refreshTrigger, repository) {
         repository?.findPotentialDuplicates(requestingAccountId) ?: emptyList()
@@ -113,11 +126,20 @@ fun DoctorPatientRecordsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.mipmap.ic_launcher_foreground),
-                    contentDescription = "MedCare app icon",
+                Surface(
+                    color = Color(0xFF006194),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier.size(36.dp)
-                )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.LocalHospital,
+                            contentDescription = "MedCare",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 Column {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -391,7 +413,7 @@ fun DoctorPatientRecordsScreen(
 
             // Display DB Patients or Sample Patients
             if (repository != null) {
-                if (dbPatients.isEmpty()) {
+                if (visibleDbPatients.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -401,7 +423,7 @@ fun DoctorPatientRecordsScreen(
                         Text("Không tìm thấy hồ sơ bệnh nhân phù hợp", fontSize = 14.sp, color = Color(0xFF707881))
                     }
                 } else {
-                    dbPatients.forEach { patient ->
+                    visibleDbPatients.forEach { patient ->
                         DoctorPatientCard(
                             name = patient.fullName,
                             ageGender = "${patient.dateOfBirth ?: "Chưa rõ DOB"} · ${patient.gender ?: "Chưa rõ giới tính"}",
@@ -417,6 +439,15 @@ fun DoctorPatientRecordsScreen(
                             onDeleteClick = { patientToDelete = patient }
                         )
                     }
+                }
+            } else if (selectedFilter != 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Không có dữ liệu phân loại cho hồ sơ mẫu", fontSize = 14.sp, color = Color(0xFF707881))
                 }
             } else {
                 // Static preview patient cards

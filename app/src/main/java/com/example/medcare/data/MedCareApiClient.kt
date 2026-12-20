@@ -62,6 +62,21 @@ class MedCareApiClient(
             )
         }
 
+    suspend fun registerPatient(
+        fullName: String,
+        identifier: String,
+        phone: String,
+        password: String
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("full_name", fullName)
+            put("identifier", identifier)
+            put("phone", phone)
+            put("password", password)
+        }
+        requestJson("POST", "/auth/register", payload, requireAuth = false)
+    }
+
     suspend fun logout() = withContext(Dispatchers.IO) {
         runCatching {
             requestJson("POST", "/auth/logout", JSONObject(), requireAuth = true)

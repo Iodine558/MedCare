@@ -2,6 +2,7 @@ package com.example.medcare.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.sqlite.SQLiteConstraintException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONException
@@ -9,6 +10,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.net.URLEncoder
 
 class MedCareRepository(
@@ -123,6 +125,111 @@ class MedCareRepository(
             }
         }
         return null
+    }
+
+    fun registerPatientAccount(
+        fullName: String,
+        identifier: String,
+        phone: String,
+        password: String
+    ): PatientRegistrationResult {
+        val normalizedName = fullName.trim()
+        val normalizedIdentifier = identifier.trim()
+        val normalizedPhone = phone.filter(Char::isDigit)
+        if (normalizedName.length !in 2..100) {
+            return PatientRegistrationResult.Failure("Họ và tên phải có từ 2 đến 100 ký tự.")
+        }
+        if (normalizedIdentifier.length !in 9..12 || normalizedIdentifier.any { !it.isDigit() }) {
+            return PatientRegistrationResult.Failure("Số CCCD/CMND phải gồm 9 đến 12 chữ số.")
+        }
+        if (normalizedPhone.length !in 9..12) {
+            return PatientRegistrationResult.Failure("Số điện thoại phải gồm từ 9 đến 12 chữ số.")
+        }
+        if (password.length !in 8..128) {
+            return PatientRegistrationResult.Failure("Mật khẩu phải có từ 8 đến 128 ký tự.")
+        }
+
+        if (useRemoteApi) {
+            return try {
+                runBlocking {
+                    apiClient!!.registerPatient(
+                        fullName = normalizedName,
+                        identifier = normalizedIdentifier,
+                        phone = normalizedPhone,
+                        password = password
+                    )
+                }
+                PatientRegistrationResult.Success(normalizedIdentifier)
+            } catch (exception: ApiException) {
+                PatientRegistrationResult.Failure(
+                    exception.message ?: "Không thể đăng ký tài khoản bệnh nhân."
+                )
+            }
+        }
+
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val roleId = db.rawQuery(
+                "SELECT id FROM roles WHERE code = 'PATIENT'",
+                null
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else null
+            } ?: return PatientRegistrationResult.Failure("Không tìm thấy vai trò bệnh nhân.")
+
+            val duplicateAccount = db.rawQuery(
+                "SELECT 1 FROM accounts WHERE identifier = ? OR username = ? LIMIT 1",
+                arrayOf(normalizedIdentifier, normalizedIdentifier)
+            ).use { it.moveToFirst() }
+            if (duplicateAccount) {
+                return PatientRegistrationResult.Failure("Số CCCD/CMND này đã được đăng ký.")
+            }
+
+            val existingRecord = db.rawQuery(
+                "SELECT 1 FROM patients WHERE identity_card = ? LIMIT 1",
+                arrayOf(normalizedIdentifier)
+            ).use { it.moveToFirst() }
+            if (existingRecord) {
+                return PatientRegistrationResult.Failure(
+                    "Đã có hồ sơ bệnh nhân dùng số CCCD/CMND này. Vui lòng liên hệ cơ sở y tế."
+                )
+            }
+
+            val passwordSalt = UUID.randomUUID().toString()
+            val accountId = db.insertOrThrow(
+                "accounts",
+                null,
+                ContentValues().apply {
+                    put("role_id", roleId)
+                    put("username", normalizedIdentifier)
+                    put("identifier", normalizedIdentifier)
+                    put("password_salt", passwordSalt)
+                    put("password_hash", MedCareDatabase.sha256WithSalt(password, passwordSalt))
+                    put("active", 1)
+                }
+            )
+            val recordSuffix = UUID.randomUUID().toString()
+                .replace("-", "")
+                .take(12)
+                .uppercase(Locale.ROOT)
+            db.insertOrThrow(
+                "patients",
+                null,
+                ContentValues().apply {
+                    put("account_id", accountId)
+                    put("medical_record_code", "MR-$recordSuffix")
+                    put("full_name", normalizedName)
+                    put("identity_card", normalizedIdentifier)
+                    put("phone", normalizedPhone)
+                }
+            )
+            db.setTransactionSuccessful()
+            return PatientRegistrationResult.Success(normalizedIdentifier)
+        } catch (exception: SQLiteConstraintException) {
+            return PatientRegistrationResult.Failure("Số CCCD/CMND này đã được đăng ký.")
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun getAccountSummary(accountId: Long): AccountSummary? {
@@ -255,7 +362,7 @@ class MedCareRepository(
             """
             SELECT id, encounter_code, appointment_id, patient_id,
                    doctor_id, encounter_time, diagnosis, notes, status,
-                   symptoms, vital_signs, completed_at, updated_at
+                   symptoms, vital_signs, completed_at, updated_at, encounter_type
             FROM encounters
             WHERE patient_id = ?
             ORDER BY encounter_time DESC
@@ -626,7 +733,8 @@ class MedCareRepository(
         notes: String,
         symptoms: String = "",
         vitalSigns: String = "",
-        status: String = "COMPLETED"
+        status: String = "COMPLETED",
+        encounterType: EncounterType = EncounterType.OUTPATIENT
     ): Encounter? {
         val normalizedStatus = if (status.uppercase() == "DRAFT") "DRAFT" else "COMPLETED"
         if (useRemoteApi) {
@@ -636,6 +744,7 @@ class MedCareRepository(
                 put("symptoms", symptoms.trim())
                 put("vital_signs", vitalSigns.trim())
                 put("status", normalizedStatus)
+                put("encounter_type", encounterType.code)
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/encounters", body) }
             val data = resp.optJSONObject("data") ?: resp
@@ -666,6 +775,7 @@ class MedCareRepository(
                     put("encounter_time", nowIso)
                     put("diagnosis", cleanDiagnosis)
                     put("notes", notes.trim())
+                    put("encounter_type", encounterType.code)
                     put("symptoms", symptoms.trim().ifBlank { null })
                     put("vital_signs", vitalSigns.trim().ifBlank { null })
                     put("status", normalizedStatus)
@@ -708,7 +818,8 @@ class MedCareRepository(
             symptoms = symptoms.trim().ifBlank { null },
             vitalSigns = vitalSigns.trim().ifBlank { null },
             completedAt = if (normalizedStatus == "COMPLETED") nowIso else null,
-            updatedAt = nowIso
+            updatedAt = nowIso,
+            encounterType = encounterType
         )
     }
 
@@ -718,7 +829,8 @@ class MedCareRepository(
         symptoms: String,
         diagnosis: String,
         notes: String,
-        vitalSigns: String
+        vitalSigns: String,
+        encounterType: EncounterType = EncounterType.OUTPATIENT
     ): Encounter? {
         if (useRemoteApi) {
             val body = JSONObject().apply {
@@ -727,6 +839,7 @@ class MedCareRepository(
                 put("diagnosis", diagnosis.trim())
                 put("notes", notes.trim())
                 put("vital_signs", vitalSigns.trim())
+                put("encounter_type", encounterType.code)
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/encounters/draft", body) }
             val data = resp.optJSONObject("data") ?: resp
@@ -750,6 +863,7 @@ class MedCareRepository(
                 put("diagnosis", diagnosis.trim().ifBlank { null })
                 put("notes", notes.trim().ifBlank { null })
                 put("status", "DRAFT")
+                put("encounter_type", encounterType.code)
                 put("symptoms", symptoms.trim().ifBlank { null })
                 put("vital_signs", vitalSigns.trim().ifBlank { null })
                 parsedVitals?.let { values ->
@@ -780,7 +894,8 @@ class MedCareRepository(
             symptoms = symptoms.trim().ifBlank { null },
             vitalSigns = vitalSigns.trim().ifBlank { null },
             updatedAt = nowIso,
-            vitals = parsedVitals
+            vitals = parsedVitals,
+            encounterType = encounterType
         )
     }
 
@@ -1531,7 +1646,10 @@ class MedCareRepository(
             vitalSigns = vitalSigns,
             completedAt = optNullableString("completed_at"),
             updatedAt = optNullableString("updated_at"),
-            vitals = parseVitals(vitalSigns)
+            vitals = parseVitals(vitalSigns),
+            encounterType = EncounterType.fromCode(
+                optNullableString("visit_type") ?: optNullableString("encounter_type")
+            )
         )
     }
 
@@ -1688,7 +1806,8 @@ class MedCareRepository(
             vitalSigns = vitalSigns,
             completedAt = getNullableString("completed_at"),
             updatedAt = getNullableString("updated_at"),
-            vitals = parseVitals(vitalSigns)
+            vitals = parseVitals(vitalSigns),
+            encounterType = EncounterType.fromCode(getNullableString("encounter_type"))
         )
     }
 
@@ -1780,7 +1899,11 @@ class MedCareRepository(
         return "***"
     }
 
-    fun searchPatients(query: String, requestingAccountId: Long): List<Patient> {
+    fun searchPatients(
+        query: String,
+        requestingAccountId: Long,
+        encounterType: EncounterType? = null
+    ): List<Patient> {
         val canManage = canManagePatients(requestingAccountId)
         val isPatientUser = hasPermission(requestingAccountId, Permission.VIEW_OWN_PATIENT_DATA)
 
@@ -1790,35 +1913,43 @@ class MedCareRepository(
 
         val trimmedQuery = query.trim()
         val db = database.readableDatabase
-        val sql = if (trimmedQuery.isEmpty()) {
-            """
-            SELECT id, account_id, medical_record_code, full_name,
-                   identity_card, date_of_birth, gender, phone, address
-            FROM patients
-            ORDER BY full_name ASC
+        val conditions = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        encounterType?.let {
+            conditions += """
+                EXISTS (
+                    SELECT 1
+                    FROM encounters e
+                    WHERE e.patient_id = p.id AND e.encounter_type = ?
+                )
             """.trimIndent()
-        } else {
-            """
-            SELECT id, account_id, medical_record_code, full_name,
-                   identity_card, date_of_birth, gender, phone, address
-            FROM patients
-            WHERE medical_record_code LIKE ?
-               OR identity_card LIKE ?
-               OR full_name LIKE ?
-               OR phone LIKE ?
-            ORDER BY full_name ASC
-            """.trimIndent()
+            args += it.code
         }
-
-        val args = if (trimmedQuery.isEmpty()) {
-            emptyArray()
-        } else {
+        if (trimmedQuery.isNotEmpty()) {
+            conditions += """
+                (
+                    p.medical_record_code LIKE ?
+                    OR p.identity_card LIKE ?
+                    OR p.full_name LIKE ?
+                    OR p.phone LIKE ?
+                )
+            """.trimIndent()
             val pattern = "%$trimmedQuery%"
-            arrayOf(pattern, pattern, pattern, pattern)
+            args.addAll(listOf(pattern, pattern, pattern, pattern))
         }
+        val whereClause = conditions.takeIf { it.isNotEmpty() }
+            ?.joinToString(separator = " AND ", prefix = "WHERE ")
+            .orEmpty()
+        val sql = """
+            SELECT p.id, p.account_id, p.medical_record_code, p.full_name,
+                   p.identity_card, p.date_of_birth, p.gender, p.phone, p.address
+            FROM patients p
+            $whereClause
+            ORDER BY p.full_name ASC
+        """.trimIndent()
 
         val list = mutableListOf<Patient>()
-        db.rawQuery(sql, args).use { cursor ->
+        db.rawQuery(sql, args.toTypedArray()).use { cursor ->
             while (cursor.moveToNext()) {
                 val p = cursor.toPatient()
                 if (canManage) {

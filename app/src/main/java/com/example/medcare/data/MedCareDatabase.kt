@@ -185,6 +185,7 @@ class MedCareDatabase private constructor(
                 encounter_time TEXT NOT NULL,
                 diagnosis TEXT,
                 notes TEXT,
+                encounter_type TEXT NOT NULL DEFAULT 'OUTPATIENT',
                 bp_systolic INTEGER,
                 bp_diastolic INTEGER,
                 pulse INTEGER,
@@ -390,6 +391,13 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 12 && hasTable(db, "encounters") &&
+            !hasColumn(db, "encounters", "encounter_type")
+        ) {
+            db.execSQL(
+                "ALTER TABLE encounters ADD COLUMN encounter_type TEXT NOT NULL DEFAULT 'OUTPATIENT'"
+            )
+        }
         if (oldVersion < 10) {
             db.execSQL(
                 """
@@ -1090,7 +1098,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 12
 
         @Volatile
         private var instance: MedCareDatabase? = null

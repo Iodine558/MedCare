@@ -27,3 +27,8 @@ sealed interface LoginResult {
     data class Failure(val message: String) : LoginResult
     data class Locked(val lockedUntilMillis: Long) : LoginResult
 }
+
+sealed interface PatientRegistrationResult {
+    data class Success(val identifier: String) : PatientRegistrationResult
+    data class Failure(val message: String) : PatientRegistrationResult
+}

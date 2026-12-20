@@ -95,6 +95,10 @@ fun LoginScreen(
     onLogin: (String, String, UserRole, (LoginResult) -> Unit) -> Unit = { _, _, _, complete ->
         complete(LoginResult.Failure("Đăng nhập demo chưa được kích hoạt"))
     },
+    onRegisterPatient: (String, String, String, String, (String?) -> Unit) -> Unit = {
+            _, _, _, _, complete ->
+        complete("Chức năng đăng ký chưa được kích hoạt.")
+    },
     onLoginSuccess: (AuthenticatedAccount) -> Unit = {}
 ) {
     var selectedRole by remember { mutableStateOf(UserRole.PATIENT) }
@@ -103,12 +107,33 @@ fun LoginScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by remember { mutableStateOf(false) }
     var loginError by remember { mutableStateOf<String?>(null) }
+    var loginSuccessMessage by remember { mutableStateOf<String?>(null) }
     var isLoggingIn by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
     var otpAttempts by remember { mutableIntStateOf(0) }
     var pendingOtpAccount by remember { mutableStateOf<AuthenticatedAccount?>(null) }
     var showGuestPortal by remember { mutableStateOf(false) }
     var showGuestLoginAlert by remember { mutableStateOf(false) }
+    var showRegistrationScreen by remember { mutableStateOf(false) }
+
+    if (showRegistrationScreen) {
+        PatientRegistrationScreen(
+            isOnline = isOnline,
+            onRetryConnection = onRetryConnection,
+            onBack = { showRegistrationScreen = false },
+            onRegisterPatient = onRegisterPatient,
+            onRegistrationSuccess = { identifier, newPassword ->
+                idNumber = identifier
+                password = newPassword
+                selectedRole = UserRole.PATIENT
+                loginError = null
+                loginSuccessMessage =
+                    "Đăng ký thành công. Hãy đăng nhập bằng CCCD và mật khẩu vừa tạo."
+                showRegistrationScreen = false
+            }
+        )
+        return
+    }
 
     val scrollState = rememberScrollState()
 
@@ -470,6 +495,21 @@ fun LoginScreen(
                         )
                     }
 
+                    loginSuccessMessage?.let { message ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
                     loginError?.let { error ->
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -501,6 +541,7 @@ fun LoginScreen(
                             }
                             isLoggingIn = true
                             loginError = null
+                            loginSuccessMessage = null
                             onDismissSessionNotice()
                             onLogin(idNumber, password, selectedRole) { result ->
                                 when (result) {
@@ -589,13 +630,17 @@ fun LoginScreen(
                             )
                         }
                         TextButton(
-                            onClick = { loginError = "Tài khoản mẫu: BN-DEMO-001 / BS-DEMO-001 / QT-DEMO-001 (MK: medcare123)" },
+                            onClick = {
+                                loginError = null
+                                loginSuccessMessage = null
+                                showRegistrationScreen = true
+                            },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(
-                                text = "Hướng dẫn đăng ký",
+                                text = "Đăng ký bệnh nhân",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }

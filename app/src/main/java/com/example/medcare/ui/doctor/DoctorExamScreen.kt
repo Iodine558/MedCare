@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -63,6 +64,7 @@ import com.example.medcare.data.Allergy
 import com.example.medcare.data.BookingActionResult
 import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.Encounter
+import com.example.medcare.data.EncounterType
 import com.example.medcare.data.LabOrderWithResult
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
@@ -139,6 +141,9 @@ fun DoctorExamScreen(
     var diagnosisInput by remember(accountId) { mutableStateOf("") }
     var notesInput by remember(accountId) { mutableStateOf("") }
     var symptomsInput by remember(accountId) { mutableStateOf("") }
+    var selectedEncounterType by remember(accountId) {
+        mutableStateOf(EncounterType.OUTPATIENT)
+    }
     var showVitalsDialog by remember(accountId, selectedPatientId) { mutableStateOf(false) }
     var vitalsForm by remember(accountId, selectedPatientId) { mutableStateOf(DoctorVitalsForm()) }
     var vitalsError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
@@ -795,7 +800,10 @@ fun DoctorExamScreen(
                         MedCareTonalButton(
                             text = "+ Cập nhật ghi chú & chẩn đoán đợt khám",
                             icon = Icons.Default.EditNote,
-                            onClick = { showAddNoteDialog = true },
+                            onClick = {
+                                selectedEncounterType = EncounterType.OUTPATIENT
+                                showAddNoteDialog = true
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                         MedCarePrimaryButton(
@@ -813,6 +821,19 @@ fun DoctorExamScreen(
                         title = { Text("Thêm chẩn đoán đợt khám") },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Loại hình khám")
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    EncounterType.entries.forEach { encounterType ->
+                                        FilterChip(
+                                            selected = selectedEncounterType == encounterType,
+                                            onClick = { selectedEncounterType = encounterType },
+                                            label = { Text(encounterType.label) }
+                                        )
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = symptomsInput,
                                     onValueChange = { symptomsInput = it },
@@ -846,6 +867,7 @@ fun DoctorExamScreen(
                                                     diagnosis = savedDiagnosis,
                                                     notes = notesInput,
                                                     symptoms = symptomsInput,
+                                                    encounterType = selectedEncounterType,
                                                     status = "COMPLETED"
                                                 )
                                             }
@@ -857,6 +879,7 @@ fun DoctorExamScreen(
                                             diagnosisInput = ""
                                             notesInput = ""
                                             symptomsInput = ""
+                                            selectedEncounterType = EncounterType.OUTPATIENT
                                             showAddNoteDialog = false
                                             reloadKey++
                                         }
@@ -882,12 +905,14 @@ fun DoctorExamScreen(
                                                         diagnosis = diagnosisInput,
                                                         notes = notesInput,
                                                         symptoms = symptomsInput,
+                                                        encounterType = selectedEncounterType,
                                                         status = "DRAFT"
                                                     )
                                                 }
                                                 diagnosisInput = ""
                                                 notesInput = ""
                                                 symptomsInput = ""
+                                                selectedEncounterType = EncounterType.OUTPATIENT
                                                 showAddNoteDialog = false
                                                 reloadKey++
                                             }

@@ -35,6 +35,7 @@ import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.NetworkMonitor
+import com.example.medcare.data.PatientRegistrationResult
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.admin.AdminApp
 import com.example.medcare.ui.doctor.DoctorApp
@@ -42,6 +43,7 @@ import com.example.medcare.ui.login.LoginScreen
 import com.example.medcare.ui.patient.PatientApp
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -184,6 +186,32 @@ class MainActivity : ComponentActivity() {
                                     }
                                     complete(result)
                                 }
+                            }
+                        },
+                        onRegisterPatient = { fullName, identifier, phone, password, complete ->
+                            scope.launch {
+                                val result = try {
+                                    withContext(Dispatchers.IO) {
+                                        repository.registerPatientAccount(
+                                            fullName = fullName,
+                                            identifier = identifier,
+                                            phone = phone,
+                                            password = password
+                                        )
+                                    }
+                                } catch (exception: CancellationException) {
+                                    throw exception
+                                } catch (exception: Exception) {
+                                    PatientRegistrationResult.Failure(
+                                        exception.message ?: "Không thể đăng ký tài khoản bệnh nhân."
+                                    )
+                                }
+                                complete(
+                                    when (result) {
+                                        is PatientRegistrationResult.Success -> null
+                                        is PatientRegistrationResult.Failure -> result.message
+                                    }
+                                )
                             }
                         },
                         onLoginSuccess = { account ->

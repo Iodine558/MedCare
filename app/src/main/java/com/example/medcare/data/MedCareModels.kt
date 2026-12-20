@@ -108,6 +108,17 @@ data class Vitals(
     val spo2: Int? = null
 )
 
+enum class EncounterType(val code: String, val label: String) {
+    INPATIENT("INPATIENT", "Nội trú"),
+    OUTPATIENT("OUTPATIENT", "Ngoại trú"),
+    EMERGENCY("EMERGENCY", "Cấp cứu");
+
+    companion object {
+        fun fromCode(code: String?): EncounterType =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: OUTPATIENT
+    }
+}
+
 data class Encounter(
     val id: Long,
     val code: String,
@@ -122,7 +133,8 @@ data class Encounter(
     val vitalSigns: String? = null,
     val completedAt: String? = null,
     val updatedAt: String? = null,
-    val vitals: Vitals? = null
+    val vitals: Vitals? = null,
+    val encounterType: EncounterType = EncounterType.OUTPATIENT
 )
 
 data class RelativeProfile(

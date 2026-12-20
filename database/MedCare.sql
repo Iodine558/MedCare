@@ -219,6 +219,8 @@ BEGIN
         encounter_time DATETIME2(0) NOT NULL,
         diagnosis NVARCHAR(2000) NULL,
         notes NVARCHAR(MAX) NULL,
+        encounter_type NVARCHAR(30) NOT NULL
+            CONSTRAINT DF_encounters_encounter_type DEFAULT (N'OUTPATIENT'),
         status NVARCHAR(50) NOT NULL
             CONSTRAINT DF_encounters_status DEFAULT (N'DRAFT'),
         symptoms NVARCHAR(MAX) NULL,
@@ -235,6 +237,14 @@ BEGIN
             FOREIGN KEY (doctor_id) REFERENCES dbo.doctors(id)
             ON DELETE NO ACTION
     );
+END
+GO
+
+IF COL_LENGTH(N'dbo.encounters', N'encounter_type') IS NULL
+BEGIN
+    ALTER TABLE dbo.encounters
+        ADD encounter_type NVARCHAR(30) NOT NULL
+            CONSTRAINT DF_encounters_encounter_type DEFAULT (N'OUTPATIENT') WITH VALUES;
 END
 GO
 

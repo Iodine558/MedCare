@@ -90,6 +90,18 @@ data class AppointmentDetailsDto(
 )
 
 @Serializable
+enum class EncounterType {
+    INPATIENT,
+    OUTPATIENT,
+    EMERGENCY;
+
+    companion object {
+        fun fromCode(code: String?): EncounterType =
+            entries.firstOrNull { it.name.equals(code, ignoreCase = true) } ?: OUTPATIENT
+    }
+}
+
+@Serializable
 data class EncounterDto(
     val id: Long,
     @SerialName("encounter_code") val code: String,
@@ -103,7 +115,8 @@ data class EncounterDto(
     val symptoms: String? = null,
     @SerialName("vital_signs") val vitalSigns: String? = null,
     @SerialName("completed_at") val completedAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("encounter_type") val encounterType: EncounterType = EncounterType.OUTPATIENT
 )
 
 @Serializable
@@ -284,7 +297,8 @@ data class EncounterRequest(
     val notes: String? = null,
     val symptoms: String? = null,
     @SerialName("vital_signs") val vitalSigns: String? = null,
-    val status: String = "COMPLETED"
+    val status: String = "COMPLETED",
+    @SerialName("encounter_type") val encounterType: EncounterType = EncounterType.OUTPATIENT
 )
 
 @Serializable
@@ -446,7 +460,8 @@ private fun ResultSet.encounter(): EncounterDto = EncounterDto(
     symptoms = optionalString("symptoms"),
     vitalSigns = optionalString("vital_signs"),
     completedAt = isoDateTime("completed_at"),
-    updatedAt = isoDateTime("updated_at")
+    updatedAt = isoDateTime("updated_at"),
+    encounterType = EncounterType.fromCode(optionalString("encounter_type"))
 )
 
 private fun ResultSet.prescription(): PrescriptionDto = PrescriptionDto(
@@ -483,7 +498,7 @@ private fun ResultSet.account(): AccountDto = AccountDto(
     active = getBoolean("active")
 )
 
-private fun Connection.generatedId(sql: String, bind: (java.sql.PreparedStatement) -> Unit): Long {
+internal fun Connection.generatedId(sql: String, bind: (java.sql.PreparedStatement) -> Unit): Long {
     prepareStatement(sql, Statement.RETURN_GENERATED_KEYS).use { statement ->
         bind(statement)
         statement.executeUpdate()
@@ -1077,8 +1092,8 @@ fun Application.configureRouting(
                                 """
                                 INSERT INTO dbo.encounters
                                     (encounter_code, patient_id, doctor_id, encounter_time, diagnosis, notes,
-                                     status, symptoms, vital_signs, completed_at, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                     status, symptoms, vital_signs, completed_at, updated_at, encounter_type)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """.trimIndent()
                             ) { s ->
                                 s.setString(1, code); s.setLong(2, patientId); s.setLong(3, doctorId)
@@ -1087,6 +1102,7 @@ fun Application.configureRouting(
                                 s.setString(8, request.symptoms); s.setString(9, request.vitalSigns)
                                 s.setTimestamp(10, if (request.status.uppercase() == "COMPLETED") now else null)
                                 s.setTimestamp(11, now)
+                                s.setString(12, request.encounterType.name)
                             }
                             if (request.status.equals("COMPLETED", ignoreCase = true)) {
                                 notifications.enqueueConsultationResult(connection, patientId, id)
@@ -2010,13 +2026,14 @@ private fun createEncounter(database: Database, patientId: Long, request: Encoun
         val id = c.generatedId(
             """
             INSERT INTO dbo.encounters(encounter_code, patient_id, doctor_id, encounter_time, diagnosis, notes,
-                status, symptoms, vital_signs, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?)
+                status, symptoms, vital_signs, updated_at, encounter_type)
+            VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?)
             """.trimIndent()
         ) { s ->
             s.setString(1, code); s.setLong(2, patientId); s.setLong(3, doctorId); s.setTimestamp(4, now)
             s.setString(5, request.diagnosis); s.setString(6, request.notes)
-            s.setString(7, request.symptoms); s.setString(8, request.vitalSigns); s.setTimestamp(9, now)
+            s.setString(7, request.symptoms); s.setString(8, request.vitalSigns)
+            s.setTimestamp(9, now); s.setString(10, request.encounterType.name)
         }
         c.prepareStatement("SELECT * FROM dbo.encounters WHERE id=?").use { s ->
             s.setLong(1, id); s.executeQuery().use { r -> r.next(); r.encounter() }

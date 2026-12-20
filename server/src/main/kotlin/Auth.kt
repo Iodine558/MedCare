@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Date
+import java.util.UUID
 
 @Serializable
 data class LoginRequest(
@@ -22,6 +23,20 @@ data class LoginRequest(
     val username: String? = null,
     val password: String,
     val role: String? = null
+)
+
+@Serializable
+data class PatientRegistrationRequest(
+    @SerialName("full_name") val fullName: String,
+    val identifier: String,
+    val phone: String,
+    val password: String
+)
+
+@Serializable
+data class PatientRegistrationData(
+    @SerialName("account_id") val accountId: Long,
+    val role: String
 )
 
 @Serializable
@@ -43,6 +58,103 @@ fun Application.configureAuth(database: Database) {
 
     routing {
         route("/auth") {
+            post("/register") {
+                val request = call.receive<PatientRegistrationRequest>()
+                val fullName = request.fullName.trim()
+                val identifier = request.identifier.trim()
+                val phone = request.phone.filter(Char::isDigit)
+                if (fullName.length !in 2..100) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Họ và tên phải có từ 2 đến 100 ký tự."))
+                    return@post
+                }
+                if (!identifier.matches(Regex("""\d{9,12}"""))) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Số CCCD/CMND phải gồm 9 đến 12 chữ số."))
+                    return@post
+                }
+                if (phone.length !in 9..12) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Số điện thoại phải gồm từ 9 đến 12 chữ số."))
+                    return@post
+                }
+                if (request.password.length !in 8..128) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Mật khẩu phải có từ 8 đến 128 ký tự."))
+                    return@post
+                }
+
+                val duplicate = database.query { connection ->
+                    connection.prepareStatement(
+                        """
+                        SELECT 1
+                        FROM dbo.accounts
+                        WHERE LOWER(username) = LOWER(?) OR LOWER(identifier) = LOWER(?)
+                        """.trimIndent()
+                    ).use { statement ->
+                        statement.setString(1, identifier)
+                        statement.setString(2, identifier)
+                        statement.executeQuery().use { it.next() }
+                    } || connection.prepareStatement(
+                        "SELECT 1 FROM dbo.patients WHERE identity_card = ?"
+                    ).use { statement ->
+                        statement.setString(1, identifier)
+                        statement.executeQuery().use { it.next() }
+                    }
+                }
+                if (duplicate) {
+                    call.respond(
+                        HttpStatusCode.Conflict,
+                        ApiError("CCCD/CMND này đã được đăng ký hoặc gắn với hồ sơ bệnh nhân.")
+                    )
+                    return@post
+                }
+
+                val accountId = database.transaction { connection ->
+                    val roleId = connection.prepareStatement(
+                        "SELECT id FROM dbo.roles WHERE code = 'PATIENT'"
+                    ).use { statement ->
+                        statement.executeQuery().use { result ->
+                            check(result.next()) { "Patient role is not configured." }
+                            result.getLong(1)
+                        }
+                    }
+                    val newAccountId = connection.generatedId(
+                        """
+                        INSERT INTO dbo.accounts(role_id, username, identifier, password_hash, active)
+                        VALUES (?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ) { statement ->
+                        statement.setLong(1, roleId)
+                        statement.setString(2, identifier)
+                        statement.setString(3, identifier)
+                        statement.setString(4, sha256(request.password))
+                        statement.setBoolean(5, true)
+                    }
+                    val recordCode = "MR-${UUID.randomUUID().toString().replace("-", "").take(12).uppercase()}"
+                    connection.prepareStatement(
+                        """
+                        INSERT INTO dbo.patients
+                            (account_id, medical_record_code, full_name, identity_card, phone)
+                        VALUES (?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ).use { statement ->
+                        statement.setLong(1, newAccountId)
+                        statement.setString(2, recordCode)
+                        statement.setString(3, fullName)
+                        statement.setString(4, identifier)
+                        statement.setString(5, phone)
+                        statement.executeUpdate()
+                    }
+                    newAccountId
+                }
+                call.respond(
+                    HttpStatusCode.Created,
+                    mapOf(
+                        "data" to PatientRegistrationData(
+                            accountId = accountId,
+                            role = "PATIENT"
+                        )
+                    )
+                )
+            }
+
             post("/login") {
                 val request = call.receive<LoginRequest>()
                 val login = request.identifier?.trim()?.takeIf { it.isNotEmpty() }
