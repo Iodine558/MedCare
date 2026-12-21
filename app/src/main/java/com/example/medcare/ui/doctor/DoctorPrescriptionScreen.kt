@@ -88,6 +88,7 @@ fun DoctorPrescriptionScreen(
     accountId: Long = -1L,
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
+    notificationCount: Int = 0,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null
 ) {
@@ -183,8 +184,8 @@ fun DoctorPrescriptionScreen(
         MedCareTopBar(
             roleSubtitle = "Kê đơn thuốc",
             roleBadge = "Bác sĩ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo khẩn cấp",
+            notificationCount = notificationCount,
+            notificationContentDescription = "Thông báo",
             onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )

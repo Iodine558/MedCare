@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -28,6 +34,8 @@ import com.example.medcare.data.BhytEstimate
 import com.example.medcare.data.BookingActionResult
 import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.BookingSlot
+import com.example.medcare.data.DoctorBookingOption
+import com.example.medcare.data.ApiException
 import com.example.medcare.data.PatientBookingItem
 import com.example.medcare.ui.components.MedCareStateContent
 import com.example.medcare.ui.state.UiState
@@ -37,6 +45,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -97,6 +106,7 @@ fun BookingScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BookingFlowScreen(
     patient: Patient,
@@ -135,9 +145,30 @@ private fun BookingFlowScreen(
     var submitError by remember { mutableStateOf<String?>(null) }
     var confirmedBooking by remember { mutableStateOf<PatientBookingItem?>(null) }
 
-    val dates = (0..4).map { selectedDate.plusDays(it.toLong()) }
     val currentSpecialty = specialties[selectedSpecialty]
-    val doctors = remember(currentSpecialty) { repo.getDoctorsForSpecialty(currentSpecialty) }
+    var doctorsState by remember(currentSpecialty, repo) { mutableStateOf<List<DoctorBookingOption>?>(null) }
+    var doctorsError by remember(currentSpecialty, repo) { mutableStateOf<String?>(null) }
+    var doctorsReload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(currentSpecialty, repo, doctorsReload) {
+        doctorsState = null
+        doctorsError = null
+        try {
+            doctorsState = withContext(Dispatchers.IO) { repo.getDoctorsForSpecialty(currentSpecialty) }
+        } catch (exception: ApiException) {
+            doctorsError = exception.message ?: "Không thể tải danh sách bác sĩ."
+        }
+    }
+    val availableDoctors = doctorsState
+    if (availableDoctors == null || availableDoctors.isEmpty()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(doctorsError ?: if (availableDoctors == null) "Đang tải danh sách bác sĩ..." else "Chưa có bác sĩ để đặt lịch.")
+            if (doctorsError != null || availableDoctors != null) {
+                TextButton(onClick = { doctorsReload++ }) { Text("Thử lại") }
+            }
+        }
+        return
+    }
+    val doctors = availableDoctors
     val selectedDoctor = doctors.getOrElse(selectedDoctorIndex) { doctors.first() }
     val selectedDateIso = selectedDate.toString()
 
@@ -145,7 +176,11 @@ private fun BookingFlowScreen(
     LaunchedEffect(selectedDoctor.doctorId, selectedDateIso, simulateNetworkError, slotsReloadTick) {
         isLoadingSlots = true
         slotsError = null
-        when (val res = repo.fetchAvailableSlots(selectedDoctor.doctorId, selectedDateIso, simulateNetworkError)) {
+        slots = emptyList()
+        selectedSlotId = null
+        when (val res = withContext(Dispatchers.IO) {
+            repo.fetchAvailableSlots(selectedDoctor.doctorId, selectedDateIso, simulateNetworkError)
+        }) {
             is BookingActionResult.Success -> {
                 slots = res.data
                 if (slots.none { it.slotId == selectedSlotId && it.isAvailable }) {
@@ -382,23 +417,16 @@ private fun BookingFlowScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    dates.forEach { date ->
-                        DateItem(
-                            day = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")[date.dayOfWeek.value - 1],
-                            date = date.dayOfMonth.toString(),
-                            selected = selectedDate == date,
-                            onClick = { selectedDate = date }
-                        )
-                    }
-                }
+                BookingDateRow(
+                    today = today,
+                    selectedDate = selectedDate,
+                    onSelectDate = { selectedDate = it }
+                )
 
                 if (showDatePicker) {
                     val datePickerState = rememberDatePickerState(
                         initialSelectedDateMillis = selectedDate.toUtcMillis(),
+                        yearRange = minOf(1900, today.year)..maxOf(2100, selectedDate.year),
                         selectableDates = remember(today) {
                             object : SelectableDates {
                                 override fun isSelectableDate(utcTimeMillis: Long): Boolean =
@@ -462,13 +490,27 @@ private fun BookingFlowScreen(
                             }
                         }
                     }
+                } else if (slots.isEmpty()) {
+                    Text(
+                        "Bác sĩ chưa có khung giờ khám cho ngày này. Vui lòng chọn ngày hoặc bác sĩ khác.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = { slotsReloadTick++ }) {
+                        Text("Tải lại giờ khám")
+                    }
                 } else {
                     val morningSlots = slots.filter { it.sessionLabel == "Buổi sáng" }
                     val afternoonSlots = slots.filter { it.sessionLabel == "Buổi chiều" }
 
                     if (morningSlots.isNotEmpty()) {
                         Text("Buổi sáng", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = 3
+                        ) {
                             morningSlots.forEach { slot ->
                                 TimeSlotItem(
                                     time = slot.timeRange,
@@ -483,7 +525,12 @@ private fun BookingFlowScreen(
                     }
                     if (afternoonSlots.isNotEmpty()) {
                         Text("Buổi chiều", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = 3
+                        ) {
                             afternoonSlots.forEach { slot ->
                                 TimeSlotItem(
                                     time = slot.timeRange,
@@ -679,7 +726,7 @@ private fun BookingFlowScreen(
                         submitError = null
                         isSubmitting = true
                         scope.launch {
-                            val result = repo.bookAppointment(
+                            val result = try { withContext(Dispatchers.IO) { repo.bookAppointment(
                                 patientId = patientId,
                                 requestingAccountId = requestingAccountId,
                                 doctorId = selectedDoctor.doctorId,
@@ -687,8 +734,14 @@ private fun BookingFlowScreen(
                                 dateIso = selectedDateIso,
                                 slot = chosenSlot,
                                 symptoms = symptoms,
-                                simulateNetworkError = simulateNetworkError
-                            )
+                                simulateNetworkError = simulateNetworkError,
+                                selectedDoctorName = selectedDoctor.fullName
+                            ) } } catch (exception: ApiException) {
+                                BookingActionResult.Error(
+                                    exception.message ?: "Không thể đặt lịch.",
+                                    exception is ApiException.OfflineException
+                                )
+                            }
                             isSubmitting = false
                             when (result) {
                                 is BookingActionResult.Success -> {
@@ -906,20 +959,67 @@ fun DoctorCard(
 }
 
 @Composable
-fun DateItem(day: String, date: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) Color(0xFF006194) else Color.White,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = 1.dp
+internal fun BookingDateRow(
+    today: LocalDate,
+    selectedDate: LocalDate,
+    onSelectDate: (LocalDate) -> Unit
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(today, selectedDate) {
+        val selectedIndex = ChronoUnit.DAYS.between(today, selectedDate)
+            .coerceIn(0L, Int.MAX_VALUE.toLong() - 1).toInt()
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == selectedIndex }) {
+            listState.scrollToItem(selectedIndex)
+        }
+    }
+
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().testTag("booking-date-list"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        items(count = Int.MAX_VALUE, key = { it }) { index ->
+            val date = today.plusDays(index.toLong())
+            DateItem(
+                day = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")[date.dayOfWeek.value - 1],
+                date = date.dayOfMonth.toString(),
+                selected = date == selectedDate,
+                modifier = Modifier.semantics { contentDescription = "Ngày $date" },
+                onClick = { onSelectDate(date) }
+            )
+        }
+    }
+}
+
+@Composable
+fun DateItem(
+    day: String,
+    date: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .width(52.dp)
+            .clickable(onClick = onClick)
+            .semantics { this.selected = selected },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = if (selected) Color(0xFF006194) else Color.White,
+            shape = RoundedCornerShape(12.dp),
+            shadowElevation = 1.dp,
+            modifier = Modifier.width(48.dp)
         ) {
-            Text(day, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White.copy(alpha = 0.8f) else Color(0xFF3F4850))
-            Text(date, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF131B2E))
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(day, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (selected) Color.White.copy(alpha = 0.8f) else Color(0xFF3F4850))
+                Text(date, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF131B2E))
+            }
         }
     }
 }

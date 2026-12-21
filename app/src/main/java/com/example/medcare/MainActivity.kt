@@ -1,6 +1,7 @@
 package com.example.medcare
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -36,6 +38,8 @@ import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.NetworkMonitor
 import com.example.medcare.data.PatientRegistrationResult
+import com.example.medcare.data.NotificationHelper
+import com.example.medcare.data.PushNotifications
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.admin.AdminApp
 import com.example.medcare.ui.doctor.DoctorApp
@@ -49,8 +53,17 @@ import kotlinx.coroutines.withContext
 
 
 class MainActivity : ComponentActivity() {
+    private var openDoctorNotifications by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == NotificationHelper.OPEN_DOCTOR_NOTIFICATIONS) openDoctorNotifications = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.action == NotificationHelper.OPEN_DOCTOR_NOTIFICATIONS) openDoctorNotifications = true
         val database = MedCareDatabase.getInstance(applicationContext)
         val sessionManager = AuthSessionManager(applicationContext)
         val networkMonitor = NetworkMonitor(applicationContext)
@@ -78,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         tokenProvider = { sessionManager.getAccessToken() },
                         onUnauthorized = {
                             runOnUiThread {
+                                PushNotifications.deactivate(applicationContext)
                                 sessionManager.revoke()
                                 pendingAccessToken = null
                                 pendingIsDemo = false
@@ -88,6 +102,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onConnectionLost = {
                             runOnUiThread {
+                                PushNotifications.deactivate(applicationContext)
                                 sessionManager.revoke()
                                 pendingAccessToken = null
                                 pendingIsDemo = false
@@ -105,6 +120,17 @@ class MainActivity : ComponentActivity() {
                         apiClient = apiClient,
                         isDemoModeProvider = { sessionManager.isDemoSession() }
                     )
+                }
+
+                LaunchedEffect(authenticatedAccount, isDemoMode) {
+                    val account = authenticatedAccount
+                    if (account != null && !isDemoMode && account.role in setOf(UserRole.DOCTOR, UserRole.PATIENT) &&
+                        sessionManager.getAccessToken() != null
+                    ) {
+                        PushNotifications.activate(applicationContext, account.accountId)
+                    } else if (PushNotifications.activeAccount(applicationContext) > 0) {
+                        PushNotifications.deactivate(applicationContext)
+                    }
                 }
 
                 DisposableEffect(networkMonitor) {
@@ -129,6 +155,7 @@ class MainActivity : ComponentActivity() {
                     if (hadApiToken) {
                         scope.launch { apiClient.logout() }
                     }
+                    PushNotifications.deactivate(applicationContext)
                     sessionManager.revoke()
                     pendingAccessToken = null
                     pendingIsDemo = false
@@ -236,6 +263,11 @@ class MainActivity : ComponentActivity() {
                                     account = activeAccount,
                                     repository = repository,
                                     isOnline = isOnline,
+                                    openNotifications = openDoctorNotifications,
+                                    onNotificationsOpened = {
+                                        openDoctorNotifications = false
+                                        intent?.action = null
+                                    },
                                     onRetryConnection = { networkMonitor.refresh() },
                                     onLogout = logout
                                 )

@@ -48,6 +48,7 @@ data class DoctorReportsData(
 fun DoctorReportsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    notificationCount: Int = 0,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null
 ) {
@@ -57,6 +58,7 @@ fun DoctorReportsScreen(
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var appointmentToDelete by remember(accountId) { mutableStateOf<AppointmentDetails?>(null) }
     var statusMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var showAvailability by remember(accountId) { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -108,8 +110,8 @@ fun DoctorReportsScreen(
         MedCareTopBar(
             roleSubtitle = "Báo Cáo & Lịch",
             roleBadge = "Bác sĩ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo ca trực",
+            notificationCount = notificationCount,
+            notificationContentDescription = "Thông báo",
             onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
@@ -120,6 +122,17 @@ fun DoctorReportsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            OutlinedButton(
+                onClick = { showAvailability = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Schedule, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Công bố giờ khám")
+            }
+            if (showAvailability) {
+                DoctorAvailabilityDialog(accountId, repository) { showAvailability = false }
+            }
             statusMessage?.let { msg ->
                 Surface(
                     color = Color(0xFFE8F5E9),

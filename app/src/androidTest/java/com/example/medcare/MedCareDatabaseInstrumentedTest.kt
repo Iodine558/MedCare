@@ -3,6 +3,7 @@ package com.example.medcare
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.EncounterType
 import com.example.medcare.data.PatientRegistrationResult
 import com.example.medcare.data.Permission
@@ -110,6 +111,23 @@ class MedCareDatabaseInstrumentedTest {
 
         assertEquals(3, overviews.size)
         assertTrue(overviews.all { it.patient.id > 0L })
+    }
+
+    @Test
+    fun bookedAppointmentAppearsInAssignedDoctorsQueue() {
+        val patientAccount = requireNotNull(repository.authenticate("BN-DEMO-001", "medcare123", "PATIENT"))
+        val doctorAccount = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val doctor = requireNotNull(repository.getDoctorByAccountId(doctorAccount))
+        val appointment = requireNotNull(
+            repository.createAppointment(patientAccount, doctor.id, "2099-12-30T10:00:00", "Test", "DA_XAC_NHAN")
+        )
+        val bookingRepository = BookingCheckInRepository(context, database, repository)
+
+        assertTrue(repository.getAppointmentsForDoctor(doctorAccount).any { it.appointment.id == appointment.id })
+        assertTrue(bookingRepository.getClinicQueueForStaff(doctorAccount).any {
+            it.appointmentId == appointment.id && it.status == "CHO_CHECK_IN"
+        })
+        assertTrue(bookingRepository.getClinicQueueForStaff(patientAccount).isEmpty())
     }
 
     @Test

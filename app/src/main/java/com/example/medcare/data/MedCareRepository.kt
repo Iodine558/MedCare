@@ -580,6 +580,7 @@ class MedCareRepository(
             val arr = runBlocking { apiClient!!.fetchJsonArray("/doctors") }
             return arr.mapObjects { it.toDoctor() }
         }
+
         return queryList(
             """
             SELECT id, account_id, license_code, full_name, specialty
@@ -588,6 +589,34 @@ class MedCareRepository(
             """.trimIndent(),
             emptyArray()
         ) { it.toDoctor() }
+    }
+
+    fun getAvailableBookingSlots(doctorId: Long, dateIso: String): List<BookingSlot> {
+        check(useRemoteApi)
+        val items = runBlocking {
+            apiClient!!.fetchJsonArray("/doctors/$doctorId/availability?date=$dateIso")
+        }
+        return items.mapObjects { item ->
+            val start = item.getString("starts_at").substringAfter('T').take(5)
+            val end = item.getString("ends_at").substringAfter('T').take(5)
+            BookingSlot(
+                slotId = item.getLong("id").toString(),
+                sessionLabel = if (start < "12:00") "Buổi sáng" else "Buổi chiều",
+                timeRange = "$start - $end",
+                remainingCapacity = item.getInt("remaining"),
+                maxCapacity = item.getInt("capacity")
+            )
+        }
+    }
+
+    fun createDoctorAvailability(startsAt: String, endsAt: String, capacity: Int) {
+        check(useRemoteApi) { "Tạo giờ khám chỉ khả dụng khi kết nối máy chủ." }
+        val body = JSONObject().apply {
+            put("starts_at", startsAt)
+            put("ends_at", endsAt)
+            put("capacity", capacity)
+        }
+        runBlocking { apiClient!!.postJsonObject("/doctors/me/availability", body) }
     }
 
     fun getDoctorByAccountId(accountId: Long): Doctor? {
@@ -3278,6 +3307,39 @@ class MedCareRepository(
             }
         }
         return list
+    }
+
+    suspend fun getDoctorNotifications(accountId: Long): List<AppNotification> {
+        if (!useRemoteApi) return getNotificationsForAccount(accountId)
+        val items = requireNotNull(apiClient).fetchDoctorNotifications()
+        return (0 until items.length()).map { index ->
+            val item = items.getJSONObject(index)
+            AppNotification(
+                id = item.getLong("id"),
+                recipientAccountId = accountId,
+                senderAccountId = null,
+                title = "Lịch khám mới: ${item.getString("patient_name")}",
+                message = "Mã hẹn: ${item.getString("appointment_code")} · ${item.getString("appointment_time").replace("T", " ")}",
+                type = "NEW_APPOINTMENT",
+                isRead = item.getBoolean("is_read"),
+                createdAt = item.getString("created_at")
+            )
+        }
+    }
+
+    suspend fun markDoctorNotificationsRead(accountId: Long, throughId: Long) {
+        require(throughId > 0)
+        if (useRemoteApi) {
+            requireNotNull(apiClient).putJsonObject(
+                "/doctor/notifications/read", JSONObject().put("through_id", throughId)
+            )
+        } else {
+            val values = ContentValues().apply { put("is_read", 1) }
+            database.writableDatabase.update(
+                "notifications", values, "recipient_account_id = ? AND id <= ?",
+                arrayOf(accountId.toString(), throughId.toString())
+            )
+        }
     }
 
     fun getUnreadNotificationCount(accountId: Long): Int {
