@@ -34,6 +34,9 @@ import com.example.medcare.ui.state.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -111,18 +114,13 @@ private fun BookingFlowScreen(
     val scope = rememberCoroutineScope()
 
     val specialties = listOf("Nội Hô hấp", "Tim mạch & Huyết áp", "Tai Mũi Họng", "Tiêu hóa", "Nhi khoa")
-    val dates = listOf(
-        "T2" to ("14" to "2026-12-14"),
-        "T3" to ("15" to "2026-12-15"),
-        "T4" to ("16" to "2026-12-16"),
-        "T5" to ("17" to "2026-12-17"),
-        "T6" to ("18" to "2026-12-18")
-    )
+    val today = remember { LocalDate.now() }
 
     var selectedExamType by remember { mutableStateOf(2) } // 0: Theo Bác sĩ, 1: Chuyên khoa, 2: BHYT / Tái khám
     var selectedSpecialty by remember { mutableStateOf(0) }
     var selectedDoctorIndex by remember { mutableStateOf(0) }
-    var selectedDate by remember { mutableStateOf(4) }
+    var selectedDate by remember(today) { mutableStateOf(today) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var selectedSlotId by remember { mutableStateOf<String?>(null) }
     var symptoms by remember { mutableStateOf("") }
 
@@ -137,10 +135,11 @@ private fun BookingFlowScreen(
     var submitError by remember { mutableStateOf<String?>(null) }
     var confirmedBooking by remember { mutableStateOf<PatientBookingItem?>(null) }
 
+    val dates = (0..4).map { selectedDate.plusDays(it.toLong()) }
     val currentSpecialty = specialties[selectedSpecialty]
     val doctors = remember(currentSpecialty) { repo.getDoctorsForSpecialty(currentSpecialty) }
     val selectedDoctor = doctors.getOrElse(selectedDoctorIndex) { doctors.first() }
-    val selectedDateIso = dates[selectedDate].second.second
+    val selectedDateIso = selectedDate.toString()
 
     // Tải khung giờ trống từ KAN-19 mỗi khi đổi bác sĩ hoặc ngày
     LaunchedEffect(selectedDoctor.doctorId, selectedDateIso, simulateNetworkError, slotsReloadTick) {
@@ -366,9 +365,20 @@ private fun BookingFlowScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StepSectionHeader(stepNumber = "4", title = "Ngày & giờ khám")
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = Color(0xFF006194), modifier = Modifier.size(16.dp))
-                        Text("Tháng 12, 2026", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF006194))
+                    TextButton(onClick = { showDatePicker = true }) {
+                        Icon(
+                            Icons.Default.CalendarMonth,
+                            contentDescription = "Mở lịch chọn ngày khám",
+                            tint = Color(0xFF006194),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "Tháng ${selectedDate.monthValue}, ${selectedDate.year}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF006194)
+                        )
                     }
                 }
 
@@ -376,12 +386,53 @@ private fun BookingFlowScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    dates.forEachIndexed { idx, pair ->
+                    dates.forEach { date ->
                         DateItem(
-                            day = pair.first,
-                            date = pair.second.first,
-                            selected = selectedDate == idx,
-                            onClick = { selectedDate = idx }
+                            day = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")[date.dayOfWeek.value - 1],
+                            date = date.dayOfMonth.toString(),
+                            selected = selectedDate == date,
+                            onClick = { selectedDate = date }
+                        )
+                    }
+                }
+
+                if (showDatePicker) {
+                    val datePickerState = rememberDatePickerState(
+                        initialSelectedDateMillis = selectedDate.toUtcMillis(),
+                        selectableDates = remember(today) {
+                            object : SelectableDates {
+                                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                                    Instant.ofEpochMilli(utcTimeMillis)
+                                        .atZone(ZoneOffset.UTC)
+                                        .toLocalDate() >= today
+                            }
+                        }
+                    )
+                    DatePickerDialog(
+                        onDismissRequest = { showDatePicker = false },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    datePickerState.selectedDateMillis?.let {
+                                        selectedDate = it.toLocalDateUtc()
+                                    }
+                                    showDatePicker = false
+                                },
+                                enabled = datePickerState.selectedDateMillis != null
+                            ) {
+                                Text("Chọn")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDatePicker = false }) {
+                                Text("Hủy")
+                            }
+                        }
+                    ) {
+                        DatePicker(
+                            state = datePickerState,
+                            title = { Text("Chọn ngày khám") },
+                            showModeToggle = false
                         )
                     }
                 }
@@ -872,6 +923,12 @@ fun DateItem(day: String, date: String, selected: Boolean, onClick: () -> Unit) 
         }
     }
 }
+
+private fun LocalDate.toUtcMillis(): Long =
+    atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+private fun Long.toLocalDateUtc(): LocalDate =
+    Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
 
 @Composable
 fun TimeSlotItem(time: String, status: String, selected: Boolean, available: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
