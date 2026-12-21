@@ -17,6 +17,8 @@
 
 MedCare is an Android healthcare application designed to make everyday clinic workflows easier to understand and use. Patients can manage their appointments and health information, doctors can manage care workflows, and administrators can keep the service organized.
 
+For backend setup and deployment, see [server/README.md](server/README.md).
+
 ## Features
 
 ### For patients
