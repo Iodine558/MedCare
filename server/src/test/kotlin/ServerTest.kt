@@ -19,6 +19,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeTrue
+import java.io.File
+import java.sql.DriverManager
 import kotlin.test.*
 
 class ServerTest {
@@ -132,6 +134,11 @@ class ServerTest {
         val user = System.getenv("MEDCARE_TEST_POSTGRES_USER")
         val password = System.getenv("MEDCARE_TEST_POSTGRES_PASSWORD")
         assumeTrue("A disposable seeded PostgreSQL test database is required", url != null && user != null && password != null)
+        DriverManager.getConnection(url!!, user!!, password!!).use { connection ->
+            File("database/notifications-postgresql.sql").readText().split(';')
+                .filter { it.isNotBlank() }
+                .forEach { sql -> connection.createStatement().use { it.execute(sql) } }
+        }
 
         testApplication {
             environment {
@@ -206,14 +213,58 @@ class ServerTest {
                 setBody("""{"starts_at":"$slotTime","ends_at":"${slotTime.plusMinutes(30)}","capacity":1}""")
             }
             assertEquals(HttpStatusCode.Created, slot.status)
+            val availability = client.get("/doctors/1/availability?date=${slotTime.toLocalDate()}") {
+                header("Authorization", "Bearer $patientToken")
+            }
+            assertEquals(HttpStatusCode.OK, availability.status)
+            assertTrue(Json.parseToJsonElement(availability.bodyAsText()).jsonObject["items"]!!.jsonArray.any {
+                java.time.LocalDateTime.parse(it.jsonObject["starts_at"]!!.jsonPrimitive.content) == slotTime &&
+                    it.jsonObject["remaining"]!!.jsonPrimitive.content == "1"
+            })
             val booking = client.post("/appointments") {
                 header("Authorization", "Bearer $patientToken")
                 contentType(ContentType.Application.Json)
                 setBody("""{"doctor_id":1,"appointment_time":"$slotTime","reason":"Integration test"}""")
             }
             assertEquals(HttpStatusCode.Created, booking.status)
-            val appointmentId = Json.parseToJsonElement(booking.bodyAsText()).jsonObject["data"]!!
-                .jsonObject["id"]!!.jsonPrimitive.content
+            val bookingData = Json.parseToJsonElement(booking.bodyAsText()).jsonObject["data"]!!.jsonObject
+            val appointmentId = bookingData["id"]!!.jsonPrimitive.content
+            val appointmentCode = bookingData["appointment_code"]!!.jsonPrimitive.content
+            val patientNotifications = client.get("/doctor/notifications") {
+                header("Authorization", "Bearer $patientToken")
+            }
+            assertEquals(HttpStatusCode.Forbidden, patientNotifications.status)
+            val doctorNotifications = client.get("/doctor/notifications") {
+                header("Authorization", "Bearer $doctorToken")
+            }
+            assertEquals(HttpStatusCode.OK, doctorNotifications.status)
+            val bookingNotice = Json.parseToJsonElement(doctorNotifications.bodyAsText())
+                .jsonObject["items"]!!.jsonArray
+                .map { it.jsonObject }
+                .first { it["appointment_code"]!!.jsonPrimitive.content == appointmentCode }
+            assertEquals("false", bookingNotice["is_read"]!!.jsonPrimitive.content)
+            val markRead = client.put("/doctor/notifications/read") {
+                header("Authorization", "Bearer $doctorToken")
+                contentType(ContentType.Application.Json)
+                setBody("""{"through_id":${bookingNotice["id"]!!.jsonPrimitive.content}}""")
+            }
+            assertEquals(HttpStatusCode.OK, markRead.status)
+            val refreshedNotifications = client.get("/doctor/notifications") {
+                header("Authorization", "Bearer $doctorToken")
+            }
+            val refreshedBookingNotice = Json.parseToJsonElement(refreshedNotifications.bodyAsText())
+                .jsonObject["items"]!!.jsonArray
+                .map { it.jsonObject }
+                .first { it["id"]!!.jsonPrimitive.content == bookingNotice["id"]!!.jsonPrimitive.content }
+            assertEquals("true", refreshedBookingNotice["is_read"]!!.jsonPrimitive.content)
+            val updatedDoctorAppointments = client.get("/doctors/appointments") {
+                header("Authorization", "Bearer $doctorToken")
+            }
+            assertEquals(HttpStatusCode.OK, updatedDoctorAppointments.status)
+            assertTrue(Json.parseToJsonElement(updatedDoctorAppointments.bodyAsText())
+                .jsonObject["items"]!!.jsonArray.any {
+                    it.jsonObject["appointment"]!!.jsonObject["id"]!!.jsonPrimitive.content == appointmentId
+                })
             val patientAppointments = client.get("/patients/$patientId/appointments") {
                 header("Authorization", "Bearer $patientToken")
             }

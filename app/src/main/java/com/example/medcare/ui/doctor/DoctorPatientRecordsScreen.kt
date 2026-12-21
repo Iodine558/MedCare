@@ -22,6 +22,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
+import com.example.medcare.ui.components.NotificationIconButton
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 import android.content.pm.PackageManager
@@ -46,6 +47,7 @@ import kotlinx.coroutines.withContext
 fun DoctorPatientRecordsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    notificationCount: Int = 0,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null,
     onOpenPatientExam: (Long) -> Unit = {}
@@ -192,9 +194,10 @@ fun DoctorPatientRecordsScreen(
                 ) {
                     Icon(Icons.Default.PersonAdd, contentDescription = "Chọn tài khoản bệnh nhân", tint = Color(0xFF006194))
                 }
-                IconButton(onClick = { onNotificationClick?.invoke() }) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFF006194))
-                }
+                NotificationIconButton(
+                    onClick = { onNotificationClick?.invoke() },
+                    unreadCount = notificationCount
+                )
                 Surface(
                     onClick = onProfileClick,
                     shape = CircleShape,

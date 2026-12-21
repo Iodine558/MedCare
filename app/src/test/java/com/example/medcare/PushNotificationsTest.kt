@@ -1,6 +1,8 @@
 package com.example.medcare
 
 import com.example.medcare.data.consultationResultEventId
+import com.example.medcare.data.doctorBookingEventId
+import com.example.medcare.data.UserRole
 import com.example.medcare.data.Appointment
 import com.example.medcare.data.AppointmentDetails
 import com.example.medcare.data.LabOrderWithResult
@@ -31,6 +33,17 @@ class PushNotificationsTest {
         assertNull(consultationResultEventId(message + ("event_id" to "-1"), 7L))
         assertNull(consultationResultEventId(message + ("event_id" to "invalid"), 7L))
         assertNull(consultationResultEventId(message + ("type" to "other"), 7L))
+    }
+
+    @Test
+    fun doctorBookingRequiresMatchingDoctorAndValidEvent() {
+        val booking = mapOf("type" to "doctor_booking", "account_id" to "7", "event_id" to "123")
+        assertEquals(123L, doctorBookingEventId(booking, 7L, UserRole.DOCTOR))
+        assertNull(doctorBookingEventId(booking, 8L, UserRole.DOCTOR))
+        assertNull(doctorBookingEventId(booking, 7L, UserRole.PATIENT))
+        assertNull(doctorBookingEventId(booking + ("event_id" to "0"), 7L, UserRole.DOCTOR))
+        assertNull(doctorBookingEventId(booking + ("event_id" to "invalid"), 7L, UserRole.DOCTOR))
+        assertNull(doctorBookingEventId(message, 7L, UserRole.DOCTOR))
     }
 
     @Test

@@ -92,6 +92,11 @@ class MedCareApiClient(
         obj.optJSONArray("items") ?: obj.optJSONArray("data") ?: JSONArray()
     }
 
+    suspend fun fetchDoctorNotifications(): JSONArray = withContext(Dispatchers.IO) {
+        requestJson("GET", "/doctor/notifications", null, requireAuth = true, notifyConnectionLost = false)
+            .getJSONArray("items")
+    }
+
     suspend fun postJsonObject(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         requestJson("POST", path, body, requireAuth = true)
     }

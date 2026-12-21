@@ -18,6 +18,8 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -27,7 +29,10 @@ object PushNotifications {
     private const val TOKEN = "token"
     private const val WORK = "register_push_device"
     const val NOTIFICATION_TAG = "consultation_result"
+    const val DOCTOR_NOTIFICATION_TAG = "doctor_booking:"
     private val lock = Any()
+    private val _doctorBookings = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    val doctorBookings = _doctorBookings.asSharedFlow()
 
     fun activate(context: Context, accountId: Long) = synchronized(lock) {
         val previous = activeAccount(context)
@@ -46,7 +51,9 @@ object PushNotifications {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(ACCOUNT).remove(TOKEN).apply()
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.activeNotifications.filter { it.tag == NOTIFICATION_TAG }.forEach {
+        manager.activeNotifications.filter {
+            it.tag == NOTIFICATION_TAG || it.tag?.startsWith(DOCTOR_NOTIFICATION_TAG) == true
+        }.forEach {
             manager.cancel(it.tag, it.id)
         }
     }
@@ -59,6 +66,9 @@ object PushNotifications {
 
     fun displayResult(context: Context, data: Map<String, String>) = synchronized(lock) {
         val accountId = activeAccount(context)
+        val session = AuthSessionManager(context)
+        val account = session.restore()
+        if (session.isDemoSession() || account?.accountId != accountId || account.role != UserRole.PATIENT) return@synchronized
         val eventId = consultationResultEventId(data, accountId) ?: return@synchronized
         try {
             PatientNotificationInbox(MedCareDatabase.getInstance(context))
@@ -67,6 +77,15 @@ object PushNotifications {
             Log.e("MedCarePush", "Could not save result notification", error)
         }
         NotificationHelper.sendConsultationResult(context, eventId)
+    }
+
+    fun displayDoctorBooking(context: Context, data: Map<String, String>) = synchronized(lock) {
+        val session = AuthSessionManager(context)
+        val account = session.restore()
+        if (session.isDemoSession() || account?.accountId != activeAccount(context)) return@synchronized
+        val eventId = doctorBookingEventId(data, account.accountId, account.role) ?: return@synchronized
+        NotificationHelper.sendDoctorBooking(context, eventId)
+        _doctorBookings.tryEmit(account.accountId)
     }
 
     fun scheduleRegistration(context: Context) {
@@ -84,7 +103,7 @@ class PushRegistrationWorker(context: Context, parameters: WorkerParameters) :
         val session = AuthSessionManager(applicationContext)
         val account = session.restore()
         val token = session.getAccessToken()
-        if (account == null || account.role != UserRole.PATIENT || session.isDemoSession() ||
+        if (account == null || account.role !in setOf(UserRole.PATIENT, UserRole.DOCTOR) || session.isDemoSession() ||
             account.accountId != PushNotifications.activeAccount(applicationContext) || token == null
         ) return@withContext Result.failure()
         try {
@@ -113,7 +132,18 @@ class MedCareMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         PushNotifications.displayResult(this, message.data)
+        PushNotifications.displayDoctorBooking(this, message.data)
     }
+}
+
+internal fun doctorBookingEventId(
+    data: Map<String, String>,
+    activeAccount: Long,
+    role: UserRole
+): Long? {
+    if (role != UserRole.DOCTOR || data["type"] != "doctor_booking" || activeAccount <= 0) return null
+    if (data["account_id"]?.toLongOrNull() != activeAccount) return null
+    return data["event_id"]?.toLongOrNull()?.takeIf { it > 0 }
 }
 
 internal fun consultationResultEventId(data: Map<String, String>, activeAccount: Long): Long? {

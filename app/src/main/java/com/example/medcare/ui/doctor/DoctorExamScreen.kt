@@ -128,6 +128,7 @@ fun DoctorExamScreen(
     accountId: Long = -1L,
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
+    notificationCount: Int = 0,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null,
     onNavigateToPrescription: (Long) -> Unit = {},
@@ -160,28 +161,26 @@ fun DoctorExamScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    LaunchedEffect(accountId, queueReloadKey) {
-        queueError = null
-        queueLoading = true
-        try {
-            queueEntries = withContext(Dispatchers.IO) {
-                BookingCheckInRepository(
-                    context,
-                    appointmentRepository = repository
-                ).getClinicQueueForStaff(accountId)
-            }
-        } catch (exception: Exception) {
-            queueError = exception.message ?: "Không thể tải hàng đợi khám."
-        } finally {
-            queueLoading = false
-        }
-    }
-
-    LaunchedEffect(accountId, repository) {
-        if (repository == null || accountId < 0L) return@LaunchedEffect
+    LaunchedEffect(accountId, repository, queueReloadKey) {
         while (isActive) {
+            queueLoading = true
+            try {
+                queueEntries = withContext(Dispatchers.IO) {
+                    BookingCheckInRepository(
+                        context,
+                        appointmentRepository = repository
+                    ).getClinicQueueForStaff(accountId)
+                }
+                queueError = null
+            } catch (exception: kotlinx.coroutines.CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                queueError = exception.message ?: "Không thể tải hàng đợi khám."
+            } finally {
+                queueLoading = false
+            }
+            if (repository == null || accountId < 0L) break
             delay(3_000)
-            queueReloadKey++
         }
     }
 
@@ -256,8 +255,8 @@ fun DoctorExamScreen(
         MedCareTopBar(
             roleSubtitle = "Khám Bệnh",
             roleBadge = "Bác sĩ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo khẩn cấp",
+            notificationCount = notificationCount,
+            notificationContentDescription = "Thông báo",
             onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )

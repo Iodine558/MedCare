@@ -263,6 +263,19 @@ data class AppointmentRequest(
 )
 
 @Serializable
+data class DoctorBookingNotificationDto(
+    val id: Long,
+    @SerialName("patient_name") val patientName: String,
+    @SerialName("appointment_code") val appointmentCode: String,
+    @SerialName("appointment_time") val appointmentTime: String,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("is_read") val isRead: Boolean
+)
+
+@Serializable
+data class DoctorNotificationsReadRequest(@SerialName("through_id") val throughId: Long)
+
+@Serializable
 data class AvailabilityRequest(
     @SerialName("starts_at") val startsAt: String,
     @SerialName("ends_at") val endsAt: String,
@@ -632,7 +645,7 @@ fun Application.configureRouting(
             }
 
             put("/notification-device") {
-                if (!call.requireRole("PATIENT")) return@put
+                if (!call.requireRole("PATIENT", "DOCTOR")) return@put
                 if (!notifications.enabled) {
                     call.respond(HttpStatusCode.ServiceUnavailable, ApiError("Push notifications are not configured"))
                     return@put
@@ -646,13 +659,62 @@ fun Application.configureRouting(
                 call.respond(mapOf("success" to true))
             }
             delete("/notification-device") {
-                if (!call.requireRole("PATIENT")) return@delete
+                if (!call.requireRole("PATIENT", "DOCTOR")) return@delete
                 if (!notifications.enabled) {
                     call.respond(HttpStatusCode.ServiceUnavailable, ApiError("Push notifications are not configured"))
                     return@delete
                 }
                 val request = call.receive<NotificationDeviceRequest>()
                 notifications.unregisterDevice(call.accountId(), request.token)
+                call.respond(mapOf("success" to true))
+            }
+            get("/doctor/notifications") {
+                if (!call.requireRole("DOCTOR")) return@get
+                val items = database.query { connection ->
+                    connection.prepareStatement(
+                        """
+                        SELECT n.id, n.created_at, n.read_at, a.appointment_code, a.appointment_time, p.full_name
+                        FROM dbo.doctor_booking_notifications n
+                        JOIN dbo.appointments a ON a.id = n.appointment_id
+                        JOIN dbo.patients p ON p.id = a.patient_id
+                        WHERE n.account_id = ?
+                        ORDER BY n.id DESC
+                        """.trimIndent()
+                    ).use { statement ->
+                        statement.setLong(1, call.accountId())
+                        statement.executeQuery().use { result ->
+                            buildList {
+                                while (result.next()) add(
+                                    DoctorBookingNotificationDto(
+                                        id = result.getLong("id"),
+                                        patientName = result.getString("full_name"),
+                                        appointmentCode = result.getString("appointment_code"),
+                                        appointmentTime = result.isoDateTime("appointment_time")!!,
+                                        createdAt = result.isoDateTime("created_at")!!,
+                                        isRead = result.getTimestamp("read_at") != null
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                call.respond(mapOf("items" to items))
+            }
+            put("/doctor/notifications/read") {
+                if (!call.requireRole("DOCTOR")) return@put
+                val request = call.receive<DoctorNotificationsReadRequest>()
+                if (request.throughId <= 0) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError("Invalid notification id"))
+                    return@put
+                }
+                database.query { connection ->
+                    connection.prepareStatement(
+                        """
+                        UPDATE dbo.doctor_booking_notifications SET read_at = CURRENT_TIMESTAMP
+                        WHERE account_id = ? AND id <= ? AND read_at IS NULL
+                        """.trimIndent()
+                    ).use { it.setLong(1, call.accountId()); it.setLong(2, request.throughId); it.executeUpdate() }
+                }
                 call.respond(mapOf("success" to true))
             }
             post("/ai/chat") {
@@ -1387,6 +1449,7 @@ fun Application.configureRouting(
                         s.setString(5, "CHO_KHAM")
                         s.setString(6, request.reason ?: "KhÃ¡m theo yÃªu cáº§u")
                     }
+                    notifications.recordDoctorBooking(connection, id, request.doctorId)
                     connection.prepareStatement("SELECT * FROM dbo.appointments WHERE id=?").use { s ->
                         s.setLong(1, id); s.executeQuery().use { r -> r.next(); r.appointment() }
                     }

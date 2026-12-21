@@ -19,20 +19,47 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.medcare.data.AppNotification
+import com.example.medcare.data.AppointmentDetails
 import com.example.medcare.data.MedCareRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DoctorNotificationDialog(
     accountId: Long,
     repository: MedCareRepository?,
+    notifications: List<AppNotification>,
+    loadingNotifications: Boolean,
+    notificationError: String?,
+    markingNotifications: Boolean,
+    pushWarning: String?,
+    onMarkRead: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var notifications by remember(accountId) {
-        mutableStateOf(
-            if (repository != null && accountId > 0L) {
-                repository.getNotificationsForAccount(accountId)
-            } else emptyList()
-        )
+    var appointments by remember(accountId) { mutableStateOf<List<AppointmentDetails>>(emptyList()) }
+    var loading by remember(accountId) { mutableStateOf(true) }
+    var error by remember(accountId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountId, repository) {
+        loading = true
+        error = null
+        try {
+            appointments = withContext(Dispatchers.IO) {
+                if (repository != null && accountId > 0L) {
+                    repository.getAppointmentsForDoctor(accountId)
+                        .filter { it.appointment.status in setOf("CHO_KHAM", "DA_DAT", "DA_XAC_NHAN", "DA_CHECK_IN", "DANG_KHAM") }
+                } else {
+                    emptyList()
+                }
+            }
+        } catch (exception: kotlinx.coroutines.CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            error = exception.message ?: "Không thể tải thông báo và lịch hẹn."
+        } finally {
+            loading = false
+        }
     }
 
     AlertDialog(
@@ -57,49 +84,45 @@ fun DoctorNotificationDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (notifications.isEmpty()) {
-                    // Demo notifications sent from Patient actions
+                pushWarning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (loading || loadingNotifications) Text("Đang tải...")
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                notificationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (!loading && !loadingNotifications && error == null && notificationError == null &&
+                    notifications.isEmpty() && appointments.isEmpty()
+                ) {
+                    Text("Chưa có thông báo hoặc lịch hẹn đang chờ.")
+                }
+                notifications.forEach { notif ->
                     DoctorNotificationItemCard(
-                        title = "Bệnh nhân Nguyễn Minh An vừa đặt lịch khám mới",
-                        message = "Thời gian: 09:00 (Khám định kỳ Hô hấp) • Mã hẹn: APT-DEMO-001 tại Phòng 204",
-                        time = "Vừa xong",
-                        isUnread = true
+                        title = notif.title,
+                        message = notif.message,
+                        time = notif.createdAt.replace("T", " "),
+                        isUnread = !notif.isRead
                     )
+                }
+                if (appointments.isNotEmpty()) {
+                    Text("Lịch hẹn đang chờ", style = MaterialTheme.typography.titleSmall)
+                }
+                appointments.forEach { details ->
                     DoctorNotificationItemCard(
-                        title = "Kết quả CLS X-Quang ngực thẳng mới",
-                        message = "Bệnh nhân Lê Thị Mai (BN-2024-0902) đã hoàn tất kết quả chụp X-Quang ngực.",
-                        time = "15 phút trước",
-                        isUnread = true
-                    )
-                    DoctorNotificationItemCard(
-                        title = "Nhắc nhở lịch trực ca Sáng",
-                        message = "Ca làm việc tại Phòng khám 204 bắt đầu từ 07:30. Dự kiến có 12 bệnh nhân đặt trước.",
-                        time = "1 giờ trước",
+                        title = "Lịch khám: ${details.patientName}",
+                        message = "Mã hẹn: ${details.appointment.code}",
+                        time = details.appointment.time.replace("T", " "),
                         isUnread = false
                     )
-                } else {
-                    notifications.forEach { notif ->
-                        DoctorNotificationItemCard(
-                            title = notif.title,
-                            message = notif.message,
-                            time = notif.createdAt.replace("T", " "),
-                            isUnread = !notif.isRead
-                        )
-                    }
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (repository != null && accountId > 0L) {
-                        repository.markNotificationsAsRead(accountId)
-                    }
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194))
-            ) {
-                Text("Đánh dấu tất cả đã đọc")
+            if (repository != null && notifications.any { !it.isRead }) {
+                Button(
+                    onClick = { notifications.maxOfOrNull { it.id }?.let(onMarkRead) },
+                    enabled = !markingNotifications,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194))
+                ) {
+                    Text(if (markingNotifications) "Đang lưu..." else "Đánh dấu thông báo đã đọc")
+                }
             }
         },
         dismissButton = {

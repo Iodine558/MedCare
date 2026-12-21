@@ -94,6 +94,9 @@ class BookingCheckInRepository(
     }
 
     fun canViewPatientRecord(requestingAccountId: Long, targetPatientId: Long): Boolean {
+        if (appointmentRepository?.isRemoteApiEnabled == true) {
+            return appointmentRepository.getPatientForRequest(requestingAccountId, targetPatientId) != null
+        }
         val db = database.readableDatabase
         db.rawQuery(
             """
@@ -119,6 +122,20 @@ class BookingCheckInRepository(
     }
 
     fun getDoctorsForSpecialty(specialty: String): List<DoctorBookingOption> {
+        if (appointmentRepository?.isRemoteApiEnabled == true) {
+            return appointmentRepository.getDoctorsList().map { doctor ->
+                DoctorBookingOption(
+                    doctorId = doctor.id,
+                    fullName = doctor.fullName,
+                    specialty = doctor.specialty ?: specialty,
+                    experienceText = "",
+                    ratingText = "",
+                    badge = "",
+                    supportsBhyt = true,
+                    baseFeeMinor = 150_000
+                )
+            }
+        }
         val db = database.readableDatabase
         val dbDoctors = mutableListOf<DoctorBookingOption>()
         db.rawQuery(
@@ -184,6 +201,20 @@ class BookingCheckInRepository(
                 message = "Không thể kết nối máy chủ lấy khung giờ trống (KAN-19). Vui lòng thử lại.",
                 isNetworkError = true
             )
+        }
+
+        if (appointmentRepository?.isRemoteApiEnabled == true) {
+            return try {
+                BookingActionResult.Success(
+                    appointmentRepository.getAvailableBookingSlots(doctorId, dateIso),
+                    "Đã cập nhật khung giờ trống"
+                )
+            } catch (exception: ApiException) {
+                BookingActionResult.Error(
+                    exception.message ?: "Không thể tải khung giờ trống.",
+                    exception is ApiException.OfflineException
+                )
+            }
         }
 
         val remoteSlots = tryFetchSlotsFromApi(doctorId, dateIso)
@@ -276,7 +307,8 @@ class BookingCheckInRepository(
         dateIso: String,
         slot: BookingSlot,
         symptoms: String,
-        simulateNetworkError: Boolean = false
+        simulateNetworkError: Boolean = false,
+        selectedDoctorName: String? = null
     ): BookingActionResult<PatientBookingItem> {
         if (requestingAccountId != null && !canViewPatientRecord(requestingAccountId, patientId)) {
             return BookingActionResult.Error("Không có quyền đặt lịch trên hồ sơ bệnh nhân này.")
@@ -303,7 +335,7 @@ class BookingCheckInRepository(
         val db = database.writableDatabase
 
         // Kiểm tra chống đặt trùng khung giờ / lượt khám cho cùng bệnh nhân
-        db.rawQuery(
+        if (appointmentRepository?.isRemoteApiEnabled != true) db.rawQuery(
             """
             SELECT appointment_code
             FROM appointments
@@ -337,7 +369,7 @@ class BookingCheckInRepository(
                 )
             } ?: return BookingActionResult.Error("Không thể lưu lịch khám. Vui lòng thử lại.")
 
-            val doctorName = getDoctorsForSpecialty(specialty)
+            val doctorName = selectedDoctorName ?: getDoctorsForSpecialty(specialty)
                 .firstOrNull { it.doctorId == doctorId }?.fullName
                 ?: "BS. CKI Nguyễn Văn Quang"
             return BookingActionResult.Success(
@@ -654,7 +686,7 @@ class BookingCheckInRepository(
      * KAN-17: Lấy danh sách hàng đợi check-in dành cho Bác sĩ / Nhân viên y tế.
      */
     fun getClinicQueueForStaff(requestingAccountId: Long? = null): List<QueueEntry> {
-        if (requestingAccountId == null || !hasStaffAccess(requestingAccountId)) return emptyList()
+        if (requestingAccountId == null) return emptyList()
         if (appointmentRepository?.isRemoteApiEnabled == true) {
             return appointmentRepository.getAppointmentsForDoctor(requestingAccountId)
                 .asSequence()
@@ -689,6 +721,7 @@ class BookingCheckInRepository(
                 }
                 .toList()
         }
+        if (!hasStaffAccess(requestingAccountId)) return emptyList()
         return getClinicQueueForStaff(requestingAccountId, null, null, null)
     }
 
@@ -704,6 +737,19 @@ class BookingCheckInRepository(
             "a.status IN ('DA_XAC_NHAN', 'CHO_KHAM', 'DA_CHECK_IN', 'DANG_KHAM')"
         )
         val args = mutableListOf<String>()
+        val doctorId = database.readableDatabase.rawQuery(
+            "SELECT id FROM doctors WHERE account_id = ?",
+            arrayOf(requestingAccountId.toString())
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+        val isDoctor = database.readableDatabase.rawQuery(
+            "SELECT 1 FROM accounts a JOIN roles r ON r.id = a.role_id WHERE a.id = ? AND r.code = 'DOCTOR'",
+            arrayOf(requestingAccountId.toString())
+        ).use { it.moveToFirst() }
+        if (isDoctor && doctorId == null) return emptyList()
+        if (doctorId != null) {
+            clauses.add("a.doctor_id = ?")
+            args.add(doctorId.toString())
+        }
         dateIso?.takeIf { it.isNotBlank() }?.let {
             clauses.add("a.appointment_time LIKE ?")
             args.add("$it%")
@@ -771,7 +817,7 @@ class BookingCheckInRepository(
         appointmentId: Long,
         nextStatus: String
     ): BookingActionResult<Unit> {
-        if (!hasStaffAccess(requestingAccountId)) {
+        if (appointmentRepository?.isRemoteApiEnabled != true && !hasStaffAccess(requestingAccountId)) {
             return BookingActionResult.Error("Không có quyền cập nhật hàng đợi.")
         }
         if (nextStatus !in setOf("DA_CHECK_IN", "DANG_KHAM", "HOAN_THANH", "DA_HUY")) {

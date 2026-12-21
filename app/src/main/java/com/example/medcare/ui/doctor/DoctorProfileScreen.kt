@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 fun DoctorProfileScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    notificationCount: Int = 0,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null,
     onLogout: () -> Unit = {}
@@ -90,8 +91,8 @@ fun DoctorProfileScreen(
     ) {
         MedCareTopBar(
             roleSubtitle = "BÁC SĨ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo ca trực",
+            notificationCount = notificationCount,
+            notificationContentDescription = "Thông báo",
             onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
