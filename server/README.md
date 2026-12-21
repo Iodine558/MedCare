@@ -62,6 +62,8 @@ The `MedCareServer` service deploys from `main` using `server/` as its Docker
 root. Automatic deploys require the Render GitHub app to have access to this
 repository and the service to use connected Git credentials. Its build filter
 includes all repository paths so changes outside `server/` can trigger deploys.
+If a push does not deploy, check the service's Events page and verify its Git
+credentials and the Render GitHub app's repository access.
 
 For PostgreSQL integration tests, seed a disposable PostgreSQL database with
 the script and apply `database/availability-postgresql.sql`, then set `MEDCARE_TEST_POSTGRES_URL`, `MEDCARE_TEST_POSTGRES_USER`, and
