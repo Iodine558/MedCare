@@ -56,6 +56,13 @@ Configure the backend using environment variables:
 Never put credentials in the repository or use real patient data for the demo.
 The host's free tier may sleep and delay requests.
 
+## Render deployment
+
+The `MedCareServer` service deploys from `main` using `server/` as its Docker
+root. Automatic deploys require the Render GitHub app to have access to this
+repository and the service to use connected Git credentials. Its build filter
+includes all repository paths so changes outside `server/` can trigger deploys.
+
 For PostgreSQL integration tests, seed a disposable PostgreSQL database with
 the script and apply `database/availability-postgresql.sql`, then set `MEDCARE_TEST_POSTGRES_URL`, `MEDCARE_TEST_POSTGRES_USER`, and
 `MEDCARE_TEST_POSTGRES_PASSWORD`, and run `./gradlew test`. These tests create
