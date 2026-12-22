@@ -1260,7 +1260,8 @@ fun Application.configureRouting(
                                 if (rows.next()) rows.getLong("id") else null
                             }
                         }
-                        val now = java.time.OffsetDateTime.now().toString()
+                        val nowTime = Timestamp.valueOf(LocalDateTime.now())
+                        val now = nowTime.toInstant().atZone(ZoneId.systemDefault()).toOffsetDateTime().toString()
                         val resultCode: String
                         val resultId: Long
                         if (existing == null) {
@@ -1280,7 +1281,7 @@ fun Application.configureRouting(
                                 statement.setString(6, request.unit?.trim()?.ifEmpty { null })
                                 statement.setString(7, request.referenceRange?.trim()?.ifEmpty { null })
                                 statement.setString(8, request.status)
-                                statement.setString(9, now)
+                                statement.setTimestamp(9, nowTime)
                             }
                         } else {
                             resultId = existing
@@ -1295,7 +1296,7 @@ fun Application.configureRouting(
                                 statement.setString(2, request.unit?.trim()?.ifEmpty { null })
                                 statement.setString(3, request.referenceRange?.trim()?.ifEmpty { null })
                                 statement.setString(4, request.status)
-                                statement.setString(5, now)
+                                statement.setTimestamp(5, nowTime)
                                 statement.setLong(6, existing)
                                 statement.executeUpdate()
                             }
