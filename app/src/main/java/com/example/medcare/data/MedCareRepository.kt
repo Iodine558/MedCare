@@ -529,7 +529,6 @@ class MedCareRepository(
         if (useRemoteApi) {
             return try {
                 val body = JSONObject().apply {
-                    put("patient_id", patientId)
                     put("result_value", cleanValue)
                     put("unit", unit?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
                     put("reference_range", referenceRange?.trim()?.ifEmpty { null } ?: JSONObject.NULL)

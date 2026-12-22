@@ -344,6 +344,7 @@ data class OrderRequest(
 @Serializable
 data class LabResultRequest(
     @SerialName("result_value") val value: String,
+    @SerialName("patient_id") val patientId: Long? = null,
     val unit: String? = null,
     @SerialName("reference_range") val referenceRange: String? = null,
     val status: String = "DA_KET_THUC"
