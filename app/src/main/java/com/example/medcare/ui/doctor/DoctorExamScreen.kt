@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,11 +62,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.Allergy
+import com.example.medcare.data.AllergyOperationResult
+import com.example.medcare.data.AllergyStatus
+import com.example.medcare.data.PatientAllergy
 import com.example.medcare.data.BookingActionResult
 import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.Encounter
 import com.example.medcare.data.EncounterType
 import com.example.medcare.data.LabOrderWithResult
+import com.example.medcare.data.LabResultOperationResult
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
 import com.example.medcare.data.QueueEntry
@@ -92,7 +97,7 @@ import kotlinx.coroutines.withContext
 
 data class DoctorExamData(
     val patient: Patient,
-    val allergies: List<Allergy>,
+    val allergies: List<PatientAllergy>,
     val encounters: List<Encounter>,
     val orders: List<LabOrderWithResult>,
     val prescriptions: List<Prescription>
@@ -157,6 +162,24 @@ fun DoctorExamScreen(
     var queueLoading by remember(accountId) { mutableStateOf(false) }
     var selectedQueueFilter by remember(accountId) { mutableIntStateOf(0) }
     var activeAppointmentId by remember(accountId) { mutableStateOf<Long?>(null) }
+    var reviewAllergy by remember(accountId) { mutableStateOf<PatientAllergy?>(null) }
+    var reviewReaction by remember(accountId) { mutableStateOf("") }
+    var reviewSeverity by remember(accountId) { mutableStateOf("Nang") }
+    var reviewError by remember(accountId) { mutableStateOf<String?>(null) }
+    var isConfirmingAllergy by remember(accountId) { mutableStateOf(false) }
+    var showLabOrderDialog by remember(accountId, selectedPatientId) { mutableStateOf(false) }
+    var selectedLabTests by remember(accountId, selectedPatientId) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var labOtherInput by remember(accountId, selectedPatientId) { mutableStateOf("") }
+    var labOrderError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
+    var labOrderSaving by remember(accountId, selectedPatientId) { mutableStateOf(false) }
+    var labResultOrder by remember(accountId, selectedPatientId) { mutableStateOf<LabOrderWithResult?>(null) }
+    var labResultValue by remember(accountId, selectedPatientId) { mutableStateOf("") }
+    var labResultUnit by remember(accountId, selectedPatientId) { mutableStateOf("") }
+    var labResultReference by remember(accountId, selectedPatientId) { mutableStateOf("") }
+    var labResultError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
+    var labResultSaving by remember(accountId, selectedPatientId) { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -205,7 +228,16 @@ fun DoctorExamScreen(
                         phone = "0900000001",
                         address = null
                     ),
-                    allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
+                    allergies = listOf(
+                        PatientAllergy(
+                            id = 1L,
+                            patientId = 1L,
+                            substance = "Penicillin",
+                            reaction = "Phát ban",
+                            severity = "Cao",
+                            status = AllergyStatus.DA_XAC_NHAN_DI_UNG
+                        )
+                    ),
                     encounters = listOf(Encounter(1L, "ENC-DEMO-001", 1L, 1L, 1L, "2026-12-08T09:15:00", "Theo dõi sức khỏe", "Bệnh nhân mẫu")),
                     orders = emptyList(),
                     prescriptions = emptyList()
@@ -226,7 +258,7 @@ fun DoctorExamScreen(
                     UiState.Success(
                         DoctorExamData(
                             patient = patient,
-                            allergies = repository.getAllergiesForPatient(patient.id, accountId),
+                            allergies = repository.getPatientAllergies(patient.id, accountId),
                             encounters = repository.getEncountersForPatient(patient.id, accountId),
                             orders = repository.getLabOrdersWithResultsForPatient(patient.id, accountId),
                             prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
@@ -329,14 +361,56 @@ fun DoctorExamScreen(
                     it.appointmentId == activeAppointmentId && it.status != "COMPLETED"
                 } ?: data.encounters.firstOrNull { it.status == "DRAFT" }
 
-                if (data.allergies.isNotEmpty()) {
+                val confirmedAllergies = data.allergies.filter {
+                    it.id != 0L && it.status == AllergyStatus.DA_XAC_NHAN_DI_UNG
+                }
+                val pendingAllergies = data.allergies.filter {
+                    it.id != 0L && it.status == AllergyStatus.CHUA_RO_TIEN_SU
+                }
+
+                if (confirmedAllergies.isNotEmpty()) {
                     MedCareAlertBanner(
                         icon = Icons.Default.Warning,
                         title = "CẢNH BÁO DỊ ỨNG ĐÃ GHI NHẬN",
-                        message = data.allergies.joinToString("; ") {
+                        message = confirmedAllergies.joinToString("; ") {
                             "${it.substance} — ${it.reaction ?: "Dị ứng"} (${it.severity})"
                         }
                     )
+                }
+
+                pendingAllergies.forEach { allergy ->
+                    MedCareCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "KHAI BÁO DỊ ỨNG CHỜ XÁC NHẬN",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "${allergy.substance}${allergy.reaction?.let { " — $it" } ?: ""}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Nguồn: ${allergy.source ?: "Bệnh nhân khai báo"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MedCareTonalButton(
+                                text = "Xác nhận dị ứng",
+                                onClick = {
+                                    reviewAllergy = allergy
+                                    reviewReaction = allergy.reaction.orEmpty()
+                                    reviewSeverity = "Nang"
+                                    reviewError = null
+                                }
+                            )
+                        }
+                    }
                 }
 
                 // Patient Master Card
@@ -562,6 +636,303 @@ fun DoctorExamScreen(
                     )
                 }
 
+                if (showLabOrderDialog) {
+                    val labOptions = listOf(
+                        "XET_NGHIEM" to "Công thức máu (CBC)",
+                        "XET_NGHIEM" to "Sinh hóa máu",
+                        "XET_NGHIEM" to "CRP",
+                        "XET_NGHIEM" to "Glucose",
+                        "XET_NGHIEM" to "GPO-GOT",
+                        "XET_NGHIEM" to "Canxi",
+                        "CHAN_DOAN_HINH_ANH" to "Siêu âm",
+                        "CHAN_DOAN_HINH_ANH" to "X-quang",
+                        "CHAN_DOAN_HINH_ANH" to "ECG"
+                    )
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!labOrderSaving) showLabOrderDialog = false
+                        },
+                        title = { Text("Chỉ định cận lâm sàng") },
+                        text = {
+                            Column(
+                                modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Xét nghiệm", fontWeight = FontWeight.Bold)
+                                labOptions.filter { it.first == "XET_NGHIEM" }.forEach { (_, label) ->
+                                    val key = "XET_NGHIEM:$label"
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = key in selectedLabTests,
+                                            onCheckedChange = { checked ->
+                                                selectedLabTests = if (checked) {
+                                                    selectedLabTests + key
+                                                } else {
+                                                    selectedLabTests - key
+                                                }
+                                            }
+                                        )
+                                        Text(label)
+                                    }
+                                }
+                                Text("Chẩn đoán hình ảnh", fontWeight = FontWeight.Bold)
+                                labOptions.filter { it.first == "CHAN_DOAN_HINH_ANH" }.forEach { (_, label) ->
+                                    val key = "CHAN_DOAN_HINH_ANH:$label"
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = key in selectedLabTests,
+                                            onCheckedChange = { checked ->
+                                                selectedLabTests = if (checked) {
+                                                    selectedLabTests + key
+                                                } else {
+                                                    selectedLabTests - key
+                                                }
+                                            }
+                                        )
+                                        Text(label)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = labOtherInput,
+                                    onValueChange = { labOtherInput = it },
+                                    label = { Text("Khác") },
+                                    placeholder = { Text("Ghi rõ chỉ định khác") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                labOrderError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !labOrderSaving &&
+                                    (selectedLabTests.isNotEmpty() || labOtherInput.isNotBlank()),
+                                onClick = {
+                                    scope.launch {
+                                        labOrderSaving = true
+                                        labOrderError = null
+                                        val resultCount = withContext(Dispatchers.IO) {
+                                            var encounterId = encounterToUpdate?.id
+                                                ?: latestVitalsEncounter?.id
+                                                ?: data.encounters.firstOrNull()?.id
+                                            if (encounterId == null) {
+                                                encounterId = repository?.addEncounterNote(
+                                                    requestingAccountId = accountId,
+                                                    patientId = data.patient.id,
+                                                    diagnosis = "Đang khám",
+                                                    notes = "",
+                                                    symptoms = "",
+                                                    encounterType = EncounterType.OUTPATIENT,
+                                                    status = "DRAFT"
+                                                )?.id
+                                            }
+                                            if (encounterId == null) return@withContext 0
+
+                                            var created = 0
+                                            selectedLabTests.forEach { key ->
+                                                val parts = key.split(':', limit = 2)
+                                                val orderType = parts.firstOrNull().orEmpty()
+                                                val description = parts.getOrNull(1).orEmpty()
+                                                val id = repository?.createLabOrder(
+                                                    requestingAccountId = accountId,
+                                                    patientId = data.patient.id,
+                                                    encounterId = encounterId,
+                                                    orderType = orderType,
+                                                    description = description
+                                                )
+                                                if (id != null) created++
+                                            }
+                                            labOtherInput.trim().takeIf { it.isNotEmpty() }?.let { other ->
+                                                val id = repository?.createLabOrder(
+                                                    requestingAccountId = accountId,
+                                                    patientId = data.patient.id,
+                                                    encounterId = encounterId,
+                                                    orderType = "KHAC",
+                                                    description = other
+                                                )
+                                                if (id != null) created++
+                                            }
+                                            created
+                                        }
+                                        labOrderSaving = false
+                                        if (resultCount > 0) {
+                                            showLabOrderDialog = false
+                                            reloadKey++
+                                        } else {
+                                            labOrderError = "Không thể lưu chỉ định CLS."
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(if (labOrderSaving) "Đang lưu..." else "Lưu chỉ định")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !labOrderSaving,
+                                onClick = { showLabOrderDialog = false }
+                            ) { Text("Hủy") }
+                        }
+                    )
+                }
+
+                labResultOrder?.let { order ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!labResultSaving) labResultOrder = null
+                        },
+                        title = { Text(if (order.result == null) "Nhập kết quả CLS" else "Cập nhật kết quả CLS") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(order.description, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(
+                                    value = labResultValue,
+                                    onValueChange = { labResultValue = it },
+                                    label = { Text("Kết quả *") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = labResultUnit,
+                                    onValueChange = { labResultUnit = it },
+                                    label = { Text("Đơn vị") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = labResultReference,
+                                    onValueChange = { labResultReference = it },
+                                    label = { Text("Khoảng tham chiếu") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                labResultError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !labResultSaving && labResultValue.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        labResultSaving = true
+                                        labResultError = null
+                                        val saveResult = try {
+                                            withContext(Dispatchers.IO) {
+                                                repository?.saveLabResult(
+                                                    requestingAccountId = accountId,
+                                                    patientId = data.patient.id,
+                                                    orderId = order.orderId,
+                                                    value = labResultValue,
+                                                    unit = labResultUnit,
+                                                    referenceRange = labResultReference
+                                                )
+                                            }
+                                        } catch (exception: Exception) {
+                                            LabResultOperationResult.Error(
+                                                exception.message ?: "Không thể lưu kết quả CLS"
+                                            )
+                                        }
+                                        labResultSaving = false
+                                        when (saveResult) {
+                                            is LabResultOperationResult.Success -> {
+                                                labResultOrder = null
+                                                reloadKey++
+                                            }
+                                            is LabResultOperationResult.Error -> {
+                                                labResultError = saveResult.message
+                                            }
+                                            null -> {
+                                                labResultError = "Kho dữ liệu chưa sẵn sàng."
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(if (labResultSaving) "Đang lưu..." else "Lưu kết quả")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !labResultSaving,
+                                onClick = { labResultOrder = null }
+                            ) { Text("Hủy") }
+                        }
+                    )
+                }
+
+                reviewAllergy?.let { allergy ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!isConfirmingAllergy) reviewAllergy = null
+                        },
+                        title = { Text("Xác nhận dị ứng") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Tác nhân: ${allergy.substance}")
+                                OutlinedTextField(
+                                    value = reviewReaction,
+                                    onValueChange = { reviewReaction = it },
+                                    label = { Text("Biểu hiện") },
+                                    enabled = !isConfirmingAllergy,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = reviewSeverity,
+                                    onValueChange = { reviewSeverity = it },
+                                    label = { Text("Mức độ") },
+                                    placeholder = { Text("Nhẹ / Trung bình / Cao") },
+                                    enabled = !isConfirmingAllergy,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                reviewError?.let {
+                                    Text(
+                                        text = it,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !isConfirmingAllergy && repository != null,
+                                onClick = {
+                                    scope.launch {
+                                        isConfirmingAllergy = true
+                                        reviewError = null
+                                        val result = withContext(Dispatchers.IO) {
+                                            repository!!.confirmPatientAllergy(
+                                                requestingAccountId = accountId,
+                                                allergyId = allergy.id,
+                                                reaction = reviewReaction,
+                                                severity = reviewSeverity.ifBlank { "Chưa xác định" }
+                                            )
+                                        }
+                                        isConfirmingAllergy = false
+                                        when (result) {
+                                            is AllergyOperationResult.Success -> {
+                                                reviewAllergy = null
+                                                reloadKey++
+                                            }
+                                            is AllergyOperationResult.Error -> reviewError = result.message
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(if (isConfirmingAllergy) "Đang xác nhận..." else "Xác nhận")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !isConfirmingAllergy,
+                                onClick = { reviewAllergy = null }
+                            ) {
+                                Text("Hủy")
+                            }
+                        }
+                    )
+                }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -642,6 +1013,17 @@ fun DoctorExamScreen(
                     }
                     1 -> {
                         MedCareSectionHeader(title = "Chỉ định & Kết quả CLS")
+                        MedCarePrimaryButton(
+                            text = "Thêm chỉ định cận lâm sàng",
+                            icon = Icons.Default.MedicalServices,
+                            onClick = {
+                                selectedLabTests = emptySet()
+                                labOtherInput = ""
+                                labOrderError = null
+                                showLabOrderDialog = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         if (data.orders.isEmpty()) {
                             MedCareEmptyState(
                                 title = "Chưa có chỉ định CLS",
@@ -667,6 +1049,23 @@ fun DoctorExamScreen(
                                             text = "Kết quả: ${ord.result?.value ?: "Đang chờ"} ${ord.result?.unit ?: ""}".trim(),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary
+                                        )
+                                        ord.result?.referenceRange?.takeIf { it.isNotBlank() }?.let { range ->
+                                            Text(
+                                                text = "Khoảng tham chiếu: $range",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        MedCareTonalButton(
+                                            text = if (ord.result == null) "Nhập kết quả" else "Cập nhật kết quả",
+                                            icon = Icons.Default.EditNote,
+                                            onClick = {
+                                                labResultOrder = ord
+                                                labResultValue = ord.result?.value.orEmpty()
+                                                labResultUnit = ord.result?.unit.orEmpty()
+                                                labResultReference = ord.result?.referenceRange.orEmpty()
+                                                labResultError = null
+                                            }
                                         )
                                     }
                                 }

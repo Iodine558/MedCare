@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 fun DoctorPatientRecordsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    recordsRefreshKey: Int = 0,
     notificationCount: Int = 0,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null,
@@ -84,7 +85,7 @@ fun DoctorPatientRecordsScreen(
         }
     }
 
-    val dbPatients = remember(searchQuery, refreshTrigger, repository) {
+    val dbPatients = remember(searchQuery, refreshTrigger, recordsRefreshKey, repository) {
         repository?.searchPatients(searchQuery, requestingAccountId) ?: emptyList()
     }
     val selectedEncounterType = EncounterType.entries.getOrNull(selectedFilter - 1)
@@ -92,6 +93,7 @@ fun DoctorPatientRecordsScreen(
         dbPatients,
         searchQuery,
         refreshTrigger,
+        recordsRefreshKey,
         selectedEncounterType,
         repository
     ) {
@@ -436,7 +438,7 @@ fun DoctorPatientRecordsScreen(
                             statusBg = Color(0xFFEAEDFF),
                             cccd = patient.identityCard?.let { "CCCD: $it" },
                             extraNote = patient.phone?.let { "SĐT: $it" } ?: patient.address?.let { "Đ/c: $it" },
-                            actionLabel = "Xem EMR",
+                            actionLabel = "Xem hồ sơ bệnh án",
                             onActionClick = { onOpenPatientExam(patient.id) },
                             onEditClick = { patientToEdit = patient },
                             onDeleteClick = { patientToDelete = patient }
@@ -465,7 +467,7 @@ fun DoctorPatientRecordsScreen(
                     allergy = "DỊ ỨNG: Penicillin, Thuốc kháng viêm NSAIDs",
                     bhyt = "BHYT: GD4791029381xxx (Đúng tuyến 100%)",
                     extraNote = "Đã nạp viện phí",
-                    actionLabel = "Xem EMR"
+                    actionLabel = "Xem hồ sơ bệnh án"
                 )
 
                 DoctorPatientCard(

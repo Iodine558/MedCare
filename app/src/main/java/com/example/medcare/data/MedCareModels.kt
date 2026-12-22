@@ -225,6 +225,11 @@ data class LabOrderWithResult(
     val result: LabResult?
 )
 
+sealed interface LabResultOperationResult {
+    data class Success(val result: LabResult) : LabResultOperationResult
+    data class Error(val message: String) : LabResultOperationResult
+}
+
 data class Charge(
     val id: Long,
     val code: String,

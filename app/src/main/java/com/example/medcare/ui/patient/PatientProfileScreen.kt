@@ -54,7 +54,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.medcare.data.Charge
+import com.example.medcare.data.AllergyOperationResult
+import com.example.medcare.data.PatientAllergy
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
 import com.example.medcare.data.PatientOperationResult
@@ -74,7 +79,8 @@ import kotlinx.coroutines.withContext
 
 data class PatientProfileData(
     val patient: Patient,
-    val charges: List<Charge>
+    val charges: List<Charge>,
+    val allergies: List<PatientAllergy>
 )
 
 private data class PatientProfileEditData(
@@ -148,7 +154,17 @@ fun PatientProfileScreen(
     var infoDialogBody by remember(accountId) { mutableStateOf<String?>(null) }
     var editingProfile by remember(accountId) { mutableStateOf<PatientProfileEditData?>(null) }
     var isSavingProfile by remember(accountId) { mutableStateOf(false) }
+    var showAllergyDeclarationDialog by remember(accountId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(accountId, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (repository != null && accountId >= 0L) {
+                reloadKey++
+            }
+        }
+    }
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
@@ -164,7 +180,8 @@ fun PatientProfileScreen(
                         phone = "0900000001",
                         address = "123 Hư cấu, Quận 1"
                     ),
-                    charges = emptyList()
+                    charges = emptyList(),
+                    allergies = emptyList()
                 )
             )
             return@LaunchedEffect
@@ -180,7 +197,8 @@ fun PatientProfileScreen(
                     )
                 } else {
                     val charges = repository.getChargesForPatient(patient.id, accountId)
-                    UiState.Success(PatientProfileData(patient, charges))
+                    val allergies = repository.getPatientAllergies(patient.id, accountId)
+                    UiState.Success(PatientProfileData(patient, charges, allergies))
                 }
             }.getOrElse {
                 UiState.Error(
@@ -371,6 +389,16 @@ fun PatientProfileScreen(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             MedCareMenuRow(
+                                icon = Icons.Default.HealthAndSafety,
+                                title = "Khai báo dị ứng",
+                                subtitle = data.allergies
+                                    .filter { it.id != 0L }
+                                    .joinToString(" • ") { it.substance }
+                                    .ifEmpty { "Gửi khai báo cho bác sĩ xác nhận" },
+                                onClick = { showAllergyDeclarationDialog = true }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MedCareMenuRow(
                                 icon = Icons.Default.FamilyRestroom,
                                 title = "Hồ sơ người thân",
                                 subtitle = "Thêm và quản lý người thân (KAN-24)",
@@ -483,6 +511,91 @@ fun PatientProfileScreen(
             onLogout()
         }
     )
+
+    if (showAllergyDeclarationDialog) {
+        var substance by remember(accountId) { mutableStateOf("") }
+        var reaction by remember(accountId) { mutableStateOf("") }
+        var allergyError by remember(accountId) { mutableStateOf<String?>(null) }
+        var isSubmittingAllergy by remember(accountId) { mutableStateOf(false) }
+
+        val currentPatientId = (uiState as? UiState.Success)?.data?.patient?.id
+
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSubmittingAllergy) showAllergyDeclarationDialog = false
+            },
+            title = { Text("Khai báo dị ứng") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Khai báo chỉ được gửi đến bác sĩ; chưa tự động kích hoạt cảnh báo cho đến khi bác sĩ xác nhận.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = substance,
+                        onValueChange = { substance = it },
+                        label = { Text("Tác nhân dị ứng *") },
+                        placeholder = { Text("Ví dụ: Penicillin") },
+                        singleLine = true,
+                        enabled = !isSubmittingAllergy,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reaction,
+                        onValueChange = { reaction = it },
+                        label = { Text("Biểu hiện đã gặp") },
+                        placeholder = { Text("Ví dụ: phát ban, nổi mề đay") },
+                        enabled = !isSubmittingAllergy,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    allergyError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSubmittingAllergy && repository != null && currentPatientId != null,
+                    onClick = {
+                        val patientId = currentPatientId ?: return@TextButton
+                        scope.launch {
+                            isSubmittingAllergy = true
+                            allergyError = null
+                            val result = withContext(Dispatchers.IO) {
+                                repository!!.submitPatientAllergyDeclaration(
+                                    requestingAccountId = accountId,
+                                    patientId = patientId,
+                                    substance = substance,
+                                    reaction = reaction
+                                )
+                            }
+                            isSubmittingAllergy = false
+                            when (result) {
+                                is AllergyOperationResult.Success -> {
+                                    showAllergyDeclarationDialog = false
+                                    reloadKey++
+                                    infoDialogTitle = "Đã gửi khai báo"
+                                    infoDialogBody = "Khai báo dị ứng đã được gửi cho bác sĩ. Bác sĩ sẽ kiểm tra và xác nhận trước khi kích hoạt cảnh báo."
+                                }
+                                is AllergyOperationResult.Error -> allergyError = result.message
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isSubmittingAllergy) "Đang gửi..." else "Gửi khai báo")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmittingAllergy,
+                    onClick = { showAllergyDeclarationDialog = false }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
 
     if (infoDialogTitle != null && infoDialogBody != null) {
         AlertDialog(

@@ -102,6 +102,7 @@ fun DoctorApp(
     var examReturnDestination by remember(account.accountId) {
         mutableStateOf(DoctorDestination.RECORDS)
     }
+    var recordsRefreshKey by remember(account.accountId) { mutableIntStateOf(0) }
 
     BackHandler(
         enabled = selectedDestination != DoctorDestination.RECORDS ||
@@ -109,6 +110,9 @@ fun DoctorApp(
     ) {
         if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
             selectedDestination = DoctorDestination.EXAM
+        } else if (selectedDestination == DoctorDestination.EMR) {
+            recordsRefreshKey++
+            selectedDestination = examReturnDestination
         } else if (selectedDestination == DoctorDestination.EXAM && selectedPatientId != null) {
             selectedPatientId = null
             if (examReturnDestination != DoctorDestination.EXAM) {
@@ -139,12 +143,15 @@ fun DoctorApp(
 
     MedCareRoleScaffold(
         destinations = DoctorDestination.entries.filterNot {
-            it == DoctorDestination.PRESCRIPTIONS
+            it == DoctorDestination.PRESCRIPTIONS || it == DoctorDestination.EMR
         },
         selectedDestination = selectedNavigationDestination,
         onSelectDestination = {
             selectedDestination = it
             selectedPatientId = null
+            if (it == DoctorDestination.RECORDS) {
+                recordsRefreshKey++
+            }
         },
         isOnline = isOnline,
         onRetryConnection = onRetryConnection
@@ -159,11 +166,27 @@ fun DoctorApp(
             DoctorDestination.RECORDS -> DoctorPatientRecordsScreen(
                 accountId = account.accountId,
                 repository = repository,
+                recordsRefreshKey = recordsRefreshKey,
                 notificationCount = notificationCount,
                 onProfileClick = navigateToProfile,
                 onNotificationClick = openNotificationDialog,
                 onOpenPatientExam = { patientId ->
                     examReturnDestination = DoctorDestination.RECORDS
+                    selectedPatientId = patientId
+                    selectedDestination = DoctorDestination.EMR
+                }
+            )
+            DoctorDestination.EMR -> DoctorEmrScreen(
+                accountId = account.accountId,
+                selectedPatientId = selectedPatientId,
+                repository = repository,
+                onBack = {
+                    recordsRefreshKey++
+                    selectedPatientId = null
+                    selectedDestination = examReturnDestination
+                },
+                onOpenExam = { patientId ->
+                    examReturnDestination = DoctorDestination.EMR
                     selectedPatientId = patientId
                     selectedDestination = DoctorDestination.EXAM
                 }

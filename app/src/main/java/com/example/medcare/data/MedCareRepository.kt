@@ -509,6 +509,146 @@ class MedCareRepository(
         return insertedId
     }
 
+    fun saveLabResult(
+        requestingAccountId: Long,
+        patientId: Long,
+        orderId: Long,
+        value: String,
+        unit: String? = null,
+        referenceRange: String? = null,
+        status: String = "DA_KET_THUC"
+    ): LabResultOperationResult {
+        val cleanValue = value.trim()
+        if (cleanValue.isEmpty()) {
+            return LabResultOperationResult.Error("Kết quả cận lâm sàng không được để trống")
+        }
+        if (cleanValue.length > 5000) {
+            return LabResultOperationResult.Error("Kết quả cận lâm sàng tối đa 5000 ký tự")
+        }
+
+        if (useRemoteApi) {
+            return try {
+                val body = JSONObject().apply {
+                    put("patient_id", patientId)
+                    put("result_value", cleanValue)
+                    put("unit", unit?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+                    put("reference_range", referenceRange?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+                    put("status", status)
+                }
+                val resp = runBlocking {
+                    apiClient!!.postJsonObject("/patients/$patientId/orders/$orderId/results", body)
+                }
+                val data = resp.optJSONObject("data") ?: resp
+                LabResultOperationResult.Success(data.toLabResult())
+            } catch (exception: Exception) {
+                if (exception is ApiException.ServerException && exception.code == 404) {
+                    return LabResultOperationResult.Error(
+                        "Máy chủ đang chạy phiên bản cũ chưa có API lưu kết quả CLS. Cần deploy lại server."
+                    )
+                }
+                LabResultOperationResult.Error(
+                    exception.message?.takeIf { it.isNotBlank() }
+                        ?: "Không thể kết nối máy chủ để lưu kết quả CLS"
+                )
+            }
+        }
+
+        if (!canManagePatients(requestingAccountId)) {
+            return LabResultOperationResult.Error("Tài khoản không có quyền nhập kết quả CLS")
+        }
+        val patient = getPatientForRequest(requestingAccountId, patientId)
+            ?: return LabResultOperationResult.Error("Không tìm thấy hồ sơ bệnh nhân")
+        val db = database.writableDatabase
+
+        var encounterId: Long? = null
+        db.rawQuery(
+            """
+            SELECT encounter_id
+            FROM orders
+            WHERE id = ? AND patient_id = ?
+            """.trimIndent(),
+            arrayOf(orderId.toString(), patient.id.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) encounterId = cursor.getLong(0)
+        }
+        if (encounterId == null) {
+            return LabResultOperationResult.Error("Không tìm thấy chỉ định CLS cần cập nhật")
+        }
+
+        db.beginTransaction()
+        try {
+            val code = "RES-${System.currentTimeMillis().toString().takeLast(8)}"
+            val now = currentIsoTimestamp()
+            val existingId = db.rawQuery(
+                "SELECT id FROM results WHERE order_id = ?",
+                arrayOf(orderId.toString())
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else null
+            }
+
+            if (existingId == null) {
+                val cv = ContentValues().apply {
+                    put("result_code", code)
+                    put("order_id", orderId)
+                    put("encounter_id", encounterId)
+                    put("patient_id", patient.id)
+                    put("result_value", cleanValue)
+                    put("unit", unit?.trim()?.ifEmpty { null })
+                    put("reference_range", referenceRange?.trim()?.ifEmpty { null })
+                    put("status", status)
+                    put("result_time", now)
+                }
+                if (db.insert("results", null, cv) <= 0L) {
+                    db.endTransaction()
+                    return LabResultOperationResult.Error("Không thể ghi bản ghi kết quả CLS")
+                }
+            } else {
+                val cv = ContentValues().apply {
+                    put("result_value", cleanValue)
+                    put("unit", unit?.trim()?.ifEmpty { null })
+                    put("reference_range", referenceRange?.trim()?.ifEmpty { null })
+                    put("status", status)
+                    put("result_time", now)
+                }
+                if (db.update("results", cv, "id = ?", arrayOf(existingId.toString())) != 1) {
+                    db.endTransaction()
+                    return LabResultOperationResult.Error("Không thể cập nhật bản ghi kết quả CLS")
+                }
+            }
+
+            db.update(
+                "orders",
+                ContentValues().apply { put("status", "DA_CO_KET_QUA") },
+                "id = ?",
+                arrayOf(orderId.toString())
+            )
+            db.setTransactionSuccessful()
+        } catch (exception: Exception) {
+            return LabResultOperationResult.Error(
+                exception.message?.takeIf { it.isNotBlank() } ?: "Lỗi cơ sở dữ liệu khi lưu kết quả CLS"
+            )
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+
+        val resultRow = db.rawQuery(
+            """
+            SELECT id, result_code, order_id, patient_id, result_value, unit,
+                   reference_range, status, result_time
+            FROM results
+            WHERE order_id = ?
+            """.trimIndent(),
+            arrayOf(orderId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                LabResultOperationResult.Success(cursor.toLabResult())
+            } else {
+                LabResultOperationResult.Error("Không thể đọc lại kết quả CLS vừa lưu")
+            }
+        }
+        return resultRow
+    }
+
     fun getPrescriptionsForPatient(
         patientId: Long,
         requestingAccountId: Long
@@ -549,6 +689,7 @@ class MedCareRepository(
             SELECT id, patient_id, substance, reaction, severity
             FROM allergies
             WHERE patient_id = ?
+              AND status = 'DA_XAC_NHAN_DI_UNG'
             ORDER BY id ASC
             """.trimIndent(),
             arrayOf(patientId.toString())
@@ -1941,6 +2082,27 @@ class MedCareRepository(
         }
 
         val trimmedQuery = query.trim()
+        if (useRemoteApi) {
+            val overviews = getPatientOverviewsForDoctor(requestingAccountId)
+            return overviews
+                .map { it.patient }
+                .filter { patient ->
+                    val matchesQuery = trimmedQuery.isBlank() ||
+                        patient.medicalRecordCode.contains(trimmedQuery, ignoreCase = true) ||
+                        patient.identityCard.orEmpty().contains(trimmedQuery, ignoreCase = true) ||
+                        patient.fullName.contains(trimmedQuery, ignoreCase = true) ||
+                        patient.phone.orEmpty().contains(trimmedQuery, ignoreCase = true)
+                    val matchesEncounterType = encounterType == null ||
+                        overviews.any { overview ->
+                            overview.patient.id == patient.id &&
+                                (
+                                    overview.latestEncounter?.encounterType == encounterType ||
+                                        encounterType == EncounterType.OUTPATIENT
+                                )
+                        }
+                    matchesQuery && matchesEncounterType
+                }
+        }
         val db = database.readableDatabase
         val conditions = mutableListOf<String>()
         val args = mutableListOf<String>()
@@ -2680,6 +2842,109 @@ class MedCareRepository(
         )
 
         return AllergyOperationResult.Success(allergy)
+    }
+
+    fun submitPatientAllergyDeclaration(
+        requestingAccountId: Long,
+        patientId: Long,
+        substance: String,
+        reaction: String? = null
+    ): AllergyOperationResult {
+        val ownPatientId = getPatientByAccountId(requestingAccountId)?.id
+        if (ownPatientId != patientId) {
+            return AllergyOperationResult.Error("Bạn chỉ có thể khai báo dị ứng cho hồ sơ cá nhân")
+        }
+
+        val trimmedSubstance = substance.trim()
+        if (trimmedSubstance.isEmpty()) {
+            return AllergyOperationResult.Error("Tên tác nhân dị ứng không được để trống")
+        }
+
+        val db = database.writableDatabase
+        val cv = ContentValues().apply {
+            put("patient_id", patientId)
+            put("substance", trimmedSubstance)
+            put("reaction", reaction?.trim()?.ifEmpty { null })
+            put("severity", "Chưa xác định")
+            put("source", "Bệnh nhân khai báo")
+            put("status", AllergyStatus.CHUA_RO_TIEN_SU.code)
+        }
+
+        val newId = db.insert("allergies", null, cv)
+        if (newId == -1L) {
+            return AllergyOperationResult.Error("Không thể gửi khai báo dị ứng")
+        }
+
+        return AllergyOperationResult.Success(
+            PatientAllergy(
+                id = newId,
+                patientId = patientId,
+                substance = trimmedSubstance,
+                reaction = reaction?.trim()?.ifEmpty { null },
+                severity = "Chưa xác định",
+                source = "Bệnh nhân khai báo",
+                status = AllergyStatus.CHUA_RO_TIEN_SU
+            )
+        )
+    }
+
+    fun confirmPatientAllergy(
+        requestingAccountId: Long,
+        allergyId: Long,
+        reaction: String?,
+        severity: String
+    ): AllergyOperationResult {
+        if (!canManagePatients(requestingAccountId)) {
+            return AllergyOperationResult.Error("Tài khoản không có quyền xác nhận tiền sử dị ứng")
+        }
+
+        val db = database.writableDatabase
+        var patientId: Long? = null
+        var substance: String? = null
+        db.rawQuery(
+            "SELECT patient_id, substance FROM allergies WHERE id = ?",
+            arrayOf(allergyId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                patientId = cursor.getLong(0)
+                substance = cursor.getString(1)
+            }
+        }
+        if (patientId == null || substance == null) {
+            return AllergyOperationResult.Error("Không tìm thấy khai báo dị ứng")
+        }
+
+        var doctorId: Long? = null
+        db.rawQuery(
+            "SELECT id FROM doctors WHERE account_id = ?",
+            arrayOf(requestingAccountId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) doctorId = cursor.getLong(0)
+        }
+
+        val cv = ContentValues().apply {
+            put("reaction", reaction?.trim()?.ifEmpty { null })
+            put("severity", severity)
+            put("source", "Bệnh nhân khai báo - bác sĩ xác nhận")
+            put("status", AllergyStatus.DA_XAC_NHAN_DI_UNG.code)
+            doctorId?.let { put("confirmed_by_doctor_id", it) }
+        }
+        val updated = db.update("allergies", cv, "id = ?", arrayOf(allergyId.toString()))
+        if (updated != 1) {
+            return AllergyOperationResult.Error("Không thể xác nhận dị ứng")
+        }
+
+        return AllergyOperationResult.Success(
+            PatientAllergy(
+                id = allergyId,
+                patientId = patientId!!,
+                substance = substance!!,
+                reaction = reaction?.trim()?.ifEmpty { null },
+                severity = severity,
+                source = "Bệnh nhân khai báo - bác sĩ xác nhận",
+                status = AllergyStatus.DA_XAC_NHAN_DI_UNG
+            )
+        )
     }
 
     fun checkAllergyWarning(
