@@ -70,6 +70,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.LoginResult
+import com.example.medcare.data.RememberedLogin
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
@@ -92,6 +93,8 @@ fun LoginScreen(
     sessionNotice: String? = null,
     onDismissSessionNotice: () -> Unit = {},
     onRetryConnection: () -> Unit = {},
+    rememberedLogin: RememberedLogin? = null,
+    onRememberMeChange: (Boolean) -> Unit = {},
     onLogin: (String, String, UserRole, (LoginResult) -> Unit) -> Unit = { _, _, _, complete ->
         complete(LoginResult.Failure("Đăng nhập demo chưa được kích hoạt"))
     },
@@ -99,13 +102,13 @@ fun LoginScreen(
             _, _, _, _, complete ->
         complete("Chức năng đăng ký chưa được kích hoạt.")
     },
-    onLoginSuccess: (AuthenticatedAccount) -> Unit = {}
+    onLoginSuccess: (AuthenticatedAccount, String, String, Boolean) -> Unit = { _, _, _, _ -> }
 ) {
-    var selectedRole by remember { mutableStateOf(UserRole.PATIENT) }
-    var idNumber by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(rememberedLogin?.role ?: UserRole.PATIENT) }
+    var idNumber by remember { mutableStateOf(rememberedLogin?.identifier.orEmpty()) }
+    var password by remember { mutableStateOf(rememberedLogin?.password.orEmpty()) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var rememberMe by remember { mutableStateOf(false) }
+    var rememberMe by remember { mutableStateOf(rememberedLogin != null) }
     var loginError by remember { mutableStateOf<String?>(null) }
     var loginSuccessMessage by remember { mutableStateOf<String?>(null) }
     var isLoggingIn by remember { mutableStateOf(false) }
@@ -375,7 +378,7 @@ fun LoginScreen(
                             },
                             placeholder = {
                                 Text(
-                                    text = "VD: BN-DEMO-001, BS-DEMO-001, QT-DEMO-001",
+                                    text = "Nhập mã tài khoản",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -486,7 +489,10 @@ fun LoginScreen(
                     ) {
                         Checkbox(
                             checked = rememberMe,
-                            onCheckedChange = { rememberMe = it }
+                            onCheckedChange = {
+                                rememberMe = it
+                                onRememberMeChange(it)
+                            }
                         )
                         Text(
                             text = "Ghi nhớ đăng nhập",
@@ -545,7 +551,12 @@ fun LoginScreen(
                             onDismissSessionNotice()
                             onLogin(idNumber, password, selectedRole) { result ->
                                 when (result) {
-                                    is LoginResult.Success -> onLoginSuccess(result.account)
+                                    is LoginResult.Success -> onLoginSuccess(
+                                        result.account,
+                                        idNumber,
+                                        password,
+                                        rememberMe
+                                    )
                                     is LoginResult.OtpRequired -> {
                                         pendingOtpAccount = result.account
                                         otpCode = ""
@@ -681,7 +692,7 @@ fun LoginScreen(
                                         pendingOtpAccount = null
                                         loginError = null
                                         otpAttempts = 0
-                                        onLoginSuccess(account)
+                                        onLoginSuccess(account, idNumber, password, rememberMe)
                                     } else {
                                         otpAttempts++
                                         loginError = if (otpAttempts >= MAX_OTP_ATTEMPTS) {

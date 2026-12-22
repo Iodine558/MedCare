@@ -40,6 +40,7 @@ import com.example.medcare.data.NetworkMonitor
 import com.example.medcare.data.PatientRegistrationResult
 import com.example.medcare.data.NotificationHelper
 import com.example.medcare.data.PushNotifications
+import com.example.medcare.data.RememberedLogin
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.admin.AdminApp
 import com.example.medcare.ui.doctor.DoctorApp
@@ -80,6 +81,9 @@ class MainActivity : ComponentActivity() {
 
                 var authenticatedAccount by remember {
                     mutableStateOf(sessionManager.restore())
+                }
+                var rememberedLogin by remember {
+                    mutableStateOf(sessionManager.restoreRememberedLogin())
                 }
                 var pendingAccessToken by remember { mutableStateOf<String?>(null) }
                 var pendingIsDemo by remember { mutableStateOf(false) }
@@ -171,6 +175,13 @@ class MainActivity : ComponentActivity() {
                         sessionNotice = sessionNotice,
                         onDismissSessionNotice = { sessionNotice = null },
                         onRetryConnection = { networkMonitor.refresh() },
+                        rememberedLogin = rememberedLogin,
+                        onRememberMeChange = { shouldRemember ->
+                            if (!shouldRemember) {
+                                sessionManager.clearRememberedLogin()
+                                rememberedLogin = null
+                            }
+                        },
                         onLogin = { identifier, password, role, complete ->
                             val now = System.currentTimeMillis()
                             val lockUntil = sessionManager.isLocked(identifier, now)
@@ -241,7 +252,14 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         },
-                        onLoginSuccess = { account ->
+                        onLoginSuccess = { account, identifier, password, shouldRemember ->
+                            if (shouldRemember) {
+                                sessionManager.saveRememberedLogin(identifier, password, account.role)
+                                rememberedLogin = RememberedLogin(identifier, password, account.role)
+                            } else {
+                                sessionManager.clearRememberedLogin()
+                                rememberedLogin = null
+                            }
                             sessionManager.create(
                                 account = account,
                                 accessToken = pendingAccessToken,

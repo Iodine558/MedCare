@@ -9,6 +9,7 @@ import com.example.medcare.data.PatientRegistrationResult
 import com.example.medcare.data.Permission
 import com.example.medcare.data.AuthSessionManager
 import com.example.medcare.data.AuthenticatedAccount
+import com.example.medcare.data.RememberedLogin
 import com.example.medcare.data.UserRole
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -338,6 +339,33 @@ class MedCareDatabaseInstrumentedTest {
 
         assertNotNull(sessionManager.restore())
         assertEquals("test-token", sessionManager.getAccessToken())
+    }
+
+    @Test
+    fun rememberedLoginIsEncryptedRestoredAndCanBeCleared() {
+        val sessionManager = AuthSessionManager(context)
+        val rememberedLogin = RememberedLogin("BN-DEMO-001", "test-password", UserRole.PATIENT)
+        sessionManager.clearRememberedLogin()
+
+        try {
+            sessionManager.saveRememberedLogin(
+                rememberedLogin.identifier,
+                rememberedLogin.password,
+                rememberedLogin.role
+            )
+
+            val storedValue = context.getSharedPreferences(
+                "medcare_auth_session",
+                android.content.Context.MODE_PRIVATE
+            ).getString("remembered_login", null)
+            assertNotNull(storedValue)
+            assertFalse(requireNotNull(storedValue).contains(rememberedLogin.password))
+            assertEquals(rememberedLogin, sessionManager.restoreRememberedLogin())
+            sessionManager.clearRememberedLogin()
+            assertNull(sessionManager.restoreRememberedLogin())
+        } finally {
+            sessionManager.clearRememberedLogin()
+        }
     }
 
     @Test
