@@ -2,6 +2,17 @@ package com.example.medcare.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class AuthSessionManager(context: Context) {
 
@@ -46,6 +57,55 @@ class AuthSessionManager(context: Context) {
 
     fun isDemoSession(): Boolean = prefs.getBoolean(KEY_IS_DEMO, false)
 
+    fun saveRememberedLogin(identifier: String, password: String, role: UserRole) {
+        val payload = JSONObject()
+            .put("identifier", identifier)
+            .put("password", password)
+            .put("role", role.code)
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getRememberedLoginKey())
+        val encrypted = cipher.iv + cipher.doFinal(payload)
+        prefs.edit()
+            .putString(KEY_REMEMBERED_LOGIN, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun restoreRememberedLogin(): RememberedLogin? {
+        val stored = prefs.getString(KEY_REMEMBERED_LOGIN, null) ?: return null
+        return try {
+            val encrypted = Base64.decode(stored, Base64.NO_WRAP)
+            require(encrypted.size > GCM_IV_SIZE) { "Saved login data is incomplete." }
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getRememberedLoginKey(),
+                GCMParameterSpec(GCM_TAG_SIZE_BITS, encrypted.copyOfRange(0, GCM_IV_SIZE))
+            )
+            val payload = JSONObject(
+                cipher.doFinal(encrypted.copyOfRange(GCM_IV_SIZE, encrypted.size))
+                    .toString(StandardCharsets.UTF_8)
+            )
+            val identifier = payload.getString("identifier")
+            val password = payload.getString("password")
+            val role = UserRole.entries.firstOrNull { it.code == payload.getString("role") }
+                ?: throw IllegalArgumentException("Saved login role is invalid.")
+            require(identifier.isNotBlank() && password.isNotBlank()) {
+                "Saved login credentials are incomplete."
+            }
+            RememberedLogin(identifier, password, role)
+        } catch (exception: Exception) {
+            Log.e(TAG, "Could not restore saved login; clearing the invalid saved data.", exception)
+            clearRememberedLogin()
+            null
+        }
+    }
+
+    fun clearRememberedLogin() {
+        prefs.edit().remove(KEY_REMEMBERED_LOGIN).apply()
+    }
+
     fun revoke() {
         prefs.edit()
             .remove(KEY_ACCOUNT_ID)
@@ -88,13 +148,39 @@ class AuthSessionManager(context: Context) {
     private fun attemptsKey(id: String) = "login_attempts_$id"
     private fun lockUntilKey(id: String) = "login_locked_until_$id"
 
+    private fun getRememberedLoginKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (keyStore.getKey(KEY_REMEMBERED_LOGIN_KEY, null) as? SecretKey)?.let { return it }
+
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
+            init(
+                KeyGenParameterSpec.Builder(
+                    KEY_REMEMBERED_LOGIN_KEY,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            generateKey()
+        }
+    }
+
     companion object {
+        private const val TAG = "AuthSessionManager"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val PREFS_NAME = "medcare_auth_session"
         private const val KEY_ACCOUNT_ID = "account_id"
         private const val KEY_ROLE_CODE = "role_code"
         private const val KEY_ACCESS_TOKEN = "access_token"
         private const val KEY_IS_DEMO = "is_demo_session"
         private const val KEY_EXPIRES_AT = "expires_at"
+        private const val KEY_REMEMBERED_LOGIN = "remembered_login"
+        private const val KEY_REMEMBERED_LOGIN_KEY = "medcare_remembered_login_key"
+        private const val GCM_IV_SIZE = 12
+        private const val GCM_TAG_SIZE_BITS = 128
 
         private const val LOCK_DURATION_MILLIS = 5 * 60 * 1000L // Khóa 5 phút
         private const val MAX_FAILED_ATTEMPTS = 5
