@@ -342,6 +342,14 @@ data class OrderRequest(
 )
 
 @Serializable
+data class LabResultRequest(
+    @SerialName("result_value") val value: String,
+    val unit: String? = null,
+    @SerialName("reference_range") val referenceRange: String? = null,
+    val status: String = "DA_KET_THUC"
+)
+
+@Serializable
 data class StatusRequest(val active: Boolean)
 
 private fun io.ktor.server.application.ApplicationCall.accountId(): Long =
@@ -1216,6 +1224,109 @@ fun Application.configureRouting(
                         id
                     }
                     call.respond(HttpStatusCode.Created, mapOf("data" to mapOf("id" to data)))
+                }
+                post("/{patientId}/orders/{orderId}/results") {
+                    if (!call.requireRole("DOCTOR", "ADMIN")) return@post
+                    val patientId = call.parameters["patientId"]!!.toLong()
+                    val orderId = call.parameters["orderId"]!!.toLong()
+                    val request = call.receive<LabResultRequest>()
+                    val value = request.value.trim()
+                    if (value.isEmpty() || value.length > 5000) {
+                        call.respond(HttpStatusCode.BadRequest, ApiError("Ket qua khong duoc de trong va toi da 5000 ky tu"))
+                        return@post
+                    }
+
+                    val result = database.transaction { connection ->
+                        val order = connection.prepareStatement(
+                            """
+                            SELECT encounter_id
+                            FROM dbo.orders
+                            WHERE id=? AND patient_id=?
+                            """.trimIndent()
+                        ).use { statement ->
+                            statement.setLong(1, orderId)
+                            statement.setLong(2, patientId)
+                            statement.executeQuery().use { rows ->
+                                if (rows.next()) rows.getLong("encounter_id") else null
+                            }
+                        } ?: error("Lab order not found")
+
+                        val existing = connection.prepareStatement(
+                            "SELECT id FROM dbo.results WHERE order_id=?"
+                        ).use { statement ->
+                            statement.setLong(1, orderId)
+                            statement.executeQuery().use { rows ->
+                                if (rows.next()) rows.getLong("id") else null
+                            }
+                        }
+                        val now = java.time.OffsetDateTime.now().toString()
+                        val resultCode: String
+                        val resultId: Long
+                        if (existing == null) {
+                            resultCode = "RES-${System.currentTimeMillis().toString().takeLast(8)}"
+                            resultId = connection.generatedId(
+                                """
+                                INSERT INTO dbo.results
+                                    (result_code, order_id, encounter_id, patient_id, result_value, unit, reference_range, status, result_time)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """.trimIndent()
+                            ) { statement ->
+                                statement.setString(1, resultCode)
+                                statement.setLong(2, orderId)
+                                statement.setLong(3, order)
+                                statement.setLong(4, patientId)
+                                statement.setString(5, value)
+                                statement.setString(6, request.unit?.trim()?.ifEmpty { null })
+                                statement.setString(7, request.referenceRange?.trim()?.ifEmpty { null })
+                                statement.setString(8, request.status)
+                                statement.setString(9, now)
+                            }
+                        } else {
+                            resultId = existing
+                            connection.prepareStatement(
+                                """
+                                UPDATE dbo.results
+                                SET result_value=?, unit=?, reference_range=?, status=?, result_time=?
+                                WHERE id=?
+                                """.trimIndent()
+                            ).use { statement ->
+                                statement.setString(1, value)
+                                statement.setString(2, request.unit?.trim()?.ifEmpty { null })
+                                statement.setString(3, request.referenceRange?.trim()?.ifEmpty { null })
+                                statement.setString(4, request.status)
+                                statement.setString(5, now)
+                                statement.setLong(6, existing)
+                                statement.executeUpdate()
+                            }
+                            connection.prepareStatement(
+                                "SELECT result_code FROM dbo.results WHERE id=?"
+                            ).use { statement ->
+                                statement.setLong(1, existing)
+                                statement.executeQuery().use { rows ->
+                                    resultCode = if (rows.next()) rows.getString("result_code") else "RES-$existing"
+                                }
+                            }
+                        }
+                        connection.prepareStatement(
+                            "UPDATE dbo.orders SET status=? WHERE id=?"
+                        ).use { statement ->
+                            statement.setString(1, "DA_CO_KET_QUA")
+                            statement.setLong(2, orderId)
+                            statement.executeUpdate()
+                        }
+                        LabResultDto(
+                            id = resultId,
+                            code = resultCode,
+                            orderId = orderId,
+                            patientId = patientId,
+                            value = value,
+                            unit = request.unit?.trim()?.ifEmpty { null },
+                            referenceRange = request.referenceRange?.trim()?.ifEmpty { null },
+                            status = request.status,
+                            time = now
+                        )
+                    }
+                    call.respond(HttpStatusCode.Created, mapOf("data" to result))
                 }
                 get("/{patientId}/prescriptions") {
                     val patientId = call.parameters["patientId"]!!.toLong()

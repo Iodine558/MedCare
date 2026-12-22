@@ -105,6 +105,45 @@ class MedCareDatabaseInstrumentedTest {
     }
 
     @Test
+    fun doctorCanSaveAndUpdateLabResult() {
+        val doctorAccountId = requireNotNull(
+            repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR")
+        )
+        val patient = requireNotNull(repository.searchPatients("MR-DEMO-001", doctorAccountId).singleOrNull())
+        val order = requireNotNull(
+            repository.getLabOrdersWithResultsForPatient(patient.id, doctorAccountId).firstOrNull()
+        )
+
+        val saved = repository.saveLabResult(
+            requestingAccountId = doctorAccountId,
+            patientId = patient.id,
+            orderId = order.orderId,
+            value = "7.8",
+            unit = "g/dL",
+            referenceRange = "12-16"
+        )
+
+        assertTrue(saved is com.example.medcare.data.LabResultOperationResult.Success)
+        val savedResult = (saved as com.example.medcare.data.LabResultOperationResult.Success).result
+        assertEquals("7.8", savedResult.value)
+        assertEquals("g/dL", savedResult.unit)
+        assertEquals("12-16", savedResult.referenceRange)
+
+        val updated = repository.saveLabResult(
+            requestingAccountId = doctorAccountId,
+            patientId = patient.id,
+            orderId = order.orderId,
+            value = "8.1",
+            unit = "g/dL",
+            referenceRange = "12-16"
+        )
+
+        assertTrue(updated is com.example.medcare.data.LabResultOperationResult.Success)
+        val updatedResult = (updated as com.example.medcare.data.LabResultOperationResult.Success).result
+        assertEquals("8.1", updatedResult.value)
+    }
+
+    @Test
     fun doctorPatientOverviewsIncludeIdentityCardForPatientMapper() {
         val doctorAccountId = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
 

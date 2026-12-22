@@ -75,6 +75,7 @@ enum class DoctorDestination(
     override val icon: ImageVector
 ) : MedCareDestination {
     RECORDS("doctor/records", "Hồ sơ BN", "Hồ sơ", "Tab Hồ sơ bệnh nhân", Icons.Default.FolderShared),
+    EMR("doctor/emr", "Hồ sơ bệnh án", "Bệnh án", "Màn hình hồ sơ bệnh án", Icons.Default.FolderShared),
     EXAM("doctor/exam", "Khám bệnh", "Khám", "Tab Khám bệnh", Icons.Default.LocalHospital),
     PRESCRIPTIONS("doctor/prescriptions", "Kê đơn", "Kê đơn", "Tab Kê đơn và chỉ định", Icons.AutoMirrored.Filled.ReceiptLong),
     REPORTS("doctor/reports", "Báo cáo", "Báo cáo", "Tab Báo cáo và lịch trực", Icons.Default.BarChart),
