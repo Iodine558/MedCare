@@ -127,8 +127,8 @@ class BookingCheckInRepository(
     ): BookingActionResult<List<BookingSlot>> = guardNetwork("Không thể tải khung giờ khám.") {
         val date = ClinicSchedule.parse(dateIso)?.date
             ?: return@guardNetwork BookingActionResult.Error("Ngày khám không hợp lệ.")
-        repository.fetchRemoteSlots(doctorId, dateIso)?.let { remote ->
-            val future = remote.filter { slot ->
+        if (isRemote) {
+            val future = repository.getAvailableBookingSlots(doctorId, dateIso).filter { slot ->
                 val start = ClinicSchedule.parse("$dateIso ${slot.timeRange}")?.start
                 start == null || LocalDateTime.of(date, start).isAfter(now)
             }
@@ -156,13 +156,11 @@ class BookingCheckInRepository(
     ): BhytEstimate {
         fun selfPay(notice: String) = BhytEstimate(baseFeeMinor, 0, baseFeeMinor, 0, false, notice)
         if (!useInsurance) return selfPay("Khám dịch vụ, không áp dụng BHYT. Thanh toán tại quầy.")
-        try {
-            repository.fetchRemoteInsuranceEstimate(patientId, 2, baseFeeMinor)?.let { return it }
+        val card = try {
+            repository.getPatientHealthInsurance(patientId, requestingAccountId)
         } catch (_: ApiException) {
             return selfPay("Chưa tra được quyền lợi BHYT. Mang thẻ tới quầy để được đối chiếu.")
-        }
-        val card = repository.getPatientHealthInsurance(patientId, requestingAccountId)
-            ?: return selfPay("Hồ sơ chưa có thẻ BHYT. Thêm thẻ trong mục Cá nhân để được tạm tính.")
+        } ?: return selfPay("Hồ sơ chưa có thẻ BHYT. Thêm thẻ trong mục Cá nhân để được tạm tính.")
         val validUntil = ClinicSchedule.parse(card.validUntil)?.date
         if (validUntil != null && validUntil.isBefore(LocalDate.now())) {
             return selfPay("Thẻ BHYT đã hết hạn ngày ${validUntil.format(ClinicSchedule.DISPLAY_DATE)}. Cập nhật thẻ trước khi khám.")

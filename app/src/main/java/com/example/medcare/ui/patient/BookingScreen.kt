@@ -8,7 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -40,6 +41,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun BookingScreen(
@@ -118,7 +121,8 @@ private fun BookingFlowScreen(
         BookingCheckInRepository(context, appointmentRepository = appointmentRepository)
     }
     val scope = rememberCoroutineScope()
-    val dates = remember { ClinicSchedule.bookableDays(LocalDateTime.now()) }
+    val today = remember { LocalDate.now() }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
     var doctors by remember { mutableStateOf<List<DoctorBookingOption>>(emptyList()) }
     var doctorsLoaded by remember { mutableStateOf(false) }
@@ -129,7 +133,7 @@ private fun BookingFlowScreen(
     var useInsurance by rememberSaveable { mutableStateOf(false) }
     var selectedSpecialty by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDoctorId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var selectedDateIso by rememberSaveable { mutableStateOf(dates.first().toString()) }
+    var selectedDateIso by rememberSaveable { mutableStateOf(ClinicSchedule.bookableDays(LocalDateTime.now(), 1).first().toString()) }
     var selectedSlotId by rememberSaveable { mutableStateOf<String?>(null) }
     var symptoms by rememberSaveable { mutableStateOf("") }
 
@@ -372,14 +376,20 @@ private fun BookingFlowScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StepSectionHeader("4", "Ngày và giờ khám")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(dates, key = { it.toString() }) { date ->
-                        DateItem(
-                            date = date,
-                            selected = date.toString() == selectedDateIso,
-                            onClick = { selectedDateIso = date.toString() }
-                        )
-                    }
+                val selectedDate = LocalDate.parse(selectedDateIso)
+                BookingDateRow(today, selectedDate) { selectedDateIso = it.toString() }
+                TextButton(onClick = { showDatePicker = true }) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Chọn ngày trên lịch")
+                }
+                if (showDatePicker) {
+                    BookingDatePicker(
+                        today = today,
+                        selectedDate = selectedDate,
+                        onSelectDate = { selectedDateIso = it.toString() },
+                        onDismiss = { showDatePicker = false }
+                    )
                 }
                 if (isLoadingSlots) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 when {
@@ -617,8 +627,68 @@ private fun DoctorCard(doctor: DoctorBookingOption, selected: Boolean, onClick: 
     }
 }
 
+/** Đặt trước tối đa khoảng ba tháng. */
+private const val BOOKING_WINDOW_DAYS = 90
+
 @Composable
-private fun DateItem(date: LocalDate, selected: Boolean, onClick: () -> Unit) {
+internal fun BookingDateRow(today: LocalDate, selectedDate: LocalDate, onSelectDate: (LocalDate) -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(today, selectedDate) {
+        val index = ChronoUnit.DAYS.between(today, selectedDate).toInt().coerceIn(0, BOOKING_WINDOW_DAYS - 1)
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().testTag("booking-date-list"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(count = BOOKING_WINDOW_DAYS, key = { it }) { index ->
+            val date = today.plusDays(index.toLong())
+            DateItem(
+                date = date,
+                selected = date == selectedDate,
+                onClick = { onSelectDate(date) },
+                modifier = Modifier.semantics { contentDescription = "Ngày $date" }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BookingDatePicker(
+    today: LocalDate,
+    selectedDate: LocalDate,
+    onSelectDate: (LocalDate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    fun LocalDate.utcMillis() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val first = today.utcMillis()
+    val last = today.plusDays(BOOKING_WINDOW_DAYS - 1L).utcMillis()
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = selectedDate.utcMillis(),
+        yearRange = today.year..today.plusDays(BOOKING_WINDOW_DAYS - 1L).year,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis in first..last
+        }
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = state.selectedDateMillis != null,
+                onClick = {
+                    state.selectedDateMillis?.let { onSelectDate(LocalDate.ofEpochDay(Math.floorDiv(it, 86_400_000L))) }
+                    onDismiss()
+                }
+            ) { Text("Chọn") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
+    ) { DatePicker(state = state) }
+}
+
+@Composable
+private fun DateItem(date: LocalDate, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val (container, content) = selectionColors(selected)
     val interactionSource = remember { MutableInteractionSource() }
     Surface(
@@ -629,7 +699,7 @@ private fun DateItem(date: LocalDate, selected: Boolean, onClick: () -> Unit) {
         shape = MaterialTheme.shapes.medium,
         shadowElevation = 1.dp,
         interactionSource = interactionSource,
-        modifier = Modifier.pressScale(interactionSource, 0.94f)
+        modifier = modifier.pressScale(interactionSource, 0.94f)
     ) {
         Column(
             modifier = Modifier.widthIn(min = 60.dp).padding(horizontal = 10.dp, vertical = 10.dp),

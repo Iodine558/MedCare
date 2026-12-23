@@ -1,6 +1,7 @@
 package com.example.medcare
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,6 +42,10 @@ import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.MedicationReminderManager
 import com.example.medcare.data.NetworkMonitor
+import com.example.medcare.data.PatientRegistrationResult
+import com.example.medcare.data.NotificationHelper
+import com.example.medcare.data.PushNotifications
+import com.example.medcare.data.RememberedLogin
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.admin.AdminApp
 import com.example.medcare.ui.doctor.DoctorApp
@@ -48,21 +53,24 @@ import com.example.medcare.ui.login.LoginScreen
 import com.example.medcare.ui.patient.PatientApp
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 
 class MainActivity : ComponentActivity() {
     private val sessionManager by lazy { AuthSessionManager(applicationContext) }
+    private var openDoctorNotifications by mutableStateOf(false)
 
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        sessionManager.extend()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == NotificationHelper.OPEN_DOCTOR_NOTIFICATIONS) openDoctorNotifications = true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.action == NotificationHelper.OPEN_DOCTOR_NOTIFICATIONS) openDoctorNotifications = true
         val database = MedCareDatabase.getInstance(applicationContext)
 
         val networkMonitor = NetworkMonitor(applicationContext)
@@ -80,6 +88,9 @@ class MainActivity : ComponentActivity() {
                 var authenticatedAccount by remember {
                     mutableStateOf(sessionManager.restore())
                 }
+                var rememberedLogin by remember {
+                    mutableStateOf(sessionManager.restoreRememberedLogin())
+                }
                 var pendingAccessToken by remember { mutableStateOf<String?>(null) }
                 var pendingIsDemo by remember { mutableStateOf(false) }
                 var isDemoMode by remember { mutableStateOf(sessionManager.isDemoSession()) }
@@ -90,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         tokenProvider = { sessionManager.getAccessToken() },
                         onUnauthorized = {
                             runOnUiThread {
+                                PushNotifications.deactivate(applicationContext)
                                 sessionManager.revoke()
                                 pendingAccessToken = null
                                 pendingIsDemo = false
@@ -113,24 +125,26 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                LaunchedEffect(authenticatedAccount, isDemoMode) {
+                    val account = authenticatedAccount
+                    if (account != null && !isDemoMode && account.role in setOf(UserRole.DOCTOR, UserRole.PATIENT) &&
+                        sessionManager.getAccessToken() != null
+                    ) {
+                        PushNotifications.activate(applicationContext, account.accountId)
+                    } else if (PushNotifications.activeAccount(applicationContext) > 0) {
+                        PushNotifications.deactivate(applicationContext)
+                    }
+                }
+
                 DisposableEffect(networkMonitor) {
                     networkMonitor.start()
                     onDispose { networkMonitor.stop() }
-                }
-
-                val expireSessionIfNeeded = {
-                    if (authenticatedAccount != null && sessionManager.restore() == null) {
-                        authenticatedAccount = null
-                        isDemoMode = false
-                        sessionNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-                    }
                 }
 
                 DisposableEffect(lifecycleOwner, authenticatedAccount?.accountId) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             networkMonitor.refresh()
-                            expireSessionIfNeeded()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -139,24 +153,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(authenticatedAccount?.accountId) {
-                    authenticatedAccount?.accountId ?: return@LaunchedEffect
-                    while (true) {
-                        delay(AuthSessionManager.SESSION_DURATION_MILLIS / 30)
-                        if (sessionManager.restore() == null) {
-                            authenticatedAccount = null
-                            isDemoMode = false
-                            sessionNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-                            break
-                        }
-                    }
-                }
-
                 val logout: () -> Unit = {
                     val hadApiToken = !sessionManager.isDemoSession() && sessionManager.getAccessToken() != null
                     if (hadApiToken) {
                         scope.launch { apiClient.logout() }
                     }
+                    PushNotifications.deactivate(applicationContext)
                     sessionManager.revoke()
                     pendingAccessToken = null
                     pendingIsDemo = false
@@ -172,6 +174,13 @@ class MainActivity : ComponentActivity() {
                         sessionNotice = sessionNotice,
                         onDismissSessionNotice = { sessionNotice = null },
                         onRetryConnection = { networkMonitor.refresh() },
+                        rememberedLogin = rememberedLogin,
+                        onRememberMeChange = { shouldRemember ->
+                            if (!shouldRemember) {
+                                sessionManager.clearRememberedLogin()
+                                rememberedLogin = null
+                            }
+                        },
                         onLogin = { identifier, password, role, complete ->
                             val now = System.currentTimeMillis()
                             val lockUntil = sessionManager.isLocked(identifier, now)
@@ -220,7 +229,40 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
-                        onLoginSuccess = { account ->
+                        onRegisterPatient = { fullName, identifier, phone, password, complete ->
+                            scope.launch {
+                                val result = try {
+                                    withContext(Dispatchers.IO) {
+                                        repository.registerPatientAccount(
+                                            fullName = fullName,
+                                            identifier = identifier,
+                                            phone = phone,
+                                            password = password
+                                        )
+                                    }
+                                } catch (exception: CancellationException) {
+                                    throw exception
+                                } catch (exception: Exception) {
+                                    PatientRegistrationResult.Failure(
+                                        exception.message ?: "Không thể đăng ký tài khoản bệnh nhân."
+                                    )
+                                }
+                                complete(
+                                    when (result) {
+                                        is PatientRegistrationResult.Success -> null
+                                        is PatientRegistrationResult.Failure -> result.message
+                                    }
+                                )
+                            }
+                        },
+                        onLoginSuccess = { account, identifier, password, shouldRemember ->
+                            if (shouldRemember) {
+                                sessionManager.saveRememberedLogin(identifier, password, account.role)
+                                rememberedLogin = RememberedLogin(identifier, password, account.role)
+                            } else {
+                                sessionManager.clearRememberedLogin()
+                                rememberedLogin = null
+                            }
                             sessionManager.create(
                                 account = account,
                                 accessToken = pendingAccessToken,
@@ -260,6 +302,11 @@ class MainActivity : ComponentActivity() {
                                     account = activeAccount,
                                     repository = repository,
                                     isOnline = isOnline,
+                                    openNotifications = openDoctorNotifications,
+                                    onNotificationsOpened = {
+                                        openDoctorNotifications = false
+                                        intent?.action = null
+                                    },
                                     onRetryConnection = { networkMonitor.refresh() },
                                     onLogout = logout
                                 )

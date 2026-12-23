@@ -21,9 +21,20 @@ data class AuthenticatedAccount(
     val role: UserRole
 )
 
+data class RememberedLogin(
+    val identifier: String,
+    val password: String,
+    val role: UserRole
+)
+
 sealed interface LoginResult {
     data class Success(val account: AuthenticatedAccount) : LoginResult
     data class OtpRequired(val account: AuthenticatedAccount) : LoginResult
     data class Failure(val message: String) : LoginResult
     data class Locked(val lockedUntilMillis: Long) : LoginResult
+}
+
+sealed interface PatientRegistrationResult {
+    data class Success(val identifier: String) : PatientRegistrationResult
+    data class Failure(val message: String) : PatientRegistrationResult
 }

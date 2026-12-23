@@ -69,7 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import android.Manifest
-import android.content.Context
+
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -83,6 +83,7 @@ import com.example.medcare.ui.components.dialHotline
 import com.example.medcare.ui.doctor.QrCheckInScannerDialog
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.LoginResult
+import com.example.medcare.data.RememberedLogin
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
@@ -105,31 +106,29 @@ fun LoginScreen(
     sessionNotice: String? = null,
     onDismissSessionNotice: () -> Unit = {},
     onRetryConnection: () -> Unit = {},
+    rememberedLogin: RememberedLogin? = null,
+    onRememberMeChange: (Boolean) -> Unit = {},
     onLogin: (String, String, UserRole, (LoginResult) -> Unit) -> Unit = { _, _, _, complete ->
         complete(LoginResult.Failure("Đăng nhập demo chưa được kích hoạt"))
     },
-    onLoginSuccess: (AuthenticatedAccount) -> Unit = {}
+    onRegisterPatient: (String, String, String, String, (String?) -> Unit) -> Unit = { _, _, _, _, complete ->
+        complete("Chức năng đăng ký chưa được kích hoạt.")
+    },
+    onLoginSuccess: (AuthenticatedAccount, String, String, Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
-    val loginPrefs = remember { context.getSharedPreferences("medcare_login", Context.MODE_PRIVATE) }
-    val savedIdentifier = remember { loginPrefs.getString("identifier", "").orEmpty() }
-    var selectedRole by rememberSaveable {
-        mutableStateOf(UserRole.entries.firstOrNull { it.code == loginPrefs.getString("role", null) } ?: UserRole.PATIENT)
-    }
-    var idNumber by rememberSaveable { mutableStateOf(savedIdentifier) }
-    var password by remember { mutableStateOf("") }
+    var selectedRole by rememberSaveable { mutableStateOf(rememberedLogin?.role ?: UserRole.PATIENT) }
+    var idNumber by rememberSaveable { mutableStateOf(rememberedLogin?.identifier.orEmpty()) }
+    var password by remember { mutableStateOf(rememberedLogin?.password.orEmpty()) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var rememberMe by rememberSaveable { mutableStateOf(savedIdentifier.isNotEmpty()) }
+    var rememberMe by rememberSaveable { mutableStateOf(rememberedLogin != null) }
     var showScanner by remember { mutableStateOf(false) }
     var infoMessage by remember { mutableStateOf<Pair<String, String>?>(null) }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) showScanner = true
     }
     val finishLogin: (AuthenticatedAccount) -> Unit = { account ->
-        loginPrefs.edit().apply {
-            if (rememberMe) putString("identifier", idNumber.trim()).putString("role", selectedRole.code) else clear()
-        }.apply()
-        onLoginSuccess(account)
+        onLoginSuccess(account, idNumber.trim(), password, rememberMe)
     }
     var loginError by remember { mutableStateOf<String?>(null) }
     var isLoggingIn by remember { mutableStateOf(false) }
@@ -138,6 +137,26 @@ fun LoginScreen(
     var pendingOtpAccount by remember { mutableStateOf<AuthenticatedAccount?>(null) }
     var showGuestPortal by remember { mutableStateOf(false) }
     var showGuestLoginAlert by remember { mutableStateOf(false) }
+    var loginSuccessMessage by remember { mutableStateOf<String?>(null) }
+    var showRegistration by rememberSaveable { mutableStateOf(false) }
+
+    if (showRegistration) {
+        PatientRegistrationScreen(
+            isOnline = isOnline,
+            onRetryConnection = onRetryConnection,
+            onBack = { showRegistration = false },
+            onRegisterPatient = onRegisterPatient,
+            onRegistrationSuccess = { identifier, newPassword ->
+                idNumber = identifier
+                password = newPassword
+                selectedRole = UserRole.PATIENT
+                loginError = null
+                loginSuccessMessage = "Đăng ký thành công. Bấm Đăng nhập để vào ứng dụng."
+                showRegistration = false
+            }
+        )
+        return
+    }
 
     val scrollState = rememberScrollState()
 
@@ -491,7 +510,10 @@ fun LoginScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .toggleable(value = rememberMe, role = Role.Checkbox, onValueChange = { rememberMe = it })
+                            .toggleable(value = rememberMe, role = Role.Checkbox, onValueChange = {
+                                rememberMe = it
+                                onRememberMeChange(it)
+                            })
                             .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -501,10 +523,25 @@ fun LoginScreen(
                             onCheckedChange = null
                         )
                         Text(
-                            text = "Nhớ mã đăng nhập trên máy này",
+                            text = "Nhớ đăng nhập trên máy này",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    loginSuccessMessage?.let { message ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
+                        ) {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
 
                     loginError?.let { error ->
@@ -538,6 +575,7 @@ fun LoginScreen(
                             }
                             isLoggingIn = true
                             loginError = null
+                            loginSuccessMessage = null
                             onDismissSessionNotice()
                             onLogin(idNumber, password, selectedRole) { result ->
                                 when (result) {
@@ -555,6 +593,18 @@ fun LoginScreen(
                                 }
                                 isLoggingIn = false
                             }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    MedCareTonalButton(
+                        text = "Đăng ký bệnh nhân",
+                        icon = Icons.Default.Person,
+                        enabled = !isLoggingIn,
+                        onClick = {
+                            loginError = null
+                            loginSuccessMessage = null
+                            showRegistration = true
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -578,7 +628,7 @@ fun LoginScreen(
                         TextButton(
                             onClick = {
                                 infoMessage = "Tài khoản dùng thử" to
-                                    "Bệnh nhân: BN-DEMO-001\nBác sĩ: BS-DEMO-001\nQuản trị: QT-DEMO-001\nMật khẩu chung: medcare123\n\nTài khoản thật do quản trị viên cơ sở cấp."
+                                    "Bệnh nhân: BN-DEMO-001\nBác sĩ: BS-DEMO-001\nQuản trị: QT-DEMO-001\nMật khẩu chung: medcare123\n\nBệnh nhân mới bấm Đăng ký bệnh nhân. Tài khoản nhân viên do quản trị viên cấp."
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {

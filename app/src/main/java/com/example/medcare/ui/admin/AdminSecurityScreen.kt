@@ -179,7 +179,7 @@ fun AdminSecurityScreen(
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     PolicyRow("Xác thực OTP", "Bắt buộc với bác sĩ và quản trị viên")
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    PolicyRow("Tự đăng xuất", "Sau 30 phút không thao tác")
+                    PolicyRow("Phiên đăng nhập", "Giữ trên máy đến khi người dùng đăng xuất")
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PolicyRow("Chặn dò mật khẩu", "Khóa 5 phút sau 5 lần nhập sai")
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -33,12 +33,21 @@ fun DoctorNotificationDialog(
     notifications: List<AppNotification>,
     onMarkAllRead: () -> Unit,
     onOpen: (AppNotification) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    errorMessage: String? = null,
+    hint: String? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Thông báo") },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            errorMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            hint?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (notifications.isEmpty()) {
                 MedCareEmptyState(
                     title = "Chưa có thông báo",
@@ -78,6 +87,7 @@ fun DoctorNotificationDialog(
                         }
                     }
                 }
+            }
             }
         },
         confirmButton = {

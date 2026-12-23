@@ -44,6 +44,7 @@ fun DoctorReportsScreen(
     var period by remember(accountId) { mutableIntStateOf(0) } // 0: Hôm nay, 1: Tháng này, 2: Quý này
     var uiState by remember(accountId) { mutableStateOf<UiState<DoctorReportsData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var showAvailability by remember(accountId) { mutableStateOf(false) }
     var toCancel by remember(accountId) { mutableStateOf<AppointmentDetails?>(null) }
     var showPast by remember(accountId) { mutableStateOf(false) }
     var isBusy by remember(accountId) { mutableStateOf(false) }
@@ -125,6 +126,15 @@ fun DoctorReportsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                // Khi chạy dữ liệu mẫu, giờ khám theo lịch cố định của phòng khám nên không cần công bố.
+                if (repository?.isRemoteApiEnabled == true) {
+                    MedCareTonalButton(
+                        text = "Công bố giờ khám",
+                        icon = Icons.Default.CalendarMonth,
+                        onClick = { showAvailability = true },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 MedCareTonalButton(
                     text = "Gửi nhắc lịch cho bệnh nhân ngày mai",
                     icon = Icons.Default.NotificationsActive,
@@ -197,6 +207,8 @@ fun DoctorReportsScreen(
             }
         }
     }
+
+    if (showAvailability) DoctorAvailabilityDialog(accountId, repository) { showAvailability = false }
 
     toCancel?.let { item ->
         MedCareFormDialog(

@@ -12,6 +12,13 @@ data class Patient(
     val address: String?
 )
 
+data class PatientAccountOption(
+    val accountId: Long,
+    val username: String,
+    val displayName: String,
+    val patient: Patient?
+)
+
 data class Doctor(
     val id: Long,
     val accountId: Long,
@@ -101,6 +108,17 @@ data class Vitals(
     val spo2: Int? = null
 )
 
+enum class EncounterType(val code: String, val label: String) {
+    INPATIENT("INPATIENT", "Nội trú"),
+    OUTPATIENT("OUTPATIENT", "Ngoại trú"),
+    EMERGENCY("EMERGENCY", "Cấp cứu");
+
+    companion object {
+        fun fromCode(code: String?): EncounterType =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: OUTPATIENT
+    }
+}
+
 data class Encounter(
     val id: Long,
     val code: String,
@@ -115,7 +133,8 @@ data class Encounter(
     val vitalSigns: String? = null,
     val completedAt: String? = null,
     val updatedAt: String? = null,
-    val vitals: Vitals? = null
+    val vitals: Vitals? = null,
+    val encounterType: EncounterType = EncounterType.OUTPATIENT
 )
 
 data class RelativeProfile(
@@ -205,6 +224,11 @@ data class LabOrderWithResult(
     val doctorName: String,
     val result: LabResult?
 )
+
+sealed interface LabResultOperationResult {
+    data class Success(val result: LabResult) : LabResultOperationResult
+    data class Error(val message: String) : LabResultOperationResult
+}
 
 data class Charge(
     val id: Long,
@@ -316,7 +340,15 @@ data class PatientAllergy(
     val source: String? = null,
     val confirmedByDoctorName: String? = null,
     val status: AllergyStatus = AllergyStatus.DA_XAC_NHAN_DI_UNG
-)
+) {
+    /** Bệnh nhân tự khai và bác sĩ chưa xác nhận; khác với dòng giữ chỗ "chưa rõ tiền sử". */
+    val isPendingDeclaration: Boolean
+        get() = id > 0L && status == AllergyStatus.CHUA_RO_TIEN_SU && source == PATIENT_DECLARED
+
+    companion object {
+        const val PATIENT_DECLARED = "Bệnh nhân khai báo"
+    }
+}
 
 data class AllergyWarningResult(
     val hasWarning: Boolean,

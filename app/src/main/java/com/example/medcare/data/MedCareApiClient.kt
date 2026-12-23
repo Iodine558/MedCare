@@ -62,6 +62,21 @@ class MedCareApiClient(
             )
         }
 
+    suspend fun registerPatient(
+        fullName: String,
+        identifier: String,
+        phone: String,
+        password: String
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("full_name", fullName)
+            put("identifier", identifier)
+            put("phone", phone)
+            put("password", password)
+        }
+        requestJson("POST", "/auth/register", payload, requireAuth = false)
+    }
+
     suspend fun logout() = withContext(Dispatchers.IO) {
         runCatching {
             requestJson("POST", "/auth/logout", JSONObject(), requireAuth = true)
@@ -75,6 +90,11 @@ class MedCareApiClient(
     suspend fun fetchJsonArray(path: String): JSONArray = withContext(Dispatchers.IO) {
         val obj = requestJson("GET", path, null, requireAuth = true)
         obj.optJSONArray("items") ?: obj.optJSONArray("data") ?: JSONArray()
+    }
+
+    suspend fun fetchDoctorNotifications(): JSONArray = withContext(Dispatchers.IO) {
+        requestJson("GET", "/doctor/notifications", null, requireAuth = true, notifyConnectionLost = false)
+            .getJSONArray("items")
     }
 
     suspend fun postJsonObject(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {

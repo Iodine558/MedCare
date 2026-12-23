@@ -93,6 +93,8 @@ import com.example.medcare.data.AllergyOperationResult
 import com.example.medcare.data.ApiException
 import com.example.medcare.data.AppointmentStatus
 import com.example.medcare.data.ClinicLabels
+import com.example.medcare.data.LabResultOperationResult
+import com.example.medcare.data.PatientAllergy
 import com.example.medcare.data.ClinicSchedule
 import com.example.medcare.data.LabFlag
 import com.example.medcare.data.LabReference
@@ -110,6 +112,7 @@ import kotlinx.coroutines.withContext
 data class DoctorExamData(
     val patient: Patient,
     val allergies: List<Allergy>,
+    val declaredAllergies: List<PatientAllergy>,
     val encounters: List<Encounter>,
     val orders: List<LabOrderWithResult>,
     val prescriptions: List<Prescription>,
@@ -215,6 +218,7 @@ fun DoctorExamScreen(
                         DoctorExamData(
                             patient = patient,
                             allergies = repository.getAllergiesForPatient(patient.id, accountId),
+                            declaredAllergies = repository.getPendingAllergyDeclarations(patient.id, accountId),
                             encounters = repository.getEncountersForPatient(patient.id, accountId),
                             orders = repository.getLabOrdersWithResultsForPatient(patient.id, accountId),
                             prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId),
@@ -339,6 +343,29 @@ fun DoctorExamScreen(
                             "${it.substance}: ${it.reaction ?: "chưa rõ biểu hiện"} (${ClinicLabels.severity(it.severity).lowercase()})"
                         }
                     )
+                }
+
+                if (data.declaredAllergies.isNotEmpty()) {
+                    MedCareCard(containerColor = MaterialTheme.medCareColors.warningContainer) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                            Text(
+                                "Khai báo dị ứng chờ xác nhận",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.medCareColors.onWarningContainer
+                            )
+                            data.declaredAllergies.forEach { item ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        listOfNotNull(item.substance, item.reaction).joinToString(": "),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.medCareColors.onWarningContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { showDialog(ExamDialog.ConfirmAllergy(item)) }) { Text("Xác nhận") }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Patient Master Card
@@ -772,12 +799,12 @@ fun DoctorExamScreen(
                         visitReason = activeEntry?.reason,
                         isBusy = isBusy,
                         error = dialogError,
-                        onSave = { symptoms, diagnosis, notes, complete ->
+                        onSave = { symptoms, diagnosis, notes, type, complete ->
                             runAction {
                                 val saved = store.saveEncounter(
                                     accountId, patient.id, dialog.encounter?.id,
                                     if (dialog.encounter == null || dialog.encounter.status == "DRAFT") activeVisitId else null,
-                                    symptoms, diagnosis, notes, null, complete
+                                    symptoms, diagnosis, notes, null, complete, type
                                 )
                                 outcome(
                                     saved != null,
@@ -811,11 +838,14 @@ fun DoctorExamScreen(
                         error = dialogError,
                         onSave = { value, unit, range ->
                             runAction {
-                                outcome(
-                                    store.saveLabResult(accountId, dialog.order.orderId, value, unit, range),
-                                    "Đã trả kết quả ${dialog.order.description}.",
-                                    "Không lưu được. Chỉ bác sĩ ra chỉ định mới được trả kết quả."
+                                val saved = store.saveLabResult(
+                                    accountId, patient.id, dialog.order.orderId, value, unit, range
                                 )
+                                when (saved) {
+                                    is LabResultOperationResult.Success ->
+                                        BookingActionResult.Success(Unit, "Đã trả kết quả ${dialog.order.description}.")
+                                    is LabResultOperationResult.Error -> BookingActionResult.Error(saved.message)
+                                }
                             }
                         },
                         onDismiss = { openDialog = null }
@@ -852,6 +882,22 @@ fun DoctorExamScreen(
                         },
                         onDismiss = { openDialog = null }
                     )
+                    is ExamDialog.ConfirmAllergy -> AllergyDialog(
+                        patientName = patient.fullName,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        declared = dialog.allergy,
+                        onSave = { _, reaction, severity ->
+                            runAction {
+                                when (val saved = store.confirmPatientAllergy(accountId, dialog.allergy.id, reaction, severity)) {
+                                    is AllergyOperationResult.Success ->
+                                        BookingActionResult.Success(Unit, "Đã xác nhận dị ứng ${saved.allergy.substance}.")
+                                    is AllergyOperationResult.Error -> BookingActionResult.Error(saved.message)
+                                }
+                            }
+                        },
+                        onDismiss = { openDialog = null }
+                    )
                     ExamDialog.FollowUp -> FollowUpDialog(
                         patientName = patient.fullName,
                         isBusy = isBusy,
@@ -879,6 +925,7 @@ private sealed interface ExamDialog {
     data class EncounterForm(val encounter: Encounter?) : ExamDialog
     data class ResultForm(val order: LabOrderWithResult) : ExamDialog
     data class CancelOrder(val order: LabOrderWithResult) : ExamDialog
+    data class ConfirmAllergy(val allergy: PatientAllergy) : ExamDialog
 }
 @Composable
 private fun DoctorVitalsCard(

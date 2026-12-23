@@ -17,6 +17,8 @@ import com.example.medcare.data.COMMON_LAB_TEMPLATES
 import com.example.medcare.data.ClinicLabels
 import com.example.medcare.data.ClinicSchedule
 import com.example.medcare.data.Encounter
+import com.example.medcare.data.EncounterType
+import com.example.medcare.data.PatientAllergy
 import com.example.medcare.data.LabFlag
 import com.example.medcare.data.LabOrderWithResult
 import com.example.medcare.data.LabReference
@@ -25,6 +27,7 @@ import com.example.medcare.ui.components.MedCareFormDialog
 import com.example.medcare.ui.components.MedCareFormField
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EncounterDialog(
     patientName: String,
@@ -32,7 +35,7 @@ internal fun EncounterDialog(
     visitReason: String?,
     isBusy: Boolean,
     error: String?,
-    onSave: (symptoms: String, diagnosis: String, notes: String, complete: Boolean) -> Unit,
+    onSave: (symptoms: String, diagnosis: String, notes: String, type: EncounterType, complete: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var symptoms by rememberSaveable(existing?.id) {
@@ -40,6 +43,7 @@ internal fun EncounterDialog(
     }
     var diagnosis by rememberSaveable(existing?.id) { mutableStateOf(existing?.diagnosis.orEmpty()) }
     var notes by rememberSaveable(existing?.id) { mutableStateOf(existing?.notes.orEmpty()) }
+    var type by rememberSaveable(existing?.id) { mutableStateOf(existing?.encounterType ?: EncounterType.OUTPATIENT) }
     val isCompleted = existing?.status == "COMPLETED"
     MedCareFormDialog(
         title = if (existing == null) "Phiếu khám mới" else "Phiếu khám ${existing.code}",
@@ -47,12 +51,15 @@ internal fun EncounterDialog(
         confirmText = if (isCompleted) "Lưu chỉnh sửa" else "Hoàn tất khám",
         confirmEnabled = diagnosis.isNotBlank(),
         secondaryText = if (isCompleted) null else "Lưu nháp",
-        onSecondary = { onSave(symptoms, diagnosis, notes, false) },
+        onSecondary = { onSave(symptoms, diagnosis, notes, type, false) },
         isBusy = isBusy,
         error = error,
-        onConfirm = { onSave(symptoms, diagnosis, notes, true) },
+        onConfirm = { onSave(symptoms, diagnosis, notes, type, true) },
         onDismiss = onDismiss
     ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EncounterType.entries.forEach { MedCareFilterChip(it.label, type == it, { type = it }) }
+        }
         MedCareFormField("Triệu chứng", symptoms, { symptoms = it }, minLines = 2)
         MedCareFormField("Chẩn đoán (bắt buộc khi hoàn tất)", diagnosis, { diagnosis = it }, minLines = 2)
         MedCareFormField("Dặn dò cho bệnh nhân", notes, { notes = it }, minLines = 2)
@@ -157,22 +164,25 @@ internal fun AllergyDialog(
     isBusy: Boolean,
     error: String?,
     onSave: (substance: String, reaction: String, severity: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    declared: PatientAllergy? = null
 ) {
-    var substance by rememberSaveable { mutableStateOf("") }
-    var reaction by rememberSaveable { mutableStateOf("") }
+    var substance by rememberSaveable { mutableStateOf(declared?.substance.orEmpty()) }
+    var reaction by rememberSaveable { mutableStateOf(declared?.reaction.orEmpty()) }
     var severity by rememberSaveable { mutableStateOf("Nhe") }
     MedCareFormDialog(
-        title = "Ghi nhận dị ứng",
+        title = if (declared == null) "Ghi nhận dị ứng" else "Xác nhận dị ứng ${declared.substance}",
         subtitle = patientName,
-        confirmText = "Lưu dị ứng",
+        confirmText = if (declared == null) "Lưu dị ứng" else "Xác nhận",
         confirmEnabled = substance.isNotBlank(),
         isBusy = isBusy,
         error = error,
         onConfirm = { onSave(substance, reaction, severity) },
         onDismiss = onDismiss
     ) {
-        MedCareFormField("Thuốc hoặc chất gây dị ứng", substance, { substance = it }, maxLength = 100)
+        if (declared == null) {
+            MedCareFormField("Thuốc hoặc chất gây dị ứng", substance, { substance = it }, maxLength = 100)
+        }
         MedCareFormField("Biểu hiện", reaction, { reaction = it }, maxLength = 300, placeholder = "Phát ban, khó thở, sưng môi")
         Text("Mức độ", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

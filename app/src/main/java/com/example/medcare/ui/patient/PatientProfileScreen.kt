@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.medcare.data.Allergy
+import com.example.medcare.data.AllergyOperationResult
 import com.example.medcare.data.ClinicLabels
 import com.example.medcare.data.ClinicSchedule
 import com.example.medcare.data.ProfileValidation
@@ -91,7 +92,8 @@ import kotlinx.coroutines.withContext
 data class PatientProfileData(
     val patient: Patient,
     val charges: List<Charge>,
-    val allergies: List<Allergy> = emptyList()
+    val allergies: List<Allergy> = emptyList(),
+    val declaredAllergies: Int = 0
 )
 
 private data class PatientProfileEditData(
@@ -165,6 +167,9 @@ fun PatientProfileScreen(
     var infoDialogBody by remember(accountId) { mutableStateOf<String?>(null) }
     var editingProfile by remember(accountId) { mutableStateOf<PatientProfileEditData?>(null) }
     var isSavingProfile by remember(accountId) { mutableStateOf(false) }
+    var isDeclaringAllergy by remember(accountId) { mutableStateOf(false) }
+    var allergyError by remember(accountId) { mutableStateOf<String?>(null) }
+    var isSendingAllergy by remember(accountId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -200,7 +205,10 @@ fun PatientProfileScreen(
                 } else {
                     val charges = repository.getChargesForPatient(patient.id, accountId)
                     UiState.Success(
-                        PatientProfileData(patient, charges, repository.getAllergiesForPatient(patient.id, accountId))
+                        PatientProfileData(
+                            patient, charges, repository.getAllergiesForPatient(patient.id, accountId),
+                            repository.getPendingAllergyDeclarations(patient.id, accountId).size
+                        )
                     )
                 }
             }.getOrElse {
@@ -395,6 +403,20 @@ fun PatientProfileScreen(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             MedCareMenuRow(
+                                icon = Icons.Default.Warning,
+                                title = "Khai báo dị ứng",
+                                subtitle = if (data.declaredAllergies > 0) {
+                                    "${data.declaredAllergies} khai báo chờ bác sĩ xác nhận"
+                                } else {
+                                    "Báo thuốc hoặc chất bạn từng dị ứng"
+                                },
+                                onClick = {
+                                    allergyError = null
+                                    isDeclaringAllergy = true
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MedCareMenuRow(
                                 icon = Icons.Default.HealthAndSafety,
                                 title = "Bảo hiểm y tế",
                                 subtitle = "Thông tin thẻ và hạn sử dụng",
@@ -432,10 +454,10 @@ fun PatientProfileScreen(
                             MedCareMenuRow(
                                 icon = Icons.Default.Lock,
                                 title = "Mật khẩu & bảo mật",
-                                subtitle = "Tự đăng xuất sau 30 phút không dùng",
+                                subtitle = "Khóa tạm thời khi nhập sai nhiều lần",
                                 onClick = {
                                     infoDialogTitle = "Bảo mật tài khoản"
-                                    infoDialogBody = "Nhập sai mật khẩu 5 lần, tài khoản bị khóa 5 phút. Không dùng ứng dụng trong 30 phút, bạn sẽ được đăng xuất. Muốn đổi mật khẩu, gọi 1900 8866."
+                                    infoDialogBody = "Nhập sai mật khẩu 5 lần, tài khoản bị khóa 5 phút. Ứng dụng giữ đăng nhập đến khi bạn đăng xuất, nên hãy đăng xuất nếu dùng chung máy. Muốn đổi mật khẩu, gọi 1900 8866."
                                 }
                             )
                         }
@@ -526,6 +548,45 @@ fun PatientProfileScreen(
                 }
             }
         )
+    }
+
+    val declaringPatient = (uiState as? UiState.Success)?.data?.patient
+    if (isDeclaringAllergy && declaringPatient != null && repository != null) {
+        var substance by remember { mutableStateOf("") }
+        var reaction by remember { mutableStateOf("") }
+        MedCareFormDialog(
+            title = "Khai báo dị ứng",
+            confirmText = "Gửi khai báo",
+            confirmEnabled = substance.isNotBlank(),
+            isBusy = isSendingAllergy,
+            error = allergyError,
+            onDismiss = { isDeclaringAllergy = false },
+            onConfirm = {
+                scope.launch {
+                    isSendingAllergy = true
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            repository.submitPatientAllergyDeclaration(accountId, declaringPatient.id, substance, reaction)
+                        }.getOrElse { AllergyOperationResult.Error("Không gửi được khai báo. Vui lòng thử lại.") }
+                    }
+                    isSendingAllergy = false
+                    when (result) {
+                        is AllergyOperationResult.Success -> {
+                            isDeclaringAllergy = false
+                            infoDialogTitle = "Đã gửi khai báo"
+                            infoDialogBody = "Bác sĩ sẽ kiểm tra và xác nhận trước khi dị ứng này được dùng để cảnh báo kê đơn."
+                            reloadKey++
+                        }
+                        is AllergyOperationResult.Error -> allergyError = result.message
+                    }
+                }
+            }
+        ) {
+            MedCareFormField("Thuốc hoặc chất gây dị ứng", substance, { substance = it }, maxLength = 100)
+            MedCareFormField(
+                "Biểu hiện", reaction, { reaction = it }, maxLength = 300, placeholder = "Phát ban, khó thở, sưng môi"
+            )
+        }
     }
 
     editingProfile?.let { editData ->

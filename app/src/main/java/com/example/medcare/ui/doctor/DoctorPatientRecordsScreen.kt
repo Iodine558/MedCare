@@ -41,11 +41,15 @@ import java.time.LocalDate
 private data class RecordsData(
     val patients: List<Patient>,
     val duplicates: List<DuplicatePatientGroup>,
-    val today: Map<Long, QueueEntry>
+    val today: Map<Long, QueueEntry>,
+    /** Hồ sơ có lượt khám thuộc loại đang lọc; null khi không lọc theo loại. */
+    val ofType: Pair<EncounterType, Set<Long>>?
 )
 
 private sealed interface RecordDialog {
     data object Create : RecordDialog
+    data class PickAccount(val accounts: List<PatientAccountOption>) : RecordDialog
+    data class CreateForAccount(val account: PatientAccountOption) : RecordDialog
     data class Edit(val patient: Patient) : RecordDialog
     data class Delete(val patient: Patient) : RecordDialog
     data class Merge(val group: DuplicatePatientGroup) : RecordDialog
@@ -64,7 +68,8 @@ fun DoctorPatientRecordsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by rememberSaveable(accountId) { mutableStateOf("") }
-    var filter by rememberSaveable(accountId) { mutableIntStateOf(0) } // 0: tất cả, 1: có lịch hôm nay, 2: đang chờ
+    var filter by rememberSaveable(accountId) { mutableIntStateOf(0) } // 0: tất cả, 1: có lịch hôm nay, 2: đang chờ, từ 3: loại khám
+    val encounterType = EncounterType.entries.getOrNull(filter - 3)
     var uiState by remember(accountId) { mutableStateOf<UiState<RecordsData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var dialog by remember(accountId) { mutableStateOf<RecordDialog?>(null) }
@@ -78,7 +83,7 @@ fun DoctorPatientRecordsScreen(
 
     AutoRefreshEffect(key = accountId, intervalMillis = 10_000, enabled = repository != null) { reloadKey++ }
 
-    LaunchedEffect(accountId, repository, query, reloadKey) {
+    LaunchedEffect(accountId, repository, query, encounterType, reloadKey) {
         if (repository == null || bookings == null || accountId <= 0L) {
             uiState = UiState.Empty(title = "Chưa đăng nhập", message = "Đăng nhập tài khoản bác sĩ để xem hồ sơ.")
             return@LaunchedEffect
@@ -92,7 +97,10 @@ fun DoctorPatientRecordsScreen(
                         patients = repository.searchPatients(query.trim(), accountId),
                         duplicates = repository.findPotentialDuplicates(accountId),
                         today = bookings.getClinicQueueForStaff(accountId).filter { it.dateIso <= todayIso }
-                            .asReversed().associateBy { it.patientId }
+                            .asReversed().associateBy { it.patientId },
+                        ofType = encounterType?.let { type ->
+                            type to repository.searchPatients(query.trim(), accountId, type).map { it.id }.toSet()
+                        }
                     )
                 )
             } catch (error: CancellationException) {
@@ -135,6 +143,20 @@ fun DoctorPatientRecordsScreen(
             } else {
                 dialogError = error
             }
+        }
+    }
+
+    fun pickAccount() {
+        val store = repository ?: return
+        if (isBusy) return
+        isBusy = true
+        scope.launch {
+            val accounts = withContext(Dispatchers.IO) {
+                runCatching { store.getPatientAccountOptionsForDoctor(accountId) }
+            }
+            isBusy = false
+            accounts.onSuccess { open(RecordDialog.PickAccount(it)) }
+                .onFailure { notice = ActionNotice("Không tải được danh sách tài khoản. Vui lòng thử lại.", true) }
         }
     }
 
@@ -183,6 +205,7 @@ fun DoctorPatientRecordsScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+            TextButton(onClick = ::pickAccount, enabled = !isBusy) { Text("Tạo hồ sơ cho tài khoản đã đăng ký") }
         }
         val data = (uiState as? UiState.Success)?.data
         if (data == null) {
@@ -194,6 +217,8 @@ fun DoctorPatientRecordsScreen(
             val shown = when (filter) {
                 1 -> data.patients.filter { it.id in data.today }
                 2 -> data.patients.filter { it.id in waiting }
+                in 3..5 -> data.ofType?.takeIf { it.first == encounterType }?.second.orEmpty()
+                    .let { ids -> data.patients.filter { it.id in ids } }
                 else -> data.patients
             }
             LazyColumn(
@@ -206,6 +231,9 @@ fun DoctorPatientRecordsScreen(
                         MedCareFilterChip("Tất cả", filter == 0, { filter = 0 }, count = data.patients.size)
                         MedCareFilterChip("Có lịch hôm nay", filter == 1, { filter = 1 }, count = data.patients.count { it.id in data.today })
                         MedCareFilterChip("Đang chờ", filter == 2, { filter = 2 }, count = data.patients.count { it.id in waiting })
+                        EncounterType.entries.forEachIndexed { index, type ->
+                            MedCareFilterChip(type.label, filter == index + 3, { filter = index + 3 })
+                        }
                     }
                 }
                 items(data.duplicates, key = { group -> "dup-" + group.patients.joinToString("-") { it.id.toString() } + group.reason }) { group ->
@@ -287,6 +315,25 @@ fun DoctorPatientRecordsScreen(
                 createPatient(accountId, form.name, form.identityCard, form.isoBirthDate, form.gender, form.phone, form.address).errorOrNull()
             }
         }
+        is RecordDialog.PickAccount -> PickAccountDialog(current.accounts, { dialog = null }) { account ->
+            val linked = account.patient
+            if (linked == null) {
+                open(RecordDialog.CreateForAccount(account))
+            } else {
+                dialog = null
+                onOpenPatientExam(linked.id)
+            }
+        }
+        is RecordDialog.CreateForAccount -> PatientFormDialog(
+            null, isBusy, dialogError, { dialog = null }, "Tài khoản ${current.account.username}"
+        ) { form ->
+            run("Đã tạo hồ sơ của ${form.name.trim()}.") {
+                createPatientForAccount(
+                    accountId, current.account.accountId,
+                    form.name, form.identityCard, form.isoBirthDate, form.gender, form.phone, form.address
+                ).errorOrNull()
+            }
+        }
         is RecordDialog.Edit -> PatientFormDialog(current.patient, isBusy, dialogError, { dialog = null }) { form ->
             run("Đã cập nhật hồ sơ của ${form.name.trim()}.") {
                 updatePatient(
@@ -354,6 +401,39 @@ private fun PatientCard(
     }
 }
 
+@Composable
+private fun PickAccountDialog(
+    accounts: List<PatientAccountOption>,
+    onDismiss: () -> Unit,
+    onSelect: (PatientAccountOption) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chọn tài khoản bệnh nhân") },
+        text = {
+            if (accounts.isEmpty()) {
+                Text("Chưa có tài khoản bệnh nhân nào.")
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(accounts, key = { it.accountId }) { account ->
+                        MedCareCard(onClick = { onSelect(account) }) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(account.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${account.username}, " + if (account.patient == null) "chưa có hồ sơ" else "đã có hồ sơ, chạm để mở",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Đóng") } }
+    )
+}
+
 private data class PatientForm(
     val name: String,
     val identityCard: String,
@@ -370,6 +450,7 @@ private fun PatientFormDialog(
     isBusy: Boolean,
     error: String?,
     onDismiss: () -> Unit,
+    subtitle: String? = patient?.medicalRecordCode,
     onSave: (PatientForm) -> Unit
 ) {
     var name by rememberSaveable { mutableStateOf(patient?.fullName.orEmpty()) }
@@ -384,7 +465,7 @@ private fun PatientFormDialog(
     val phoneError = ProfileValidation.phoneError(phone)
     MedCareFormDialog(
         title = if (patient == null) "Tạo hồ sơ bệnh nhân" else "Sửa hồ sơ",
-        subtitle = patient?.medicalRecordCode,
+        subtitle = subtitle,
         confirmText = "Lưu hồ sơ",
         confirmEnabled = name.isNotBlank() && nameError == null && cardError == null && dateError == null && phoneError == null,
         isBusy = isBusy,

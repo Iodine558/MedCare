@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +46,7 @@ fun MedCareTopBar(
     hasAlertNotifications: Boolean = false,
     showNotificationDot: Boolean = !hasAlertNotifications,
     notificationContentDescription: String = "Thông báo",
+    notificationCount: Int? = null,
     onNotificationClick: () -> Unit = {},
     onProfileClick: (() -> Unit)? = null
 ) {
@@ -117,32 +120,13 @@ fun MedCareTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onNotificationClick) {
-                Box {
-                    Icon(
-                        imageVector = if (hasAlertNotifications) {
-                            Icons.Default.NotificationsActive
-                        } else {
-                            Icons.Default.Notifications
-                        },
-                        contentDescription = notificationContentDescription,
-                        tint = if (hasAlertNotifications) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    if (showNotificationDot) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.error)
-                                .align(Alignment.TopEnd)
-                        )
-                    }
-                }
-            }
+            NotificationIconButton(
+                onClick = onNotificationClick,
+                unreadCount = notificationCount,
+                hasAlertNotifications = hasAlertNotifications,
+                showNotificationDot = showNotificationDot,
+                contentDescription = notificationContentDescription
+            )
 
             if (onProfileClick != null) {
                 IconButton(onClick = onProfileClick) {
@@ -162,6 +146,34 @@ fun MedCareTopBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun NotificationIconButton(
+    onClick: () -> Unit,
+    unreadCount: Int? = null,
+    hasAlertNotifications: Boolean = false,
+    showNotificationDot: Boolean = false,
+    contentDescription: String = "Thông báo"
+) {
+    val alert = if (unreadCount != null) unreadCount > 0 else hasAlertNotifications
+    IconButton(onClick = onClick) {
+        BadgedBox(badge = {
+            if (unreadCount != null && unreadCount > 0) {
+                Badge { Text(if (unreadCount > 99) "99+" else unreadCount.toString()) }
+            } else if (unreadCount == null && showNotificationDot) {
+                Badge()
+            }
+        }) {
+            Icon(
+                imageVector = if (alert) Icons.Default.NotificationsActive else Icons.Default.Notifications,
+                contentDescription = if (unreadCount != null) {
+                    "$contentDescription, $unreadCount chưa đọc"
+                } else contentDescription,
+                tint = if (alert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

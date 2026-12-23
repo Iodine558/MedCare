@@ -1,6 +1,10 @@
 package com.example.medcare.ui.doctor
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,11 +13,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.core.app.NotificationManagerCompat
 import com.example.medcare.data.AppNotification
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.ui.components.AutoRefreshEffect
 import com.example.medcare.ui.components.MedCareTabTransition
+import com.example.medcare.data.PushNotifications
+import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,6 +37,8 @@ fun DoctorApp(
     account: AuthenticatedAccount = AuthenticatedAccount(-1L, UserRole.DOCTOR),
     repository: MedCareRepository? = null,
     isOnline: Boolean = true,
+    openNotifications: Boolean = false,
+    onNotificationsOpened: () -> Unit = {},
     onRetryConnection: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
@@ -48,7 +59,8 @@ fun DoctorApp(
         if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
             selectedDestination = DoctorDestination.EXAM
         } else if (selectedDestination == DoctorDestination.EXAM && selectedPatientId != null) {
-            selectedPatientId = null
+            // Quay lại bệnh án thì vẫn giữ bệnh nhân đang xem.
+            if (examReturnDestination != DoctorDestination.EMR) selectedPatientId = null
             if (examReturnDestination != DoctorDestination.EXAM) {
                 selectedDestination = examReturnDestination
             }
@@ -58,10 +70,10 @@ fun DoctorApp(
         }
     }
 
-    val selectedNavigationDestination = if (selectedDestination == DoctorDestination.PRESCRIPTIONS) {
-        DoctorDestination.EXAM
-    } else {
-        selectedDestination
+    val selectedNavigationDestination = when (selectedDestination) {
+        DoctorDestination.PRESCRIPTIONS -> DoctorDestination.EXAM
+        DoctorDestination.EMR -> DoctorDestination.RECORDS
+        else -> selectedDestination
     }
 
     var showDoctorNotificationDialog by remember(account.accountId) {
@@ -71,22 +83,66 @@ fun DoctorApp(
     var notificationReload by remember(account.accountId) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(account.accountId, repository, notificationReload) {
-        if (repository == null || account.accountId <= 0L) return@LaunchedEffect
-        notifications = withContext(Dispatchers.IO) { repository.getNotificationsForAccount(account.accountId) }
+    var notificationError by remember(account.accountId) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val isRemote = repository?.isRemoteApiEnabled == true
+    val hasFirebase = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    var notificationsEnabled by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
-    AutoRefreshEffect(key = account.accountId, enabled = repository != null) { notificationReload++ }
-    val hasUnread = notifications.any { !it.isRead }
-    val markAllRead: () -> Unit = {
-        scope.launch {
-            withContext(Dispatchers.IO) { repository?.markNotificationsAsRead(account.accountId) }
-            notificationReload++
-        }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    LaunchedEffect(account.accountId, isRemote) {
+        if (isRemote && hasFirebase && !notificationsEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    LaunchedEffect(account.accountId, repository, notificationReload) {
+        if (repository == null || account.accountId <= 0L) return@LaunchedEffect
+        notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        try {
+            notifications = withContext(Dispatchers.IO) { repository.getDoctorNotifications(account.accountId) }
+            notificationError = null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            notificationError = error.message ?: "Không thể tải thông báo."
+        }
+    }
+    AutoRefreshEffect(
+        key = account.accountId,
+        intervalMillis = if (isRemote) 15_000 else 5_000,
+        enabled = repository != null
+    ) { notificationReload++ }
+    LaunchedEffect(account.accountId) {
+        PushNotifications.doctorBookings.collect { if (it == account.accountId) notificationReload++ }
+    }
+    LaunchedEffect(openNotifications, account.accountId) {
+        if (openNotifications) {
+            showDoctorNotificationDialog = true
+            notificationReload++
+            onNotificationsOpened()
+        }
+    }
+    val hasUnread = notifications.any { !it.isRead }
+    val markAllRead: () -> Unit = {
+        val throughId = notifications.maxOfOrNull { it.id } ?: 0L
+        if (hasUnread && throughId > 0L) scope.launch {
+            try {
+                withContext(Dispatchers.IO) { repository?.markDoctorNotificationsRead(account.accountId, throughId) }
+                notificationReload++
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                notificationError = error.message ?: "Không thể đánh dấu thông báo đã đọc."
+            }
+        }
+    }
     MedCareRoleScaffold(
         destinations = DoctorDestination.entries.filterNot {
-            it == DoctorDestination.PRESCRIPTIONS
+            it == DoctorDestination.PRESCRIPTIONS || it == DoctorDestination.EMR
         },
         selectedDestination = selectedNavigationDestination,
         onSelectDestination = {
@@ -108,6 +164,20 @@ fun DoctorApp(
                 onNotificationClick = openNotificationDialog,
                 onOpenPatientExam = { patientId ->
                     examReturnDestination = DoctorDestination.RECORDS
+                    selectedPatientId = patientId
+                    selectedDestination = DoctorDestination.EMR
+                }
+            )
+            DoctorDestination.EMR -> DoctorEmrScreen(
+                accountId = account.accountId,
+                selectedPatientId = selectedPatientId,
+                repository = repository,
+                onBack = {
+                    selectedPatientId = null
+                    selectedDestination = DoctorDestination.RECORDS
+                },
+                onOpenExam = { patientId ->
+                    examReturnDestination = DoctorDestination.EMR
                     selectedPatientId = patientId
                     selectedDestination = DoctorDestination.EXAM
                 }
@@ -158,6 +228,13 @@ fun DoctorApp(
         if (showDoctorNotificationDialog) {
             DoctorNotificationDialog(
                 notifications = notifications,
+                errorMessage = notificationError,
+                hint = when {
+                    !isRemote -> null
+                    !hasFirebase -> "Ứng dụng chưa cấu hình Firebase nên không nhận được thông báo khi đang đóng."
+                    !notificationsEnabled -> "Thông báo đang tắt. Bật thông báo MedCare trong Cài đặt của máy."
+                    else -> null
+                },
                 onMarkAllRead = markAllRead,
                 onOpen = {
                     markAllRead()

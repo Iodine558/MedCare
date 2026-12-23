@@ -7,6 +7,8 @@ import com.example.medcare.data.AppointmentStatus
 import com.example.medcare.data.BookingActionResult
 import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.data.AllergyOperationResult
+import com.example.medcare.data.LabResultOperationResult
 import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.NotificationType
@@ -78,6 +80,30 @@ class PatientDoctorSyncTest {
             .single { it.appointmentId == appointmentId }.status
 
     @Test
+    fun declaredAllergyWaitsForDoctorThenWarnsOnPrescribing() {
+        book()
+        assertTrue(
+            repository.submitPatientAllergyDeclaration(patientAccount, patientId, "Ibuprofen", "Phát ban")
+                is AllergyOperationResult.Success
+        )
+        assertTrue("Khai báo dị ứng cần xác nhận" in titles(doctorAccount))
+        assertTrue(repository.getAllergiesForPatient(patientId, doctorAccount).none { it.substance == "Ibuprofen" })
+
+        // Bác sĩ ghi dị ứng khác thì khai báo đang chờ không được mất.
+        assertTrue(
+            repository.savePatientAllergy(doctorAccount, patientId, "Aspirin") is AllergyOperationResult.Success
+        )
+        val declared = repository.getPendingAllergyDeclarations(patientId, doctorAccount).single()
+        assertTrue(
+            repository.confirmPatientAllergy(doctorAccount, declared.id, "Phát ban", "Nang") is AllergyOperationResult.Success
+        )
+        assertTrue(repository.getPendingAllergyDeclarations(patientId, doctorAccount).isEmpty())
+        assertTrue(repository.getAllergiesForPatient(patientId, patientAccount).any { it.substance == "Ibuprofen" })
+        assertTrue("Bác sĩ đã xác nhận dị ứng" in titles(patientAccount))
+        assertTrue(repository.checkAllergyWarning(patientId, "Ibuprofen", doctorAccount).hasWarning)
+    }
+
+    @Test
     fun visitStaysInSyncFromBookingToCompletion() {
         val booking = book()
         assertTrue(repository.getUnreadNotificationCount(doctorAccount) > 0)
@@ -129,7 +155,10 @@ class PatientDoctorSyncTest {
     fun labResultPrescriptionAndAllergyReachThePatient() {
         val encounterId = requireNotNull(repository.openEncounterId(doctorAccount, patientId))
         val orderId = requireNotNull(repository.createLabOrder(doctorAccount, patientId, encounterId, "XET_NGHIEM", "Glucose máu"))
-        assertTrue(repository.saveLabResult(doctorAccount, orderId, "8.1", "mmol/L", "3.9-6.4"))
+        assertTrue(
+            repository.saveLabResult(doctorAccount, patientId, orderId, "8.1", "mmol/L", "3.9-6.4") is
+                LabResultOperationResult.Success
+        )
         val result = repository.getLabOrdersWithResultsForPatient(patientId, patientAccount).single { it.description == "Glucose máu" }
         assertEquals("8.1", result.result?.value)
 

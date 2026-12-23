@@ -26,6 +26,7 @@ class MedCareDatabase private constructor(
         if (db.isReadOnly) return
         if (hasTable(db, "accounts")) createNotificationTables(db)
         ensureQueueColumns(db)
+        ensureEncounterType(db)
         if (listOf("roles", "accounts", "doctors", "appointments", "encounters", "results").all { hasTable(db, it) }) {
             db.beginTransaction()
             try {
@@ -50,6 +51,12 @@ class MedCareDatabase private constructor(
             if (!hasColumn(db, "appointments", definition.substringBefore(' '))) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN $definition")
             }
+        }
+    }
+
+    private fun ensureEncounterType(db: SQLiteDatabase) {
+        if (hasTable(db, "encounters") && !hasColumn(db, "encounters", "encounter_type")) {
+            db.execSQL("ALTER TABLE encounters ADD COLUMN encounter_type TEXT NOT NULL DEFAULT 'OUTPATIENT'")
         }
     }
 
@@ -307,6 +314,7 @@ class MedCareDatabase private constructor(
                 encounter_time TEXT NOT NULL,
                 diagnosis TEXT,
                 notes TEXT,
+                encounter_type TEXT NOT NULL DEFAULT 'OUTPATIENT',
                 bp_systolic INTEGER,
                 bp_diastolic INTEGER,
                 pulse INTEGER,
@@ -497,6 +505,7 @@ class MedCareDatabase private constructor(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 12) ensureEncounterType(db)
         if (oldVersion < 10) {
             db.execSQL(
                 """
@@ -1241,7 +1250,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 12
 
         @Volatile
         private var instance: MedCareDatabase? = null
