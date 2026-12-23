@@ -1,11 +1,11 @@
 package com.example.medcare.ui.doctor
 
-import androidx.compose.foundation.Canvas
+
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
@@ -14,203 +14,122 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.medcare.data.Doctor
-import com.example.medcare.data.MedCareRepository
-import com.example.medcare.ui.components.MedCareCard
-import com.example.medcare.ui.components.MedCareDangerButton
-import com.example.medcare.ui.components.MedCareLogoutDialog
-import com.example.medcare.ui.components.MedCareMenuRow
-import com.example.medcare.ui.components.MedCareSectionHeader
-import com.example.medcare.ui.components.MedCareStateContent
-import com.example.medcare.ui.components.MedCareTonalButton
-import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.data.*
+import com.example.medcare.ui.components.*
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+private data class DoctorProfileData(val doctor: Doctor, val today: Int, val upcoming: Int)
 
 @Composable
 fun DoctorProfileScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    hasUnreadNotifications: Boolean = false,
     onProfileClick: () -> Unit = {},
-    onNotificationClick: (() -> Unit)? = null,
+    onNotificationClick: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
-    var uiState by remember(accountId) { mutableStateOf<UiState<Doctor>>(UiState.Loading) }
+    var uiState by remember(accountId) { mutableStateOf<UiState<DoctorProfileData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
-    var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
-    var showQrDialog by remember(accountId) { mutableStateOf(false) }
     var infoDialog by remember(accountId) { mutableStateOf<Pair<String, String>?>(null) }
+    var showQrDialog by remember(accountId) { mutableStateOf(false) }
+    var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
+    val context = LocalContext.current
 
     LaunchedEffect(accountId, reloadKey) {
-        if (repository == null || accountId < 0L) {
-            uiState = UiState.Success(Doctor(1L, 3L, "LIC-DEMO-001", "BS. Lê Thu Hà", "Nội tổng quát"))
+        if (repository == null || accountId <= 0L) {
+            uiState = UiState.Empty(title = "Chưa đăng nhập", message = "Đăng nhập tài khoản bác sĩ để xem hồ sơ.")
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
             runCatching {
-                val doc = repository.getDoctorByAccountId(accountId)
-                if (doc == null) {
+                val doctor = repository.getDoctorByAccountId(accountId)
+                if (doctor == null) {
                     UiState.Empty(
                         title = "Chưa có hồ sơ bác sĩ",
                         message = "Không tìm thấy thông tin hành nghề gắn với tài khoản này."
                     )
                 } else {
-                    UiState.Success(doc)
+                    val today = LocalDate.now().toString()
+                    val active = repository.getAppointmentsForDoctor(accountId).map { it.appointment }
+                        .filter { it.status in AppointmentStatus.active }
+                    UiState.Success(
+                        DoctorProfileData(
+                            doctor,
+                            today = active.count { it.time.startsWith(today) },
+                            upcoming = active.count { it.time.take(10) > today }
+                        )
+                    )
                 }
-            }.getOrElse {
-                UiState.Error(
-                    title = "Không thể tải hồ sơ bác sĩ",
-                    message = "Vui lòng thử lại sau."
-                )
-            }
+            }.getOrElse { UiState.Error(title = "Không thể tải hồ sơ bác sĩ", message = "Vui lòng thử lại sau.") }
         }
     }
-
-    val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(scrollState)
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
         MedCareTopBar(
             roleSubtitle = "BÁC SĨ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo ca trực",
-            onNotificationClick = { onNotificationClick?.invoke() },
+            hasAlertNotifications = hasUnreadNotifications,
+            showNotificationDot = false,
+            onNotificationClick = onNotificationClick,
             onProfileClick = onProfileClick
         )
-
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Column {
-                Text(
-                    text = "Hồ sơ bác sĩ",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.semantics { heading() }
-                )
-                Text(
-                    text = "Quản lý thông tin cá nhân và lịch công tác",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
+            Text(
+                "Hồ sơ bác sĩ",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading() }
+            )
             MedCareStateContent(
                 state = uiState,
                 loadingMessage = "Đang tải hồ sơ bác sĩ...",
                 onRetry = { reloadKey++ }
-            ) { doctor ->
-                MedCareCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = CircleShape,
-                                modifier = Modifier.size(56.dp)
-                            ) {
+            ) { data ->
+                val doctor = data.doctor
+                val room = ClinicSchedule.roomFor(doctor.id)
+                MedCareCard(containerColor = MaterialTheme.colorScheme.primary) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Surface(color = MaterialTheme.colorScheme.onPrimary, shape = CircleShape, modifier = Modifier.size(56.dp)) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(30.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
+                                    Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 }
                             }
                             Column {
+                                Text(doctor.fullName, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    text = doctor.fullName,
-                                    style = MaterialTheme.typography.titleLarge
+                                    "${doctor.specialty ?: "Đa khoa"}, $room",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = "${doctor.specialty ?: "Đa khoa"} • Mã CCHN: ${doctor.licenseCode}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    "Mã CCHN ${doctor.licenseCode}",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                             }
                         }
-
                         MedCareTonalButton(
-                            text = "Thông tin hành nghề",
-                            icon = Icons.Default.Edit,
-                            onClick = {
-                                infoDialog = "Thông tin hành nghề Bác sĩ" to "Họ tên: ${doctor.fullName}\nChuyên khoa: ${doctor.specialty ?: "Đa khoa"}\nMã CCHN: ${doctor.licenseCode}\nBệnh viện: Bệnh viện Đa khoa MedCare (Cơ sở 1)\nTrạng thái tài khoản: Đã xác thực (Hoạt động)"
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                MedCareSectionHeader(title = "Chứng chỉ & Công tác")
-
-                MedCareCard(containerColor = MaterialTheme.colorScheme.primary) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "CHỨNG CHỈ HÀNH NGHỀ BÁC SĨ",
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Badge,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = doctor.fullName,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = "CCHN: ${doctor.licenseCode} • ${doctor.specialty ?: "Nội tổng quát"}",
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-
-                        MedCareTonalButton(
-                            text = "Xem mã QR thông tin bác sĩ",
+                            text = "Mã QR thông tin bác sĩ",
                             icon = Icons.Default.QrCode,
                             containerColor = MaterialTheme.colorScheme.onPrimary,
                             contentColor = MaterialTheme.colorScheme.primary,
@@ -224,231 +143,96 @@ fun DoctorProfileScreen(
                     Column {
                         MedCareMenuRow(
                             icon = Icons.Default.Event,
-                            title = "Lịch trực & Ca làm việc",
-                            subtitle = "Quản lý ca trực tại bệnh viện",
+                            title = "Giờ khám và lịch hẹn",
+                            subtitle = "Hôm nay ${data.today} lượt, sắp tới ${data.upcoming} lịch",
                             onClick = {
-                                infoDialog = "Lịch trực & Ca làm việc" to "• Ca Sáng: 07:30 - 11:30 (Phòng khám 204)\n• Ca Chiều: 13:00 - 17:00 (Phòng khám 204)\n• Trực cấp cứu: Thứ Sáu tuần 2 & 4 hàng tháng\n• Tổng số ca trực tháng này: 16 ca"
-                            }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MedCareMenuRow(
-                            icon = Icons.Default.WorkspacePremium,
-                            title = "Bằng cấp & Chứng chỉ chuyên môn",
-                            subtitle = "Bằng CKI, CCHN và chứng chỉ đào tạo",
-                            onClick = {
-                                infoDialog = "Bằng cấp & Chứng chỉ chuyên môn" to "1. Bằng Bác sĩ Chuyên khoa I (Nội khoa) - Đại học Y Dược TP.HCM\n2. Chứng chỉ Hành nghề Y số LIC-DEMO-001 do Sở Y tế cấp\n3. Chứng chỉ An toàn Tiêm chủng & Quản lý EMR Bệnh viện\n4. Chứng chỉ Đào tạo Y học gia đình & Khám bệnh từ xa"
-                            }
-                        )
-                    }
-                }
-
-                MedCareSectionHeader(title = "Cài đặt & Quyền riêng tư")
-                MedCareCard {
-                    Column {
-                        MedCareMenuRow(
-                            icon = Icons.Default.Draw,
-                            title = "Chữ ký số & Đơn thuốc điện tử",
-                            subtitle = "Cấu hình ký số đơn thuốc chuẩn BYT",
-                            onClick = {
-                                infoDialog = "Chữ ký số & Đơn thuốc điện tử" to "Trạng thái Chữ ký số: Đã kích hoạt (Token ID: MED-SIG-2026)\nTự động đính kèm chữ ký số vào Đơn thuốc điện tử theo Thông tư 26/2025/TT-BYT."
+                                infoDialog = "Giờ khám và lịch hẹn" to
+                                    "Nơi khám: $room\nSáng: 08:00 - 11:00\nChiều: 13:30 - 16:30\nTối: 17:30 - 21:30\nChủ nhật chỉ khám buổi sáng.\n\nMỗi khung 30 phút nhận tối đa ${ClinicSchedule.SLOT_CAPACITY} bệnh nhân. Hôm nay còn ${data.today} lượt đang mở, ${data.upcoming} lịch trong những ngày tới."
                             }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         MedCareMenuRow(
                             icon = Icons.Default.NotificationsActive,
-                            title = "Thông báo ca trực & Báo động",
-                            subtitle = "Nhận cảnh báo cấp cứu và bệnh nhân mới",
+                            title = "Cài đặt thông báo",
+                            subtitle = "Mở quyền thông báo của MedCare trên máy",
                             onClick = {
-                                infoDialog = "Thông báo & Báo động" to "• Bật thông báo lịch hẹn bệnh nhân mới đặt: Đang bật\n• Bật báo động bệnh nhân cấp cứu: Đang bật\n• Âm báo ưu tiên: Chuông Y tế MedCare"
-                            }
+                                context.openNotificationSettings()                            }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         MedCareMenuRow(
                             icon = Icons.Default.Lock,
-                            title = "Mật khẩu & Bảo mật",
-                            subtitle = "Mật khẩu có Salt & Xác thực OTP hai lớp",
+                            title = "Bảo mật tài khoản",
+                            subtitle = "Mật khẩu, OTP và phiên đăng nhập",
                             onClick = {
-                                infoDialog = "Cài đặt Bảo mật" to "Chuẩn mã hóa: SHA-256 + Per-account Salt\nXác thực 2 lớp OTP: Bắt buộc cho Bác sĩ & Quản trị\nLần đổi mật khẩu gần nhất: 10/12/2026."
-                            }
-                        )
-                    }
-                }
-
-                MedCareSectionHeader(title = "Hỗ trợ kỹ thuật")
-                MedCareCard {
-                    Column {
-                        MedCareMenuRow(
-                            icon = Icons.AutoMirrored.Filled.Help,
-                            title = "Hướng dẫn quy trình khám bệnh",
-                            subtitle = "Tài liệu quy trình 1 bước EMR",
-                            onClick = {
-                                infoDialog = "Quy trình Khám bệnh EMR" to "1. Chọn Bệnh nhân từ Hàng đợi ➔ Gọi vào khám (ĐANG_KHAM)\n2. Kiểm tra Tiền sử & Cảnh báo Dị ứng đỏ\n3. Cập nhật Sinh hiệu & Chẩn đoán đợt khám\n4. Kê đơn thuốc từ Danh mục ➔ Hoàn thành khám (HOAN_THANH)"
+                                infoDialog = "Bảo mật tài khoản" to
+                                    "Tài khoản bác sĩ cần mã OTP mỗi lần đăng nhập và tự đăng xuất khi hết phiên.\n\nMọi lần tạo, sửa, xóa hồ sơ, đơn thuốc và lịch hẹn đều được ghi vào nhật ký. Muốn đổi mật khẩu, liên hệ quản trị viên."
                             }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         MedCareMenuRow(
-                            icon = Icons.Default.SupportAgent,
-                            title = "Hỗ trợ CNTT Bệnh viện (IT Support)",
-                            subtitle = "Tổng đài kỹ thuật: 1900 8866",
+                            icon = Icons.AutoMirrored.Filled.Help,
+                            title = "Quy trình khám trên MedCare",
+                            subtitle = "Từ check-in tới hẹn tái khám",
                             onClick = {
-                                infoDialog = "Hỗ trợ Kỹ thuật CNTT" to "Tổng đài hỗ trợ sự cố EMR / Phần mềm 24/7: 1900 8866\nEmail Kỹ thuật: it-support@medcare.vn\nPhòng Máy chủ: Tầng 4, Tòa nhà Điều hành MedCare"
+                                infoDialog = "Quy trình khám trên MedCare" to
+                                    "1. Bệnh nhân check-in bằng QR và nhận số.\n2. Bấm Gọi bệnh nhân tiếp theo trong tab Khám.\n3. Kiểm tra dị ứng, đo sinh hiệu, mở phiếu khám.\n4. Chỉ định cận lâm sàng và trả kết quả nếu cần.\n5. Kê đơn. Ứng dụng cảnh báo dị ứng và trùng nhóm thuốc.\n6. Hoàn tất khám. Bệnh nhân nhận chẩn đoán và dặn dò.\n7. Hẹn tái khám nếu cần."
                             }
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MedCareDangerButton(
-                        text = "Đăng xuất",
-                        onClick = { showLogoutDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "MedCare • Hệ thống Quản lý Y tế Bệnh viện",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center
-                    )
-                }
+                MedCareDangerButton("Đăng xuất", { showLogoutDialog = true }, Modifier.fillMaxWidth())
 
-                // Realistic QR Code Dialog
                 if (showQrDialog) {
                     AlertDialog(
                         onDismissRequest = { showQrDialog = false },
-                        title = {
-                            Text(
-                                "Mã QR Bác sĩ Hành nghề",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center
-                            )
-                        },
+                        title = { Text("Mã QR bác sĩ") },
                         text = {
+                            val payload = "MedCare\n${doctor.fullName}\n${doctor.specialty ?: "Đa khoa"}\nCCHN: ${doctor.licenseCode}\n$room"
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(16.dp),
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier.padding(8.dp)
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.padding(16.dp)
-                                    ) {
-                                        // Compose Canvas Realistic QR Matrix Code Drawing
-                                        Canvas(modifier = Modifier.size(180.dp)) {
-                                            val sizePx = size.width
-                                            val gridSize = 21 // 21x21 QR Version 1 grid
-                                            val cellSize = sizePx / gridSize
-
-                                            // White background
-                                            drawRect(color = Color.White, size = size)
-
-                                            // Helper to draw QR finder pattern (top-left, top-right, bottom-left)
-                                            fun drawFinderPattern(startX: Int, startY: Int) {
-                                                // Outer 7x7 black square
-                                                drawRect(
-                                                    color = Color.Black,
-                                                    topLeft = Offset(startX * cellSize, startY * cellSize),
-                                                    size = Size(7 * cellSize, 7 * cellSize)
-                                                )
-                                                // Inner 5x5 white square
-                                                drawRect(
-                                                    color = Color.White,
-                                                    topLeft = Offset((startX + 1) * cellSize, (startY + 1) * cellSize),
-                                                    size = Size(5 * cellSize, 5 * cellSize)
-                                                )
-                                                // Center 3x3 black square
-                                                drawRect(
-                                                    color = Color.Black,
-                                                    topLeft = Offset((startX + 2) * cellSize, (startY + 2) * cellSize),
-                                                    size = Size(3 * cellSize, 3 * cellSize)
-                                                )
-                                            }
-
-                                            drawFinderPattern(0, 0)
-                                            drawFinderPattern(14, 0)
-                                            drawFinderPattern(0, 14)
-
-                                            // Draw pseudo-random realistic QR matrix pixels
-                                            val hash = (doctor.licenseCode + doctor.fullName).hashCode()
-                                            for (r in 0 until gridSize) {
-                                                for (c in 0 until gridSize) {
-                                                    // Skip finder pattern zones
-                                                    if ((r < 8 && c < 8) || (r < 8 && c >= 13) || (r >= 13 && c < 8)) continue
-
-                                                    val isBlack = ((r * 31 + c * 17 + hash) % 3) == 0
-                                                    if (isBlack) {
-                                                        drawRect(
-                                                            color = Color.Black,
-                                                            topLeft = Offset(c * cellSize, r * cellSize),
-                                                            size = Size(cellSize, cellSize)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(doctor.fullName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF131B2E))
-                                        Text("CCHN: ${doctor.licenseCode}", fontSize = 12.sp, color = Color(0xFF006194), fontWeight = FontWeight.SemiBold)
-                                        Text("Khoa: ${doctor.specialty ?: "Nội tổng quát"}", fontSize = 12.sp, color = Color(0xFF3F4850))
-                                    }
+                                val bitmap = remember(payload) { createQrBitmap(payload, 512) }
+                                bitmap?.let {
+                                    Image(it.asImageBitmap(), contentDescription = "Mã QR của ${doctor.fullName}", modifier = Modifier.size(220.dp))
                                 }
-                                Text("Mã QR xác thực thông tin bác sĩ trên hệ thống y tế MedCare EMR.", fontSize = 11.sp, color = Color(0xFF707881), textAlign = TextAlign.Center)
+                                Text(
+                                    "Quét bằng máy ảnh để xem họ tên, chuyên khoa, mã CCHN và phòng khám.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         },
-                        confirmButton = {
-                            Button(
-                                onClick = { showQrDialog = false },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194))
-                            ) {
-                                Text("Đóng")
-                            }
-                        }
+                        confirmButton = { TextButton(onClick = { showQrDialog = false }) { Text("Đóng") } }
                     )
                 }
             }
         }
     }
 
+    infoDialog?.let { (title, content) ->
+        AlertDialog(
+            onDismissRequest = { infoDialog = null },
+            title = { Text(title) },
+            text = { Text(content, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { infoDialog = null }) { Text("Đóng") } }
+        )
+    }
     MedCareLogoutDialog(
         visible = showLogoutDialog,
-        roleDescription = "tài khoản Bác sĩ",
+        roleDescription = "tài khoản bác sĩ",
         onDismiss = { showLogoutDialog = false },
         onConfirmLogout = {
             showLogoutDialog = false
             onLogout()
         }
     )
-
-    infoDialog?.let { (title, body) ->
-        AlertDialog(
-            onDismissRequest = { infoDialog = null },
-            title = { Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
-            text = { Text(body, fontSize = 13.sp, color = Color(0xFF3F4850)) },
-            confirmButton = {
-                TextButton(
-                    onClick = { infoDialog = null },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("Đóng")
-                }
-            }
-        )
-    }
 }
 
 @Preview(showBackground = true)
 @Composable
 fun DoctorProfileScreenPreview() {
-    MedCareTheme {
-        DoctorProfileScreen()
-    }
+    MedCareTheme { DoctorProfileScreen() }
 }

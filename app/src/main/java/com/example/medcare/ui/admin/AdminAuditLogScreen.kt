@@ -40,7 +40,18 @@ import androidx.compose.ui.unit.dp
 import com.example.medcare.data.AuditLogEntry
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
-import com.example.medcare.ui.components.MedCareAlertBanner
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.medcare.data.AuditLogCsv
+import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.ui.components.ActionNotice
+import com.example.medcare.ui.components.MedCareNotice
+import java.io.IOException
+import java.time.LocalDate
+import kotlinx.coroutines.launch
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
 import com.example.medcare.ui.components.MedCareFilterChip
@@ -69,14 +80,34 @@ fun AdminAuditLogScreen(
     var selectedCategory by remember(accountId) { mutableIntStateOf(0) } // 0: Tất cả, 1: Tài khoản/Bảo mật, 2: Lâm sàng
     var uiState by remember(accountId) { mutableStateOf<UiState<List<AuditLogEntry>>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
-    var statusNotice by remember(accountId) { mutableStateOf<String?>(null) }
+    var statusNotice by remember(accountId) { mutableStateOf<ActionNotice?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val logs = (uiState as? UiState.Success)?.data
+        if (uri != null && logs != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    try {
+                        val stream = context.contentResolver.openOutputStream(uri, "wt")
+                        stream?.use { it.write(AuditLogCsv.build(logs).toByteArray(Charsets.UTF_8)) }
+                        stream != null
+                    } catch (error: IOException) {
+                        Log.e("AdminAuditLog", "Could not export audit log", error)
+                        false
+                    }
+                }
+                statusNotice = if (saved) ActionNotice("Đã lưu ${logs.size} bản ghi ra tệp CSV.")
+                else ActionNotice("Không ghi được tệp. Hãy chọn thư mục khác.", true)
+            }
+        }
+    }
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
             uiState = UiState.Success(previewAuditLogs())
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val logs = repository.getAuditLogsForAdmin(accountId)
@@ -110,8 +141,11 @@ fun AdminAuditLogScreen(
             roleBadge = UserRole.ADMIN.displayBadge(),
             roleBadgeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
             roleBadgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            showNotificationDot = false,
+            notificationContentDescription = "Tải lại nhật ký",
             onNotificationClick = {
-                statusNotice = "Nhật ký kiểm toán được lưu cục bộ không thể chỉnh sửa từ giao diện người dùng."
+                reloadKey++
+                statusNotice = ActionNotice("Đã tải lại nhật ký.")
             },
             onProfileClick = onProfileClick
         )
@@ -123,23 +157,8 @@ fun AdminAuditLogScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MedCareStatusBadge(
-                        text = "GIÁM SÁT EMR AUDIT LOG",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    MedCareStatusBadge(
-                        text = "Immutable Trail",
-                        containerColor = MaterialTheme.medCareColors.successContainer,
-                        contentColor = MaterialTheme.medCareColors.onSuccessContainer
-                    )
-                }
                 Text(
-                    text = "Truy vết Pháp lý & An toàn Bệnh án",
+                    text = "Nhật ký hệ thống",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.semantics { heading() }
@@ -177,13 +196,13 @@ fun AdminAuditLogScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Quy chuẩn HIPAA & Bộ Y Tế",
+                            text = "Không sửa, không xóa từ ứng dụng",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Ghi vết các thao tác thay đổi tài khoản, đặt lịch, chẩn đoán và kê đơn nhằm đảm bảo minh bạch và chống truy cập trái phép.",
+                            text = "Ghi lại thay đổi tài khoản, đặt lịch, chẩn đoán, kê đơn và sao lưu cùng người thực hiện.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -191,17 +210,7 @@ fun AdminAuditLogScreen(
                 }
             }
 
-            if (statusNotice != null) {
-                MedCareAlertBanner(
-                    icon = Icons.Default.Verified,
-                    title = "Thông tin xuất kiểm toán",
-                    message = statusNotice.orEmpty(),
-                    containerColor = MaterialTheme.medCareColors.infoContainer,
-                    contentColor = MaterialTheme.medCareColors.onInfoContainer,
-                    accentColor = MaterialTheme.colorScheme.primary
-                )
-            }
-
+            MedCareNotice(notice = statusNotice, onDismiss = { statusNotice = null })
             MedCareStateContent(
                 state = uiState,
                 loadingMessage = "Đang tải nhật ký kiểm toán...",
@@ -247,10 +256,10 @@ fun AdminAuditLogScreen(
                         onClick = { reloadKey++ }
                     )
                     MedCareTonalButton(
-                        text = "Xuất báo cáo (KAN-25)",
+                        text = "Xuất CSV",
                         icon = Icons.Default.FileDownload,
                         onClick = {
-                            statusNotice = "Tính năng xuất PDF/CSV ký số đang được theo dõi mở rộng ở KAN-25. Hiện có ${logs.size} bản ghi hợp lệ."
+                            exportCsv.launch("medcare-nhat-ky-${LocalDate.now()}.csv")
                         }
                     )
                 }
@@ -297,6 +306,7 @@ fun AdminAuditLogScreen(
                     val query = searchQuery.trim()
                     val matchesQuery = query.isEmpty() ||
                         entry.action.contains(query, ignoreCase = true) ||
+                        AuditLogCsv.label(entry.action).contains(query, ignoreCase = true) ||
                         (entry.actorName?.contains(query, ignoreCase = true) == true) ||
                         (entry.details?.contains(query, ignoreCase = true) == true) ||
                         (entry.entityId?.contains(query, ignoreCase = true) == true)
@@ -304,7 +314,7 @@ fun AdminAuditLogScreen(
                 }
 
                 MedCareSectionHeader(
-                    title = "Nhật ký thời gian thực (${filtered.size})"
+                    title = "Bản ghi (${filtered.size})"
                 )
 
                 if (filtered.isEmpty()) {
@@ -379,7 +389,7 @@ private fun AuditLogEntryCard(entry: AuditLogEntry) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MedCareStatusBadge(
-                    text = entry.action,
+                    text = AuditLogCsv.label(entry.action),
                     containerColor = if (isCritical) {
                         MaterialTheme.colorScheme.errorContainer
                     } else {
@@ -392,7 +402,7 @@ private fun AuditLogEntryCard(entry: AuditLogEntry) {
                     }
                 )
                 Text(
-                    text = entry.createdAt.replace("T", " "),
+                    text = ClinicSchedule.formatDateTime(entry.createdAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

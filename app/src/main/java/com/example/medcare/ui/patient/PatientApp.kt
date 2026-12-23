@@ -23,7 +23,9 @@ import com.example.medcare.data.PatientUpdate
 import com.example.medcare.data.PatientUpdateDestination
 import com.example.medcare.data.PatientUpdatesReadStore
 import com.example.medcare.data.UserRole
+import com.example.medcare.data.patientMessageUpdates
 import com.example.medcare.data.patientUpdates
+import com.example.medcare.ui.components.MedCareTabTransition
 import com.example.medcare.ui.components.MedCareRoleScaffold
 import com.example.medcare.ui.components.PatientDestination
 import com.example.medcare.ui.state.UiState
@@ -73,7 +75,7 @@ fun PatientApp(
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 notificationReload++
-                delay(30_000)
+                delay(15_000)
             }
         }
     }
@@ -86,7 +88,7 @@ fun PatientApp(
             val loaded = withContext(Dispatchers.IO) {
                 val patient = repository.getPatientByAccountId(account.accountId)
                     ?: return@withContext null
-                patientUpdates(
+                patientMessageUpdates(repository.getNotificationsForAccount(account.accountId)) + patientUpdates(
                     repository.getAppointmentDetailsForPatient(patient.id, account.accountId),
                     repository.getLabOrdersWithResultsForPatient(patient.id, account.accountId)
                 )
@@ -107,7 +109,7 @@ fun PatientApp(
             Log.w("PatientUpdates", "Unable to load patient updates: ${error.javaClass.simpleName}")
             notificationState = UiState.Error(
                 title = "Không thể tải thông báo",
-                message = "Vui lòng kiểm tra kết nối và thử lại.",
+                message = if (isOnline) "Có lỗi khi đọc dữ liệu. Vui lòng thử lại." else "Vui lòng kiểm tra kết nối và thử lại.",
                 isOffline = !isOnline
             )
         }
@@ -168,6 +170,8 @@ fun PatientApp(
                 selectedDestination = when (destination) {
                     PatientUpdateDestination.APPOINTMENTS -> PatientDestination.APPOINTMENTS
                     PatientUpdateDestination.RESULTS -> PatientDestination.LAB_RESULTS
+                    PatientUpdateDestination.PRESCRIPTIONS -> PatientDestination.HOME
+                    PatientUpdateDestination.PROFILE -> PatientDestination.PROFILE
                 }
             }
         )
@@ -194,7 +198,7 @@ fun PatientApp(
         }
     ) {
         val navigateToProfile = { selectedDestination = PatientDestination.PROFILE }
-        when (selectedDestination) {
+        MedCareTabTransition(selectedDestination) { destination -> when (destination) {
             PatientDestination.HOME -> PatientHomeScreen(
                 accountId = account.accountId,
                 repository = repository,
@@ -221,6 +225,8 @@ fun PatientApp(
                 repository = repository,
                 isOnline = isOnline,
                 onProfileClick = navigateToProfile,
+                onNotificationClick = openNotifications,
+                hasUnreadNotifications = hasUnreadNotifications,
                 onBookingCompleted = { selectedDestination = PatientDestination.HOME }
             )
             PatientDestination.APPOINTMENTS -> PatientAppointmentsScreen(
@@ -239,7 +245,7 @@ fun PatientApp(
                 onLogout = onLogout,
                 onHelpClick = { showHelpScreen = true }
             )
-        }
+        } }
     }
 }
 

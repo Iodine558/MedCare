@@ -158,7 +158,7 @@ class MedCareApiClient(
             val rawText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
 
             if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                onUnauthorized()
+                if (requireAuth) onUnauthorized()
                 throw ApiException.UnauthorizedException()
             }
             if (statusCode !in 200..299) {

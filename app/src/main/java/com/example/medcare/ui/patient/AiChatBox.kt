@@ -110,6 +110,9 @@ private val sampleMessages = listOf(
     )
 )
 
+private const val LOCAL_GREETING =
+    "Xin chào! Đang dùng dữ liệu mẫu nên mình trả lời theo hướng dẫn có sẵn trong ứng dụng, không thay thế bác sĩ. Bạn có thể hỏi về đặt lịch, BHYT, kết quả hoặc thuốc."
+
 private val quickReplies = listOf(
     "Tôi nên chuẩn bị gì trước khi khám?",
     "Đặt lịch khám như thế nào?",
@@ -135,7 +138,11 @@ fun AiChatBox(
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
-    val messages = remember { mutableStateListOf(*sampleMessages.toTypedArray()) }
+    val usesServer = repository?.isRemoteApiEnabled == true
+    val showOffline = !isOnline && usesServer
+    val messages = remember(usesServer) {
+        mutableStateListOf(if (usesServer) sampleMessages[0] else sampleMessages[0].copy(text = LOCAL_GREETING))
+    }
     var nextId by remember { mutableIntStateOf(sampleMessages.size) }
     var isSending by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -198,7 +205,7 @@ fun AiChatBox(
 
         messages.add(ChatMessage(nextId++, text, true))
         inputText = ""
-        if (!isOnline) {
+        if (showOffline) {
             onRetryConnection()
             messages.add(
                 ChatMessage(
@@ -364,7 +371,7 @@ fun AiChatBox(
                                                 style = MaterialTheme.typography.titleSmall
                                             )
                                             Text(
-                                                text = if (isOnline) "Hỏi đáp sức khỏe tổng quát" else "Mất kết nối mạng",
+                                                text = if (!showOffline) "Hỏi đáp sức khỏe tổng quát" else "Mất kết nối mạng",
                                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
                                                 style = MaterialTheme.typography.labelSmall
                                             )
@@ -387,7 +394,7 @@ fun AiChatBox(
                                 }
                             }
 
-                            if (!isOnline) {
+                            if (showOffline) {
                                 Box(modifier = Modifier.padding(8.dp)) {
                                     MedCareAlertBanner(
                                         icon = Icons.Default.WifiOff,
@@ -472,7 +479,7 @@ fun AiChatBox(
                                     onValueChange = { inputText = it.take(4000) },
                                     placeholder = {
                                         Text(
-                                            text = if (isOnline) "Hỏi về sức khỏe, lịch khám..." else "Đang ngoại tuyến...",
+                                            text = if (!showOffline) "Hỏi về sức khỏe, lịch khám..." else "Đang ngoại tuyến...",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

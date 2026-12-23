@@ -725,3 +725,69 @@ UPDATE dbo.audit_logs
 SET details = N'Khởi tạo dữ liệu mẫu hư cấu'
 WHERE [action] = N'RESET_SEED' AND entity_type = N'DATABASE';
 GO
+
+/*
+    Bổ sung để khớp với ứng dụng: sinh hiệu dạng số, thông báo hai chiều,
+    danh mục thuốc đầy đủ và tìm nhanh khung giờ. Chạy lại nhiều lần không lỗi.
+*/
+IF COL_LENGTH(N'dbo.encounters', N'bp_systolic') IS NULL
+BEGIN
+    ALTER TABLE dbo.encounters ADD
+        bp_systolic INT NULL,
+        bp_diastolic INT NULL,
+        pulse INT NULL,
+        temperature DECIMAL(4,1) NULL,
+        weight DECIMAL(5,1) NULL,
+        height DECIMAL(5,1) NULL,
+        spo2 INT NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.notifications', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.notifications (
+        id BIGINT IDENTITY(1,1) NOT NULL
+            CONSTRAINT PK_notifications PRIMARY KEY,
+        recipient_account_id BIGINT NOT NULL,
+        sender_account_id BIGINT NULL,
+        title NVARCHAR(200) NOT NULL,
+        message NVARCHAR(2000) NOT NULL,
+        type NVARCHAR(50) NOT NULL,
+        is_read BIT NOT NULL
+            CONSTRAINT DF_notifications_is_read DEFAULT (0),
+        created_at DATETIME2(0) NOT NULL,
+        CONSTRAINT FK_notifications_recipient
+            FOREIGN KEY (recipient_account_id) REFERENCES dbo.accounts(id)
+            ON DELETE CASCADE,
+        CONSTRAINT FK_notifications_sender
+            FOREIGN KEY (sender_account_id) REFERENCES dbo.accounts(id)
+            ON DELETE NO ACTION
+    );
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_notifications_recipient')
+    CREATE INDEX IX_notifications_recipient ON dbo.notifications(recipient_account_id, is_read);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_appointments_doctor_time')
+    CREATE INDEX IX_appointments_doctor_time ON dbo.appointments(doctor_id, appointment_time);
+GO
+
+INSERT INTO dbo.medicines
+    (medicine_code, name, category, active_ingredient, unit, dosage_form, default_usage)
+SELECT v.code, v.name, v.category, v.active_ingredient, v.unit, v.dosage_form, v.default_usage
+FROM (VALUES
+    (N'MED-006', N'Cefuroxime 500mg', N'Kháng sinh', N'Cefuroxime', N'Viên', N'Viên nén bao phim', N'Uống 1 viên x 2 lần/ngày sau ăn'),
+    (N'MED-007', N'Omeprazole 20mg', N'Tiêu hóa', N'Omeprazole', N'Viên', N'Viên nang', N'Uống 1 viên trước bữa ăn sáng 30 phút'),
+    (N'MED-008', N'Esomeprazole 40mg', N'Tiêu hóa', N'Esomeprazole', N'Viên', N'Viên nén bao tan trong ruột', N'Uống 1 viên trước ăn sáng 30 phút'),
+    (N'MED-009', N'Cetirizine 10mg', N'Hô hấp', N'Cetirizine Dihydrochloride', N'Viên', N'Viên nén bao phim', N'Uống 1 viên buổi tối trước khi đi ngủ'),
+    (N'MED-010', N'Salbutamol 2mg', N'Hô hấp', N'Salbutamol', N'Viên', N'Viên nén', N'Uống 1 viên x 3-4 lần/ngày'),
+    (N'MED-011', N'Efferalgan 500mg', N'Giảm đau hạ sốt', N'Paracetamol', N'Viên', N'Viên sủi', N'Hòa tan 1 viên trong 150ml nước khi đau sốt'),
+    (N'MED-012', N'Meloxicam 7.5mg', N'Kháng viêm NSAID', N'Meloxicam', N'Viên', N'Viên nén', N'Uống 1 viên/ngày sau bữa ăn')
+) v(code, name, category, active_ingredient, unit, dosage_form, default_usage)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.medicines m WHERE m.medicine_code = v.code);
+
+-- Chỉ số mẫu 7.2 g/dL nằm ngoài khoảng 12-16 nhưng lại ghi là bình thường.
+UPDATE dbo.results
+SET result_value = N'13.2'
+WHERE result_code = N'RES-DEMO-001' AND result_value = N'7.2' AND status = N'BINH_THUONG';
+GO

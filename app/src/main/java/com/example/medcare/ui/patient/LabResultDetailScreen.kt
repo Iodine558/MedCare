@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.data.LabGuide
 import com.example.medcare.data.LabOrderWithResult
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareStatusBadge
@@ -132,6 +134,7 @@ internal fun LabResultDetailScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            LabFlagText(item)
                             result.unit?.takeIf { it.isNotBlank() }?.let {
                                 DetailField(label = "Đơn vị", value = it)
                             }
@@ -143,6 +146,7 @@ internal fun LabResultDetailScreen(
                             labResultStatus(result.status)?.let {
                                 DetailField(label = "Trạng thái do cơ sở ghi nhận", value = it)
                             }
+                            LabGuide.explain(item.description)?.let { DetailField(label = "Chỉ số này là gì?", value = it) }
                         }
                     }
                 }
@@ -163,7 +167,7 @@ internal fun LabResultDetailScreen(
                             DetailField("Mã kết quả", result.code)
                             DetailField(
                                 "Thời gian trả kết quả",
-                                result.time?.takeIf { it.isNotBlank() }?.replace("T", " ")
+                                result.time?.takeIf { it.isNotBlank() }?.let(ClinicSchedule::formatDateTime)
                                     ?: "Chưa được cung cấp"
                             )
                         }

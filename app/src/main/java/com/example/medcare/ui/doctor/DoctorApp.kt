@@ -4,10 +4,19 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.medcare.data.AppNotification
 import com.example.medcare.data.AuthenticatedAccount
+import com.example.medcare.ui.components.AutoRefreshEffect
+import com.example.medcare.ui.components.MedCareTabTransition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.DoctorDestination
@@ -58,6 +67,22 @@ fun DoctorApp(
     var showDoctorNotificationDialog by remember(account.accountId) {
         mutableStateOf(false)
     }
+    var notifications by remember(account.accountId) { mutableStateOf<List<AppNotification>>(emptyList()) }
+    var notificationReload by remember(account.accountId) { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(account.accountId, repository, notificationReload) {
+        if (repository == null || account.accountId <= 0L) return@LaunchedEffect
+        notifications = withContext(Dispatchers.IO) { repository.getNotificationsForAccount(account.accountId) }
+    }
+    AutoRefreshEffect(key = account.accountId, enabled = repository != null) { notificationReload++ }
+    val hasUnread = notifications.any { !it.isRead }
+    val markAllRead: () -> Unit = {
+        scope.launch {
+            withContext(Dispatchers.IO) { repository?.markNotificationsAsRead(account.accountId) }
+            notificationReload++
+        }
+    }
 
     MedCareRoleScaffold(
         destinations = DoctorDestination.entries.filterNot {
@@ -74,10 +99,11 @@ fun DoctorApp(
         val navigateToProfile = { selectedDestination = DoctorDestination.PROFILE }
         val openNotificationDialog = { showDoctorNotificationDialog = true }
 
-        when (selectedDestination) {
+        MedCareTabTransition(selectedDestination) { destination -> when (destination) {
             DoctorDestination.RECORDS -> DoctorPatientRecordsScreen(
                 accountId = account.accountId,
                 repository = repository,
+                hasUnreadNotifications = hasUnread,
                 onProfileClick = navigateToProfile,
                 onNotificationClick = openNotificationDialog,
                 onOpenPatientExam = { patientId ->
@@ -90,6 +116,7 @@ fun DoctorApp(
                 accountId = account.accountId,
                 selectedPatientId = selectedPatientId,
                 repository = repository,
+                hasUnreadNotifications = hasUnread,
                 onProfileClick = navigateToProfile,
                 onNotificationClick = openNotificationDialog,
                 onOpenPatientExam = { patientId ->
@@ -107,27 +134,37 @@ fun DoctorApp(
                 selectedPatientId = selectedPatientId,
                 repository = repository,
                 onProfileClick = navigateToProfile,
-                onNotificationClick = openNotificationDialog
+                onNotificationClick = openNotificationDialog,
+                hasUnreadNotifications = hasUnread,
+                onBack = { selectedDestination = DoctorDestination.EXAM }
             )
             DoctorDestination.REPORTS -> DoctorReportsScreen(
                 accountId = account.accountId,
                 repository = repository,
                 onProfileClick = navigateToProfile,
-                onNotificationClick = openNotificationDialog
+                onNotificationClick = openNotificationDialog,
+                hasUnreadNotifications = hasUnread
             )
             DoctorDestination.PROFILE -> DoctorProfileScreen(
                 accountId = account.accountId,
                 repository = repository,
+                hasUnreadNotifications = hasUnread,
                 onProfileClick = navigateToProfile,
                 onNotificationClick = openNotificationDialog,
                 onLogout = onLogout
             )
-        }
+        } }
 
         if (showDoctorNotificationDialog) {
             DoctorNotificationDialog(
-                accountId = account.accountId,
-                repository = repository,
+                notifications = notifications,
+                onMarkAllRead = markAllRead,
+                onOpen = {
+                    markAllRead()
+                    showDoctorNotificationDialog = false
+                    selectedPatientId = null
+                    selectedDestination = DoctorDestination.EXAM
+                },
                 onDismiss = { showDoctorNotificationDialog = false }
             )
         }

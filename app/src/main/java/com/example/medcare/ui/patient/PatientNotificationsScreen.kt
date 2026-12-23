@@ -19,6 +19,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.Icon
@@ -78,7 +80,7 @@ fun PatientNotificationsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Luôn cập nhật", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Theo dõi lịch khám và kết quả xét nghiệm tại đây.",
+                                "Lịch khám, kết quả, đơn thuốc và chẩn đoán từ bác sĩ.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -105,7 +107,7 @@ fun PatientNotificationsScreen(
                     }
                 }
                 items(state.data, key = { it.fingerprint }) { update ->
-                    PatientUpdateCard(update, onClick = { onNavigate(update.destination) })
+                    PatientUpdateCard(update, Modifier.animateItem(), onClick = { onNavigate(update.destination) })
                 }
                 item {
                     Text(
@@ -134,9 +136,14 @@ fun PatientNotificationsScreen(
 }
 
 @Composable
-private fun PatientUpdateCard(update: PatientUpdate, onClick: () -> Unit) {
-    val isAppointment = update.destination == PatientUpdateDestination.APPOINTMENTS
-    MedCareCard(onClick = onClick) {
+private fun PatientUpdateCard(update: PatientUpdate, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val (category, action, icon) = when (update.destination) {
+        PatientUpdateDestination.APPOINTMENTS -> Triple("LỊCH KHÁM", "Xem lịch khám", Icons.Default.Event)
+        PatientUpdateDestination.RESULTS -> Triple("KẾT QUẢ XÉT NGHIỆM", "Xem kết quả", Icons.Default.Science)
+        PatientUpdateDestination.PRESCRIPTIONS -> Triple("ĐƠN THUỐC", "Xem đơn thuốc", Icons.Default.Medication)
+        PatientUpdateDestination.PROFILE -> Triple("HỒ SƠ BỆNH ÁN", "Xem hồ sơ", Icons.Default.Person)
+    }
+    MedCareCard(onClick = onClick, modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -150,7 +157,7 @@ private fun PatientUpdateCard(update: PatientUpdate, onClick: () -> Unit) {
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        if (isAppointment) Icons.Default.Event else Icons.Default.Science,
+                        icon,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp)
                     )
@@ -158,14 +165,14 @@ private fun PatientUpdateCard(update: PatientUpdate, onClick: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    if (isAppointment) "LỊCH KHÁM" else "KẾT QUẢ XÉT NGHIỆM",
+                    category,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(update.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(update.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    if (isAppointment) "Xem lịch khám" else "Xem kết quả",
+                    action,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )

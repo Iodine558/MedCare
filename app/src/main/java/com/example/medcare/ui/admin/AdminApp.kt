@@ -12,6 +12,7 @@ import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.AdminDestination
 import com.example.medcare.ui.components.MedCareRoleScaffold
+import com.example.medcare.ui.components.MedCareTabTransition
 import com.example.medcare.ui.theme.MedCareTheme
 
 @Composable
@@ -38,8 +39,10 @@ fun AdminApp(
         onRetryConnection = onRetryConnection
     ) {
         val navigateToProfile = { selectedDestination = AdminDestination.PROFILE }
-        when (selectedDestination) {
+        val openAuditLog = { selectedDestination = AdminDestination.AUDIT_LOG }
+        MedCareTabTransition(selectedDestination) { destination -> when (destination) {
             AdminDestination.ACCOUNTS -> AdminAccountsScreen(
+                onNotificationClick = openAuditLog,
                 accountId = account.accountId,
                 repository = repository,
                 onProfileClick = navigateToProfile
@@ -50,6 +53,7 @@ fun AdminApp(
                 onProfileClick = navigateToProfile
             )
             AdminDestination.SECURITY -> AdminSecurityScreen(
+                onNotificationClick = openAuditLog,
                 accountId = account.accountId,
                 repository = repository,
                 isOnline = isOnline,
@@ -64,7 +68,7 @@ fun AdminApp(
                 onNavigateToSecurity = { selectedDestination = AdminDestination.SECURITY },
                 onLogout = onLogout
             )
-        }
+        } }
     }
 }
 

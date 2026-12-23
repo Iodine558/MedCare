@@ -10,7 +10,25 @@ data class PatientUpdate(
     val destination: PatientUpdateDestination
 )
 
-enum class PatientUpdateDestination { APPOINTMENTS, RESULTS }
+enum class PatientUpdateDestination { APPOINTMENTS, RESULTS, PRESCRIPTIONS, PROFILE }
+
+/** Lịch khám và kết quả đã có mục riêng ở [patientUpdates]; phần này thêm đơn thuốc, chẩn đoán và dị ứng. */
+fun patientMessageUpdates(notifications: List<AppNotification>): List<PatientUpdate> =
+    notifications.mapNotNull { item ->
+        val destination = when (item.type) {
+            NotificationType.REMINDER -> PatientUpdateDestination.APPOINTMENTS
+            NotificationType.PRESCRIPTION -> PatientUpdateDestination.PRESCRIPTIONS
+            NotificationType.ENCOUNTER -> PatientUpdateDestination.PROFILE
+            NotificationType.ALLERGY -> PatientUpdateDestination.PROFILE
+            else -> return@mapNotNull null
+        }
+        PatientUpdate(
+            title = item.title,
+            detail = "${item.message}\n${ClinicSchedule.formatDateTime(item.createdAt)}",
+            fingerprint = updateFingerprint("message", item.id, item.title, item.message),
+            destination = destination
+        )
+    }
 
 fun patientUpdates(
     appointments: List<AppointmentDetails>,
@@ -18,18 +36,10 @@ fun patientUpdates(
 ): List<PatientUpdate> {
     val appointmentUpdates = appointments.map { details ->
         val appointment = details.appointment
-        val status = when (appointment.status) {
-            "DA_DAT" -> "Đã đặt"
-            "DA_XAC_NHAN" -> "Đã xác nhận"
-            "DA_CHECK_IN" -> "Đã check-in"
-            "DANG_KHAM" -> "Đang khám"
-            "HOAN_THANH" -> "Hoàn thành"
-            "DA_HUY" -> "Đã hủy"
-            else -> appointment.status
-        }
+        val status = AppointmentStatus.label(appointment.status)
         PatientUpdate(
             title = "Lịch khám ${appointment.code}: $status",
-            detail = "${appointment.time.replace('T', ' ')} · ${details.doctorName}",
+            detail = "${ClinicSchedule.formatDateTime(appointment.time)} · ${details.doctorName}",
             fingerprint = updateFingerprint(
                 "appointment", appointment.id, appointment.status, appointment.time,
                 details.doctorName, details.doctorSpecialty
@@ -42,7 +52,7 @@ fun patientUpdates(
         if (result == null || order.orderStatus == "DA_HUY") return@mapNotNull null
         PatientUpdate(
             title = "Có kết quả: ${order.description}",
-            detail = listOfNotNull(order.orderCode, result.time).joinToString(" · "),
+            detail = listOfNotNull(order.orderCode, result.time?.let(ClinicSchedule::formatDateTime)).joinToString(" · "),
             fingerprint = updateFingerprint(
                 "result", order.orderId, result.id, result.status, result.time,
                 result.value, result.unit, result.referenceRange, order.description

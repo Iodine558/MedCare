@@ -4,6 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.medcare.data.MedCareDatabase
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Permission
+import com.example.medcare.data.BookingCheckInRepository
 import com.example.medcare.data.AuthSessionManager
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.UserRole
@@ -222,6 +223,32 @@ class MedCareDatabaseInstrumentedTest {
             assertEquals("Nguyễn Minh An", cursor.getString(0))
             assertTrue(cursor.isNull(1))
         }
+    }
+
+    @Test
+    fun openingCurrentVersionDatabaseRepairsMissingQueueColumnsAndMedicines() {
+        database.writableDatabase.close()
+        database.close()
+        // Bản phát hành cũ: cùng số phiên bản nhưng chưa có cột hàng đợi và chỉ có 5 thuốc.
+        context.openOrCreateDatabase(TEST_DATABASE, android.content.Context.MODE_PRIVATE, null).use { old ->
+            listOf("queue_number", "room_name", "checked_in_at").forEach {
+                old.execSQL("ALTER TABLE appointments DROP COLUMN $it")
+            }
+            old.execSQL("DELETE FROM medicines WHERE medicine_code > 'MED-005'")
+            old.execSQL("UPDATE medicines SET name = 'Tên đã sửa' WHERE medicine_code = 'MED-001'")
+        }
+
+        database = MedCareDatabase.forTesting(context, TEST_DATABASE)
+        repository = MedCareRepository(database)
+        val doctor = requireNotNull(repository.authenticate("BS-DEMO-001", "medcare123", "DOCTOR"))
+        val queue = BookingCheckInRepository(context, database, repository)
+            .getClinicQueueForStaff(doctor)
+
+        assertTrue(queue.isNotEmpty())
+        assertTrue(repository.searchPatients("", doctor).isNotEmpty())
+        val medicines = repository.searchMedicines()
+        assertEquals(12, medicines.size)
+        assertTrue(medicines.any { it.name == "Tên đã sửa" })
     }
 
     @Test
@@ -529,7 +556,7 @@ class MedCareDatabaseInstrumentedTest {
         assertEquals("Penicillin V 500mg", medicines.first().name)
 
         val antibiotics = repository.searchMedicines(category = "Kháng sinh")
-        assertEquals(2, antibiotics.size)
+        assertEquals(3, antibiotics.size)
 
         val services = repository.searchServices(category = "XET_NGHIEM")
         assertEquals(1, services.size)

@@ -5,6 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -20,7 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -49,10 +54,17 @@ import kotlinx.coroutines.withContext
 
 
 class MainActivity : ComponentActivity() {
+    private val sessionManager by lazy { AuthSessionManager(applicationContext) }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        sessionManager.extend()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val database = MedCareDatabase.getInstance(applicationContext)
-        val sessionManager = AuthSessionManager(applicationContext)
+
         val networkMonitor = NetworkMonitor(applicationContext)
         database.writableDatabase
         lifecycleScope.launch(Dispatchers.IO) {
@@ -87,14 +99,8 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onConnectionLost = {
-                            runOnUiThread {
-                                sessionManager.revoke()
-                                pendingAccessToken = null
-                                pendingIsDemo = false
-                                isDemoMode = false
-                                authenticatedAccount = null
-                                sessionNotice = "Server connection lost. You have been logged out."
-                            }
+                            // Mất mạng tạm thời không phải lý do đăng xuất; màn hình tự báo lỗi và cho thử lại.
+                            runOnUiThread { networkMonitor.refresh() }
                         }
                     )
                 }
@@ -200,8 +206,12 @@ class MainActivity : ComponentActivity() {
                                         }
                                     } catch (e: ApiException.OfflineException) {
                                         LoginResult.Failure(e.message ?: "Mất kết nối tới máy chủ thử nghiệm.")
-                                    } catch (e: ApiException.ServerException) {
+                                    } catch (_: ApiException.UnauthorizedException) {
                                         sessionManager.registerFailedAttempt(identifier, now)
+                                        LoginResult.Failure("Sai định danh, mật khẩu hoặc vai trò.")
+                                    } catch (e: ApiException.ServerException) {
+                                        // Chỉ tính sai mật khẩu khi máy chủ từ chối thông tin, không tính lỗi máy chủ.
+                                        if (e.code in 400..499 && e.code != 429) sessionManager.registerFailedAttempt(identifier, now)
                                         LoginResult.Failure(e.message ?: "Đăng nhập thất bại.")
                                     } catch (e: Exception) {
                                         LoginResult.Failure("Không thể kết nối máy chủ: ${e.message ?: "Lỗi không xác định"}")
@@ -226,8 +236,26 @@ class MainActivity : ComponentActivity() {
                 } else {
                     // Khóa trạng thái compose chặt chẽ theo accountId + role để xóa sạch dữ liệu cũ khi đổi tài khoản
                     key(activeAccount.accountId, activeAccount.role) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            when (activeAccount.role) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (isDemoMode) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Chế độ demo, dữ liệu mẫu",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (isDemoMode) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
+                            ) { when (activeAccount.role) {
                                 UserRole.DOCTOR -> DoctorApp(
                                     account = activeAccount,
                                     repository = repository,
@@ -249,26 +277,7 @@ class MainActivity : ComponentActivity() {
                                     onRetryConnection = { networkMonitor.refresh() },
                                     onLogout = logout
                                 )
-                            }
-
-                            if (isDemoMode) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .statusBarsPadding()
-                                        .padding(top = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "CHẾ ĐỘ DEMO (DỮ LIỆU MẪU)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
+                            } }                        }
                 }
             }
         }

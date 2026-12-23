@@ -1,1145 +1,518 @@
 package com.example.medcare.ui.doctor
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.database.SQLException
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import com.example.medcare.data.DuplicatePatientGroup
-import com.example.medcare.data.MedCareRepository
-import com.example.medcare.data.MergePatientResult
-import com.example.medcare.data.Patient
-import com.example.medcare.data.PatientOperationResult
-import com.example.medcare.data.BookingActionResult
-import com.example.medcare.data.BookingCheckInRepository
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.medcare.data.*
+import com.example.medcare.ui.components.*
+import com.example.medcare.ui.state.UiState
+import com.example.medcare.ui.theme.MedCareTheme
+import com.example.medcare.ui.theme.medCareColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
+private data class RecordsData(
+    val patients: List<Patient>,
+    val duplicates: List<DuplicatePatientGroup>,
+    val today: Map<Long, QueueEntry>
+)
+
+private sealed interface RecordDialog {
+    data object Create : RecordDialog
+    data class Edit(val patient: Patient) : RecordDialog
+    data class Delete(val patient: Patient) : RecordDialog
+    data class Merge(val group: DuplicatePatientGroup) : RecordDialog
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DoctorPatientRecordsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    hasUnreadNotifications: Boolean = false,
     onProfileClick: () -> Unit = {},
-    onNotificationClick: (() -> Unit)? = null,
+    onNotificationClick: () -> Unit = {},
     onOpenPatientExam: (Long) -> Unit = {}
 ) {
-    val requestingAccountId = accountId
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var searchQuery by remember(accountId) { mutableStateOf("") }
-    var selectedFilter by remember(accountId) { mutableStateOf(0) } // 0: Tất cả, 1: Nội trú, 2: Ngoại trú, 3: Cấp cứu
+    var query by rememberSaveable(accountId) { mutableStateOf("") }
+    var filter by rememberSaveable(accountId) { mutableIntStateOf(0) } // 0: tất cả, 1: có lịch hôm nay, 2: đang chờ
+    var uiState by remember(accountId) { mutableStateOf<UiState<RecordsData>>(UiState.Loading) }
+    var reloadKey by remember(accountId) { mutableIntStateOf(0) }
+    var dialog by remember(accountId) { mutableStateOf<RecordDialog?>(null) }
+    var dialogError by remember(accountId) { mutableStateOf<String?>(null) }
+    var isBusy by remember(accountId) { mutableStateOf(false) }
+    var notice by remember(accountId) { mutableStateOf<ActionNotice?>(null) }
+    var showScanner by remember(accountId) { mutableStateOf(false) }
+    val bookings = remember(context, repository) {
+        repository?.let { BookingCheckInRepository(context, appointmentRepository = it) }
+    }
 
-    var refreshTrigger by remember(accountId) { mutableIntStateOf(0) }
-    var showCreateDialog by remember(accountId) { mutableStateOf(false) }
-    var patientToEdit by remember(accountId) { mutableStateOf<Patient?>(null) }
-    var patientToDelete by remember(accountId) { mutableStateOf<Patient?>(null) }
-    var mergeGroupToConfirm by remember(accountId) { mutableStateOf<DuplicatePatientGroup?>(null) }
+    AutoRefreshEffect(key = accountId, intervalMillis = 10_000, enabled = repository != null) { reloadKey++ }
 
-    var statusMessage by remember(accountId) { mutableStateOf<String?>(null) }
-    var errorMessage by remember(accountId) { mutableStateOf<String?>(null) }
-    var showQrScanner by remember(accountId) { mutableStateOf(false) }
-    var isCheckingIn by remember(accountId) { mutableStateOf(false) }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showQrScanner = true
-        } else {
-            errorMessage = "Cần cấp quyền camera để quét mã QR check-in."
+    LaunchedEffect(accountId, repository, query, reloadKey) {
+        if (repository == null || bookings == null || accountId <= 0L) {
+            uiState = UiState.Empty(title = "Chưa đăng nhập", message = "Đăng nhập tài khoản bác sĩ để xem hồ sơ.")
+            return@LaunchedEffect
         }
-    }
-
-    val dbPatients = remember(searchQuery, refreshTrigger, repository) {
-        repository?.searchPatients(searchQuery, requestingAccountId) ?: emptyList()
-    }
-
-    val duplicateGroups = remember(refreshTrigger, repository) {
-        repository?.findPotentialDuplicates(requestingAccountId) ?: emptyList()
-    }
-
-    val scrollState = rememberScrollState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFFAF8FF))
-            .verticalScroll(scrollState)
-            .padding(bottom = 24.dp)
-    ) {
-        // Top App Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("MedCare", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = Color(0xFF006194))
-                        Surface(
-                            color = Color(0xFF86F2E4),
-                            shape = RoundedCornerShape(99.dp)
-                        ) {
-                            Text(
-                                "Bác sĩ CKI",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF006F66),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text("Hồ Sơ Bệnh Nhân", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF3F4850))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showCreateDialog = true }) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = "Tạo hồ sơ mới", tint = Color(0xFF006194))
-                }
-                IconButton(onClick = { onNotificationClick?.invoke() }) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = "Thông báo khẩn cấp", tint = Color(0xFF006194))
-                }
-                Surface(
-                    onClick = onProfileClick,
-                    shape = CircleShape,
-                    color = Color(0xFF006194),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Hồ sơ cá nhân",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
+        if (query.isNotBlank()) delay(250) // chờ gõ xong rồi mới tìm
+        val loaded: UiState<RecordsData> = withContext(Dispatchers.IO) {
+            try {
+                val todayIso = LocalDate.now().toString()
+                UiState.Success(
+                    RecordsData(
+                        patients = repository.searchPatients(query.trim(), accountId),
+                        duplicates = repository.findPotentialDuplicates(accountId),
+                        today = bookings.getClinicQueueForStaff(accountId).filter { it.dateIso <= todayIso }
+                            .asReversed().associateBy { it.patientId }
+                    )
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("PatientRecords", "Could not load records", error)
+                UiState.Error(title = "Không thể tải hồ sơ", message = "Có lỗi khi đọc dữ liệu. Bấm Thử lại, nếu vẫn lỗi hãy mở lại ứng dụng.")
             }
         }
+        if (loaded !is UiState.Error || uiState !is UiState.Success) uiState = loaded
+    }
 
+    fun open(next: RecordDialog) {
+        dialogError = null
+        dialog = next
+    }
+
+    /** [action] trả về null khi thành công, ngược lại là thông báo lỗi. */
+    fun run(success: String, action: MedCareRepository.() -> String?) {
+        val store = repository ?: return
+        if (isBusy) return
+        isBusy = true
+        dialogError = null
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    store.action()
+                } catch (exception: ApiException) {
+                    exception.message ?: "Máy chủ chưa xử lý được yêu cầu."
+                } catch (exception: SQLException) {
+                    Log.e("PatientRecords", "Could not save", exception)
+                    "Không lưu được dữ liệu. Vui lòng thử lại."
+                }
+            }
+            isBusy = false
+            if (error == null) {
+                dialog = null
+                notice = ActionNotice(success)
+                reloadKey++
+            } else {
+                dialogError = error
+            }
+        }
+    }
+
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showScanner = true
+        else notice = ActionNotice("Cần quyền camera để quét mã. Bật quyền trong Cài đặt của máy rồi thử lại.", true)
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        MedCareTopBar(
+            roleSubtitle = "Hồ sơ bệnh nhân",
+            roleBadge = "Bác sĩ",
+            hasAlertNotifications = hasUnreadNotifications,
+            showNotificationDot = false,
+            onNotificationClick = onNotificationClick,
+            onProfileClick = onProfileClick
+        )
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Toast / Feedback Banners
-            statusMessage?.let { msg ->
-                Surface(
-                    color = Color(0xFFE8F5E9),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(msg, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF2E7D32))
-                        IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(20.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Đóng", tint = Color(0xFF2E7D32))
+            MedCareNotice(notice = notice, onDismiss = { notice = null })
+            MedCareSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Mã hồ sơ, CCCD, SĐT hoặc họ tên",
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MedCareTonalButton(
+                    text = "Quét mã QR",
+                    icon = Icons.Default.QrCodeScanner,
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            showScanner = true
+                        } else {
+                            cameraPermission.launch(Manifest.permission.CAMERA)
                         }
-                    }
-                }
-            }
-
-            errorMessage?.let { err ->
-                Surface(
-                    color = Color(0xFFFFEBEE),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(err, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFFC62828))
-                        IconButton(onClick = { errorMessage = null }, modifier = Modifier.size(20.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Đóng", tint = Color(0xFFC62828))
-                        }
-                    }
-                }
-            }
-
-            // Search & QR Scanner & Create Button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Mã BN, CCCD, SĐT hoặc họ tên...", fontSize = 14.sp, color = Color(0xFF707881)) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF707881)) },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = Color.White,
-                        focusedContainerColor = Color.White,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedBorderColor = Color(0xFF006194)
-                    ),
+                    },
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    onClick = {
-                        if (isCheckingIn) return@Surface
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                            PackageManager.PERMISSION_GRANTED
-                        ) {
-                            showQrScanner = true
-                        } else {
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        }
-                    },
-                    color = Color.White,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.size(48.dp),
-                    shadowElevation = 1.dp
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Quét mã QR", tint = Color(0xFF006194))
-                    }
-                }
-            }
-
-            // Quick Status Filter Pills
-            val doctorFilterScrollState = rememberScrollState()
-            Row(
-                modifier = Modifier.horizontalScroll(doctorFilterScrollState),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val totalCount = if (repository != null) dbPatients.size else 1248
-                DoctorFilterChip(title = "Tất cả ($totalCount)", selected = selectedFilter == 0, onClick = { selectedFilter = 0 })
-                DoctorFilterChip(title = "Nội trú (42)", selected = selectedFilter == 1, onClick = { selectedFilter = 1 })
-                DoctorFilterChip(title = "Ngoại trú (118)", selected = selectedFilter == 2, onClick = { selectedFilter = 2 })
-                DoctorFilterChip(title = "Cấp cứu (5)", selected = selectedFilter == 3, onClick = { selectedFilter = 3 }, isAlert = true)
-            }
-
-            // Triage Alert Banner: Duplicate Data (Dynamic from DB or static sample)
-            val firstDupGroup = duplicateGroups.firstOrNull()
-            if (firstDupGroup != null) {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFE0B2)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFE65100)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    firstDupGroup.patients.size.toString(),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            Column {
-                                Text("Phát hiện trùng khớp dữ liệu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF2A1700))
-                                Text(
-                                    "${firstDupGroup.reason} (${firstDupGroup.patients.joinToString { it.medicalRecordCode }})",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF3F4850)
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = { mergeGroupToConfirm = firstDupGroup },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF825100)),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text("Gộp ngay", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            } else if (repository == null) {
-                // Static preview banner when repository is null
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFE0B2)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFE65100)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("2", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                            Column {
-                                Text("Phát hiện trùng khớp dữ liệu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF2A1700))
-                                Text("CCCD 079084001234 khớp với 2 hồ sơ số hiệu BN-2024-0891 và BN-2022-1102.", fontSize = 11.sp, color = Color(0xFF3F4850))
-                            }
-                        }
-                        Button(
-                            onClick = { },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF825100)),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text("Gộp ngay", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // Display DB Patients or Sample Patients
-            if (repository != null) {
-                if (dbPatients.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Không tìm thấy hồ sơ bệnh nhân phù hợp", fontSize = 14.sp, color = Color(0xFF707881))
-                    }
-                } else {
-                    dbPatients.forEach { patient ->
-                        DoctorPatientCard(
-                            name = patient.fullName,
-                            ageGender = "${patient.dateOfBirth ?: "Chưa rõ DOB"} · ${patient.gender ?: "Chưa rõ giới tính"}",
-                            id = patient.medicalRecordCode,
-                            status = "Đã lưu hồ sơ",
-                            statusColor = Color(0xFF006194),
-                            statusBg = Color(0xFFEAEDFF),
-                            cccd = patient.identityCard?.let { "CCCD: $it" },
-                            extraNote = patient.phone?.let { "SĐT: $it" } ?: patient.address?.let { "Đ/c: $it" },
-                            actionLabel = "Xem EMR",
-                            onActionClick = { onOpenPatientExam(patient.id) },
-                            onEditClick = { patientToEdit = patient },
-                            onDeleteClick = { patientToDelete = patient }
-                        )
-                    }
-                }
-            } else {
-                // Static preview patient cards
-                DoctorPatientCard(
-                    name = "Trần Văn An",
-                    ageGender = "54t · Nam",
-                    id = "BN-2024-0891",
-                    status = "Chờ khám · P.204",
-                    statusColor = Color(0xFF006194),
-                    statusBg = Color(0xFFEAEDFF),
-                    cccd = "CCCD: 079084001234",
-                    allergy = "DỊ ỨNG: Penicillin, Thuốc kháng viêm NSAIDs",
-                    bhyt = "BHYT: GD4791029381xxx (Đúng tuyến 100%)",
-                    extraNote = "Đã nạp viện phí",
-                    actionLabel = "Xem EMR"
-                )
-
-                DoctorPatientCard(
-                    name = "Lê Thị Mai",
-                    ageGender = "32t · Nữ",
-                    id = "BN-2024-0902",
-                    status = "Có kết quả CLS",
-                    statusColor = Color(0xFF006A61),
-                    statusBg = Color(0xFF86F2E4),
-                    cccd = "CCCD: 079192005678",
-                    history = "TIỀN SỬ: Hen phế quản, Đái tháo đường Type 2",
-                    clsInfo = "CLS: X-quang phổi thẳng & Xét nghiệm HbA1c",
-                    doctorName = "Bs. Trịnh Thu Hà",
-                    actionLabel = "Xem kết quả CLS"
-                )
-
-                DoctorPatientCard(
-                    name = "Nguyễn Hoàng Quân",
-                    ageGender = "8t · Nam",
-                    id = "BN-2024-0915",
-                    status = "Tái khám 14:30",
-                    statusColor = Color(0xFF131B2E),
-                    statusBg = Color(0xFFEAEDFF),
-                    bhytInfo = "BHYT TE <6t chuyển diện",
-                    deptInfo = "Khoa Nhi · Khám định kỳ Hô hấp",
-                    checkinStatus = "Đã check-in",
-                    actionLabel = "Chuẩn bị khám",
-                    isActionPrimary = true
+                MedCarePrimaryButton(
+                    text = "Tạo hồ sơ",
+                    icon = Icons.Default.PersonAdd,
+                    onClick = { open(RecordDialog.Create) },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
-    }
-
-    // Dialog Create Patient
-    if (showCreateDialog) {
-        PatientFormDialog(
-            title = "Tạo hồ sơ bệnh nhân mới",
-            initialName = "",
-            initialCccd = "",
-            initialDob = "",
-            initialGender = "Nam",
-            initialPhone = "",
-            initialAddress = "",
-            onDismiss = { showCreateDialog = false },
-            onConfirm = { name, cccd, dob, gender, phone, address ->
-                showCreateDialog = false
-                if (repository != null) {
-                    val result = repository.createPatient(
-                        requestingAccountId = requestingAccountId,
-                        fullName = name,
-                        identityCard = cccd,
-                        dateOfBirth = dob,
-                        gender = gender,
-                        phone = phone,
-                        address = address
-                    )
-                    when (result) {
-                        is PatientOperationResult.Success -> {
-                            statusMessage = "Đã tạo hồ sơ bệnh nhân mới: ${result.patient.fullName} (${result.patient.medicalRecordCode})"
-                            errorMessage = null
-                            refreshTrigger++
-                        }
-                        is PatientOperationResult.Error -> {
-                            errorMessage = result.message
-                        }
-                    }
-                }
+        val data = (uiState as? UiState.Success)?.data
+        if (data == null) {
+            Box(modifier = Modifier.padding(16.dp)) {
+                MedCareStateContent(state = uiState, loadingMessage = "Đang tải hồ sơ...", onRetry = { reloadKey++ }) {}
             }
-        )
-    }
-
-    // Dialog Edit Patient
-    patientToEdit?.let { patient ->
-        PatientFormDialog(
-            title = "Chỉnh sửa thông tin bệnh nhân",
-            initialName = patient.fullName,
-            initialCccd = patient.identityCard ?: "",
-            initialDob = patient.dateOfBirth ?: "",
-            initialGender = patient.gender ?: "Nam",
-            initialPhone = patient.phone ?: "",
-            initialAddress = patient.address ?: "",
-            onDismiss = { patientToEdit = null },
-            onConfirm = { name, cccd, dob, gender, phone, address ->
-                patientToEdit = null
-                if (repository != null) {
-                    val result = repository.updatePatient(
-                        requestingAccountId = requestingAccountId,
-                        patientId = patient.id,
-                        fullName = name,
-                        identityCard = cccd,
-                        dateOfBirth = dob,
-                        gender = gender,
-                        phone = phone,
-                        address = address
-                    )
-                    when (result) {
-                        is PatientOperationResult.Success -> {
-                            statusMessage = "Cập nhật thành công hồ sơ ${result.patient.fullName}"
-                            errorMessage = null
-                            refreshTrigger++
-                        }
-                        is PatientOperationResult.Error -> {
-                            errorMessage = result.message
-                        }
-                    }
-                }
+        } else {
+            val waiting = data.today.filterValues { it.status == "DANG_CHO_KHAM" || it.status == "DANG_KHAM" }
+            val shown = when (filter) {
+                1 -> data.patients.filter { it.id in data.today }
+                2 -> data.patients.filter { it.id in waiting }
+                else -> data.patients
             }
-        )
-    }
-
-    if (showQrScanner) {
-        QrCheckInScannerDialog(
-            isCheckingIn = isCheckingIn,
-            onDismiss = {
-                if (!isCheckingIn) showQrScanner = false
-            },
-            onQrPayload = { qrPayload ->
-                scope.launch {
-                    isCheckingIn = true
-                    errorMessage = null
-                    statusMessage = null
-                    try {
-                        val result = withContext(Dispatchers.IO) {
-                            BookingCheckInRepository(context).checkInWithQr(
-                                qrPayload = qrPayload,
-                                requestingAccountId = requestingAccountId
-                            )
-                        }
-                        when (result) {
-                            is BookingActionResult.Success -> {
-                                statusMessage = result.message
-                                errorMessage = null
-                            }
-                            is BookingActionResult.Error -> {
-                                errorMessage = result.message
-                                statusMessage = null
-                            }
-                        }
-                    } catch (exception: Exception) {
-                        errorMessage = exception.message
-                            ?: "Không thể hoàn tất QR check-in. Vui lòng thử lại."
-                    } finally {
-                        isCheckingIn = false
-                        showQrScanner = false
-                        refreshTrigger++
-                    }
-                }
-            }
-        )
-    }
-
-    // Dialog Merge Confirmation
-    mergeGroupToConfirm?.let { group ->
-        MergePatientDialog(
-            group = group,
-            onDismiss = { mergeGroupToConfirm = null },
-            onConfirmMerge = { primaryId, duplicateId ->
-                mergeGroupToConfirm = null
-                if (repository != null) {
-                    val result = repository.mergePatientRecords(
-                        requestingAccountId = requestingAccountId,
-                        primaryPatientId = primaryId,
-                        duplicatePatientId = duplicateId
-                    )
-                    when (result) {
-                        is MergePatientResult.Success -> {
-                            statusMessage = "Gộp hồ sơ thành công! Dữ liệu lịch sử đã chuyển sang hồ sơ chính (ID: $primaryId)."
-                            errorMessage = null
-                            refreshTrigger++
-                        }
-                        is MergePatientResult.Error -> {
-                            errorMessage = result.message
-                        }
-                    }
-                }
-            }
-        )
-    }
-
-    patientToDelete?.let { patient ->
-        DeletePatientPasswordDialog(
-            patient = patient,
-            onDismiss = { patientToDelete = null },
-            onConfirmDelete = { doctorPassword ->
-                patientToDelete = null
-                if (repository != null) {
-                    val result = repository.deletePatientWithPasswordCheck(
-                        requestingAccountId = requestingAccountId,
-                        patientId = patient.id,
-                        doctorPassword = doctorPassword
-                    )
-                    when (result) {
-                        is PatientOperationResult.Success -> {
-                            statusMessage = "Đã xóa thành công hồ sơ bệnh nhân ${result.patient.fullName}"
-                            errorMessage = null
-                            refreshTrigger++
-                        }
-                        is PatientOperationResult.Error -> {
-                            errorMessage = result.message
-                        }
-                    }
-                }
-            }
-        )
-    }
-}
-
-@Composable
-fun PatientFormDialog(
-    title: String,
-    initialName: String,
-    initialCccd: String,
-    initialDob: String,
-    initialGender: String,
-    initialPhone: String,
-    initialAddress: String,
-    onDismiss: () -> Unit,
-    onConfirm: (name: String, cccd: String, dob: String, gender: String, phone: String, address: String) -> Unit
-) {
-    var name by remember { mutableStateOf(initialName) }
-    var cccd by remember { mutableStateOf(initialCccd) }
-    var dob by remember { mutableStateOf(initialDob) }
-    var gender by remember { mutableStateOf(initialGender) }
-    var phone by remember { mutableStateOf(initialPhone) }
-    var address by remember { mutableStateOf(initialAddress) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Họ và tên *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = cccd,
-                    onValueChange = { cccd = it },
-                    label = { Text("Số CCCD / Định danh") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = dob,
-                        onValueChange = { dob = it },
-                        label = { Text("Ngày sinh (YYYY-MM-DD)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = gender,
-                        onValueChange = { gender = it },
-                        label = { Text("Giới tính") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Số điện thoại") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it },
-                    label = { Text("Địa chỉ liên hệ") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name, cccd, dob, gender, phone, address) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194))
-            ) {
-                Text("Lưu hồ sơ")
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Hủy")
-            }
-        }
-    )
-}
-
-@Composable
-fun MergePatientDialog(
-    group: DuplicatePatientGroup,
-    onDismiss: () -> Unit,
-    onConfirmMerge: (primaryId: Long, duplicateId: Long) -> Unit
-) {
-    if (group.patients.size < 2) return
-
-    var primaryIndex by remember { mutableIntStateOf(0) }
-    var duplicateIndex by remember { mutableIntStateOf(1) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Xác nhận gộp hồ sơ trùng", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF825100))
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    color = Color(0xFFFFE0B2),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Lý do phát hiện: ${group.reason}\nChọn hồ sơ chính (giữ lại) và hồ sơ trùng (sẽ bị gộp). Tất cả lịch sử khám, đơn thuốc, CLS sẽ chuyển sang hồ sơ chính.",
-                        fontSize = 12.sp,
-                        color = Color(0xFF2A1700),
-                        modifier = Modifier.padding(8.dp)
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MedCareFilterChip("Tất cả", filter == 0, { filter = 0 }, count = data.patients.size)
+                        MedCareFilterChip("Có lịch hôm nay", filter == 1, { filter = 1 }, count = data.patients.count { it.id in data.today })
+                        MedCareFilterChip("Đang chờ", filter == 2, { filter = 2 }, count = data.patients.count { it.id in waiting })
+                    }
+                }
+                items(data.duplicates, key = { group -> "dup-" + group.patients.joinToString("-") { it.id.toString() } + group.reason }) { group ->
+                    MedCareCard(containerColor = MaterialTheme.medCareColors.warningContainer) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Có thể trùng hồ sơ",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.medCareColors.onWarningContainer
+                                )
+                                Text(
+                                    "${group.reason}: ${group.patients.joinToString { it.medicalRecordCode }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.medCareColors.onWarningContainer
+                                )
+                            }
+                            TextButton(onClick = { open(RecordDialog.Merge(group)) }) { Text("Xem và gộp") }
+                        }
+                    }
+                }
+                if (shown.isEmpty()) {
+                    item {
+                        MedCareEmptyState(title = "Không có hồ sơ phù hợp", message = "Thử từ khóa khác hoặc chọn Tất cả.")
+                    }
+                }
+                items(shown, key = { it.id }) { patient ->
+                    PatientCard(
+                        patient = patient,
+                        visit = data.today[patient.id],
+                        onOpen = { onOpenPatientExam(patient.id) },
+                        onEdit = { open(RecordDialog.Edit(patient)) },
+                        onDelete = { open(RecordDialog.Delete(patient)) },
+                        modifier = Modifier.animateItem()
                     )
                 }
-
-                Text("1. Chọn Hồ Sơ Chính (Giữ lại):", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                group.patients.forEachIndexed { idx, p ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RadioButton(
-                            selected = (primaryIndex == idx),
-                            onClick = {
-                                primaryIndex = idx
-                                if (duplicateIndex == idx) {
-                                    duplicateIndex = (idx + 1) % group.patients.size
-                                }
-                            }
-                        )
-                        Column {
-                            Text("${p.fullName} (${p.medicalRecordCode})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("CCCD: ${p.identityCard ?: "Chưa có"} | Ngày sinh: ${p.dateOfBirth ?: "N/A"}", fontSize = 11.sp, color = Color(0xFF707881))
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-
-                Text("2. Chọn Hồ Sơ Trùng (Gộp & Xóa):", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                group.patients.forEachIndexed { idx, p ->
-                    if (idx != primaryIndex) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            RadioButton(
-                                selected = (duplicateIndex == idx),
-                                onClick = { duplicateIndex = idx }
-                            )
-                            Column {
-                                Text("${p.fullName} (${p.medicalRecordCode})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text("CCCD: ${p.identityCard ?: "Chưa có"} | Ngày sinh: ${p.dateOfBirth ?: "N/A"}", fontSize = 11.sp, color = Color(0xFF707881))
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val primaryId = group.patients[primaryIndex].id
-                    val duplicateId = group.patients[duplicateIndex].id
-                    onConfirmMerge(primaryId, duplicateId)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF825100))
-            ) {
-                Text("Xác nhận gộp")
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Hủy")
             }
         }
-    )
+    }
+
+    if (showScanner) {
+        QrCheckInScannerDialog(
+            isCheckingIn = isBusy,
+            onDismiss = { if (!isBusy) showScanner = false },
+            onQrPayload = { payload ->
+                isBusy = true
+                scope.launch {
+                    val card = payload.trim()
+                    var patientToOpen: Long? = null
+                    val result = withContext(Dispatchers.IO) {
+                        // Thẻ KCB chứa mã hồ sơ; mã lịch hẹn bắt đầu bằng MEDCARE-QR.
+                        if (!card.startsWith("MEDCARE-QR")) {
+                            patientToOpen = runCatching { repository?.searchPatients(card, accountId) }.getOrNull()
+                                ?.firstOrNull { it.medicalRecordCode.equals(card, ignoreCase = true) }?.id
+                        }
+                        if (patientToOpen != null) null else bookings?.checkInWithQr(card, accountId)
+                    }
+                    isBusy = false
+                    showScanner = false
+                    when (result) {
+                        is BookingActionResult.Success -> notice = ActionNotice(result.message)
+                        is BookingActionResult.Error -> notice = ActionNotice(result.message, true)
+                        null -> Unit
+                    }
+                    patientToOpen?.let(onOpenPatientExam)
+                    reloadKey++
+                }
+            }
+        )
+    }
+
+    when (val current = dialog) {
+        RecordDialog.Create -> PatientFormDialog(null, isBusy, dialogError, { dialog = null }) { form ->
+            run("Đã tạo hồ sơ của ${form.name.trim()}.") {
+                createPatient(accountId, form.name, form.identityCard, form.isoBirthDate, form.gender, form.phone, form.address).errorOrNull()
+            }
+        }
+        is RecordDialog.Edit -> PatientFormDialog(current.patient, isBusy, dialogError, { dialog = null }) { form ->
+            run("Đã cập nhật hồ sơ của ${form.name.trim()}.") {
+                updatePatient(
+                    accountId, current.patient.id, form.name, form.identityCard, form.isoBirthDate, form.gender, form.phone, form.address
+                ).errorOrNull()
+            }
+        }
+        is RecordDialog.Delete -> DeletePatientDialog(current.patient, isBusy, dialogError, { dialog = null }) { password ->
+            run("Đã xóa hồ sơ của ${current.patient.fullName}.") {
+                deletePatientWithPasswordCheck(accountId, current.patient.id, password).errorOrNull()
+            }
+        }
+        is RecordDialog.Merge -> MergePatientDialog(current.group, isBusy, dialogError, { dialog = null }) { primary, duplicate ->
+            run("Đã gộp ${duplicate.medicalRecordCode} vào ${primary.medicalRecordCode}.") {
+                (mergePatientRecords(accountId, primary.id, duplicate.id) as? MergePatientResult.Error)?.message
+            }
+        }
+        null -> Unit
+    }
 }
 
+private fun PatientOperationResult.errorOrNull(): String? = (this as? PatientOperationResult.Error)?.message
+
 @Composable
-fun DeletePatientPasswordDialog(
+private fun PatientCard(
     patient: Patient,
-    onDismiss: () -> Unit,
-    onConfirmDelete: (doctorPassword: String) -> Unit
+    visit: QueueEntry?,
+    onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
+    MedCareCard(onClick = onOpen, modifier = modifier) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFBA1A1A))
-                Text("Xác nhận xóa hồ sơ bệnh nhân", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFFBA1A1A))
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Bạn có chắc chắn muốn xóa hồ sơ bệnh nhân ${patient.fullName} (${patient.medicalRecordCode})? Thao tác này yêu cầu nhập đúng Mật khẩu Bác sĩ.",
-                    fontSize = 13.sp,
-                    color = Color(0xFF3F4850)
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Mật khẩu xác nhận Bác sĩ *") },
-                    singleLine = true,
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = null)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirmDelete(password) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A))
-            ) {
-                Text("Xóa vĩnh viễn")
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Hủy")
-            }
-        }
-    )
-}
-
-@Composable
-fun DoctorFilterChip(title: String, selected: Boolean, onClick: () -> Unit, isAlert: Boolean = false) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) Color(0xFF006194) else if (isAlert) Color(0xFFFFDAD6) else Color(0xFFF2F3FF),
-        shape = RoundedCornerShape(99.dp),
-        shadowElevation = 1.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (isAlert) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFBA1A1A))
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(patient.fullName, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        patient.medicalRecordCode,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                visit?.let { MedCareStatusBadge(text = AppointmentStatus.label(it.status)) }
             }
             Text(
-                title,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) Color.White else if (isAlert) Color(0xFF93000A) else Color(0xFF3F4850),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                listOfNotNull(
+                    patient.gender,
+                    patient.dateOfBirth?.takeIf(String::isNotBlank)?.let { "sinh ${ClinicSchedule.formatDate(it)}" },
+                    patient.phone?.takeIf(String::isNotBlank)?.let { "SĐT $it" },
+                    patient.identityCard?.takeIf(String::isNotBlank)?.let { "CCCD $it" }
+                ).joinToString(", ").ifEmpty { "Chưa có thông tin liên hệ" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onOpen) { Text("Mở bệnh án") }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Sửa hồ sơ ${patient.fullName}") }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "Xóa hồ sơ ${patient.fullName}", tint = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+private data class PatientForm(
+    val name: String,
+    val identityCard: String,
+    val isoBirthDate: String,
+    val gender: String,
+    val phone: String,
+    val address: String
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PatientFormDialog(
+    patient: Patient?,
+    isBusy: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSave: (PatientForm) -> Unit
+) {
+    var name by rememberSaveable { mutableStateOf(patient?.fullName.orEmpty()) }
+    var card by rememberSaveable { mutableStateOf(patient?.identityCard.orEmpty()) }
+    var birthDate by rememberSaveable { mutableStateOf(patient?.dateOfBirth?.let(ClinicSchedule::formatDate).orEmpty()) }
+    var gender by rememberSaveable { mutableStateOf(patient?.gender.orEmpty()) }
+    var phone by rememberSaveable { mutableStateOf(patient?.phone.orEmpty()) }
+    var address by rememberSaveable { mutableStateOf(patient?.address.orEmpty()) }
+    val nameError = ProfileValidation.nameError(name)
+    val cardError = ProfileValidation.identityCardError(card)
+    val dateError = ProfileValidation.dateError(birthDate, "Ngày sinh", allowFuture = false, today = LocalDate.now())
+    val phoneError = ProfileValidation.phoneError(phone)
+    MedCareFormDialog(
+        title = if (patient == null) "Tạo hồ sơ bệnh nhân" else "Sửa hồ sơ",
+        subtitle = patient?.medicalRecordCode,
+        confirmText = "Lưu hồ sơ",
+        confirmEnabled = name.isNotBlank() && nameError == null && cardError == null && dateError == null && phoneError == null,
+        isBusy = isBusy,
+        error = error,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onSave(PatientForm(name, card.trim(), ProfileValidation.toIsoDate(birthDate).orEmpty(), gender, phone.trim(), address))
+        }
+    ) {
+        MedCareFormField("Họ và tên", name, { name = it }, maxLength = 100, errorText = nameError)
+        MedCareFormField("Số CCCD", card, { card = it }, keyboardType = KeyboardType.Number, maxLength = 12, errorText = cardError)
+        MedCareFormField("Ngày sinh", birthDate, { birthDate = it }, maxLength = 10, placeholder = "18/04/1995", errorText = dateError)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Nam", "Nữ", "Khác").forEach { MedCareFilterChip(it, gender == it, { gender = it }) }
+        }
+        MedCareFormField("Số điện thoại", phone, { phone = it }, keyboardType = KeyboardType.Phone, maxLength = 15, errorText = phoneError)
+        MedCareFormField("Địa chỉ", address, { address = it }, maxLength = 300)
+    }
+}
+
+@Composable
+private fun MergePatientDialog(
+    group: DuplicatePatientGroup,
+    isBusy: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onMerge: (primary: Patient, duplicate: Patient) -> Unit
+) {
+    if (group.patients.size < 2) return
+    var primaryId by rememberSaveable { mutableLongStateOf(group.patients[0].id) }
+    var duplicateId by rememberSaveable { mutableLongStateOf(group.patients[1].id) }
+    MedCareFormDialog(
+        title = "Gộp hồ sơ trùng",
+        subtitle = group.reason,
+        confirmText = "Gộp hồ sơ",
+        isDestructive = true,
+        isBusy = isBusy,
+        error = error,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onMerge(group.patients.first { it.id == primaryId }, group.patients.first { it.id == duplicateId })
+        }
+    ) {
+        Text(
+            "Lịch khám, đơn thuốc, kết quả và dị ứng chuyển hết sang hồ sơ giữ lại. Không tách lại được sau khi gộp.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text("Hồ sơ giữ lại", style = MaterialTheme.typography.titleSmall)
+        group.patients.forEach { patient ->
+            PatientChoice(patient, patient.id == primaryId) {
+                primaryId = patient.id
+                if (duplicateId == patient.id) duplicateId = group.patients.first { it.id != patient.id }.id
+            }
+        }
+        HorizontalDivider()
+        Text("Hồ sơ sẽ gộp vào", style = MaterialTheme.typography.titleSmall)
+        group.patients.filter { it.id != primaryId }.forEach { patient ->
+            PatientChoice(patient, patient.id == duplicateId) { duplicateId = patient.id }
+        }
+    }
+}
+
+@Composable
+private fun PatientChoice(patient: Patient, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column {
+            Text("${patient.fullName} (${patient.medicalRecordCode})", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "CCCD ${patient.identityCard ?: "chưa có"}, sinh ${patient.dateOfBirth?.let(ClinicSchedule::formatDate) ?: "chưa rõ"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
 @Composable
-fun DoctorPatientCard(
-    name: String,
-    ageGender: String,
-    id: String,
-    status: String,
-    statusColor: Color,
-    statusBg: Color,
-    cccd: String? = null,
-    allergy: String? = null,
-    bhyt: String? = null,
-    extraNote: String? = null,
-    history: String? = null,
-    clsInfo: String? = null,
-    doctorName: String? = null,
-    bhytInfo: String? = null,
-    deptInfo: String? = null,
-    checkinStatus: String? = null,
-    actionLabel: String,
-    isActionPrimary: Boolean = false,
-    onActionClick: (() -> Unit)? = null,
-    onEditClick: (() -> Unit)? = null,
-    onDeleteClick: (() -> Unit)? = null
+private fun DeletePatientDialog(
+    patient: Patient,
+    isBusy: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onDelete: (String) -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
+    var password by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    MedCareFormDialog(
+        title = "Xóa hồ sơ bệnh nhân?",
+        subtitle = "${patient.fullName}, ${patient.medicalRecordCode}",
+        confirmText = "Xóa hồ sơ",
+        confirmEnabled = password.isNotEmpty(),
+        isDestructive = true,
+        isBusy = isBusy,
+        error = error,
+        onDismiss = onDismiss,
+        onConfirm = { onDelete(password) }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFE2E7FF)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF006194))
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                name,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF131B2E),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Text(
-                                "($ageGender)",
-                                fontSize = 13.sp,
-                                color = Color(0xFF3F4850),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                id,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF006194),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (bhytInfo != null) {
-                                Text("•", color = Color(0xFF707881))
-                                Text(
-                                    bhytInfo,
-                                    fontSize = 13.sp,
-                                    color = Color(0xFF3F4850),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                            }
-                        }
-                    }
-                }
-                Surface(
-                    color = statusBg,
-                    shape = RoundedCornerShape(99.dp),
-                    modifier = Modifier.padding(start = 8.dp)
-                ) {
-                    Text(
-                        status,
-                        color = statusColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (cccd != null) {
-                Text(cccd, fontSize = 13.sp, color = Color(0xFF3F4850))
-            }
-
-            if (allergy != null) {
-                Surface(
-                    color = Color(0xFFFFDAD6),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(16.dp))
-                        Text(allergy, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF93000A))
-                    }
-                }
-            }
-
-            if (history != null) {
-                Surface(
-                    color = Color(0xFFFFE0B2),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.MedicalInformation, contentDescription = null, tint = Color(0xFF825100), modifier = Modifier.size(16.dp))
-                        Text(history, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2A1700))
-                    }
-                }
-            }
-
-            if (bhyt != null) {
-                Text(bhyt, fontSize = 13.sp, color = Color(0xFF3F4850))
-            }
-
-            if (extraNote != null) {
-                Text(extraNote, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF006A61))
-            }
-
-            if (clsInfo != null && doctorName != null) {
-                Column {
-                    Text(clsInfo, fontSize = 13.sp, color = Color(0xFF3F4850))
-                    Text(doctorName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                }
-            }
-
-            if (deptInfo != null && checkinStatus != null) {
-                Surface(
-                    color = Color(0xFFEAEDFF),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(deptInfo, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3F4850))
-                        Text(checkinStatus, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF006194))
-                    }
-                }
-            }
-
-            HorizontalDivider(color = Color(0xFFE2E7FF))
-
-            // Footer Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { onActionClick?.invoke() },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (isActionPrimary) Color(0xFF006194) else Color(0xFF006A61)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
+        Text("Hồ sơ không còn trong danh sách và tài khoản bệnh nhân bị khóa. Nhập mật khẩu của bạn để xác nhận.")
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Mật khẩu bác sĩ") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { visible = !visible }) {
                     Icon(
-                        imageVector = if (isActionPrimary) Icons.Default.EventAvailable else Icons.Default.Visibility,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (visible) "Ẩn mật khẩu" else "Hiện mật khẩu"
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(actionLabel, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = { onEditClick?.invoke() },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFF2F3FF))
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa", tint = Color(0xFF3F4850), modifier = Modifier.size(16.dp))
-                    }
-                    onDeleteClick?.let { onClick ->
-                        IconButton(
-                            onClick = onClick,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFFFFDAD6))
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Xóa hồ sơ", tint = Color(0xFFBA1A1A), modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    IconButton(
-                        onClick = { },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFF2F3FF))
-                    ) {
-                        Icon(Icons.Default.Archive, contentDescription = "Lưu trữ", tint = Color(0xFF3F4850), modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-        }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Preview(showBackground = true)
 @Composable
 fun DoctorPatientRecordsScreenPreview() {
-    DoctorPatientRecordsScreen()
+    MedCareTheme { DoctorPatientRecordsScreen() }
 }

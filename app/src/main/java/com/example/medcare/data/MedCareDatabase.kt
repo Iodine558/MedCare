@@ -5,6 +5,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.LocalDateTime
+import java.time.LocalTime
 
 class MedCareDatabase private constructor(
     context: Context,
@@ -20,7 +23,126 @@ class MedCareDatabase private constructor(
         if (hasTable(db, "patients") && !hasColumn(db, "patients", "identity_card")) {
             db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
         }
+        if (db.isReadOnly) return
+        if (hasTable(db, "accounts")) createNotificationTables(db)
+        ensureQueueColumns(db)
+        if (listOf("roles", "accounts", "doctors", "appointments", "encounters", "results").all { hasTable(db, it) }) {
+            db.beginTransaction()
+            try {
+                repairLegacySeed(db)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
     }
+
+    /** Có bản phát hành cũ mang số phiên bản mới nhất nhưng thiếu các cột này, nên `onUpgrade` không chạy. */
+    private fun ensureQueueColumns(db: SQLiteDatabase) {
+        if (!hasTable(db, "appointments")) return
+        listOf(
+            "queue_number INTEGER",
+            "room_name TEXT DEFAULT 'Phòng khám 204'",
+            "checked_in_at TEXT",
+            "checkin_qr_token TEXT",
+            "checkin_qr_expires_at TEXT"
+        ).forEach { definition ->
+            if (!hasColumn(db, "appointments", definition.substringBefore(' '))) {
+                db.execSQL("ALTER TABLE appointments ADD COLUMN $definition")
+            }
+        }
+    }
+
+    /** Các bản cài cũ không có bảng thông báo vì `onUpgrade` chưa từng tạo. */
+    private fun createNotificationTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient_account_id INTEGER NOT NULL,
+                sender_account_id INTEGER,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                type TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(recipient_account_id) REFERENCES accounts(id)
+                    ON UPDATE CASCADE ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_account_id, is_read)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS patient_notifications (
+                source TEXT NOT NULL,
+                account_id INTEGER NOT NULL,
+                event_id INTEGER NOT NULL,
+                received_at INTEGER NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(source, account_id, event_id)
+            )
+            """.trimIndent()
+        )
+    }
+
+    /** Chỉ chạm vào bản ghi mẫu mang mã DEMO của các phiên bản trước. */
+    private fun repairLegacySeed(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            UPDATE encounters
+            SET status = 'COMPLETED', completed_at = COALESCE(completed_at, encounter_time)
+            WHERE encounter_code IN ('ENC-DEMO-001', 'ENC-DEMO-002')
+              AND status = 'DRAFT' AND updated_at IS NULL AND TRIM(COALESCE(diagnosis, '')) != ''
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            UPDATE appointments SET status = 'HOAN_THANH'
+            WHERE appointment_code IN ('APT-DEMO-001', 'APT-DEMO-002')
+              AND status IN ('DA_XAC_NHAN', 'CHO_KHAM', 'DANG_KHAM')
+              AND id IN (SELECT appointment_id FROM encounters WHERE status = 'COMPLETED')
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            UPDATE results SET result_value = '13.2'
+            WHERE result_code = 'RES-DEMO-001' AND result_value = '7.2' AND status = 'BINH_THUONG'
+            """.trimIndent()
+        )
+        val hasDemoDoctor = db.rawQuery("SELECT 1 FROM accounts WHERE identifier = 'BS-DEMO-001'", null)
+            .use { it.moveToFirst() }
+        if (hasDemoDoctor) {
+            ensureExtraDemoDoctors(db)
+            if (hasTable(db, "medicines")) seedMedicines(db)
+        }
+    }
+
+    private fun ensureExtraDemoDoctors(db: SQLiteDatabase) {
+        val doctorRole = db.rawQuery("SELECT id FROM roles WHERE code = 'DOCTOR'", null)
+            .use { if (it.moveToFirst()) it.getLong(0) else null } ?: return
+        EXTRA_DEMO_DOCTORS.forEach { demo ->
+            val exists = db.rawQuery(
+                """
+                SELECT 1 FROM accounts WHERE identifier = ? OR username = ?
+                UNION SELECT 1 FROM doctors WHERE license_code = ?
+                """.trimIndent(),
+                arrayOf(demo.identifier, demo.username, demo.licenseCode)
+            ).use { it.moveToFirst() }
+            if (!exists) {
+                val account = insertAccount(db, doctorRole, demo.username, demo.identifier, DEMO_PASSWORD)
+                insertDoctor(db, account, demo.licenseCode, demo.fullName, demo.specialty)
+            }
+        }
+    }
+
+    private data class DemoDoctor(
+        val username: String,
+        val identifier: String,
+        val licenseCode: String,
+        val fullName: String,
+        val specialty: String
+    )
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -251,22 +373,7 @@ class MedCareDatabase private constructor(
             )
             """.trimIndent()
         )
-        db.execSQL(
-            """
-            CREATE TABLE notifications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                recipient_account_id INTEGER NOT NULL,
-                sender_account_id INTEGER,
-                title TEXT NOT NULL,
-                message TEXT NOT NULL,
-                type TEXT NOT NULL,
-                is_read INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY(recipient_account_id) REFERENCES accounts(id)
-                    ON UPDATE CASCADE ON DELETE CASCADE
-            )
-            """.trimIndent()
-        )
+        createNotificationTables(db)
         db.execSQL(
             """
             CREATE TABLE encounter_history (
@@ -405,7 +512,7 @@ class MedCareDatabase private constructor(
             )
         }
         if (oldVersion < 3) {
-            if (!hasColumn(db, "patients", "identity_card")) {
+            if (hasTable(db, "patients") && !hasColumn(db, "patients", "identity_card")) {
                 db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
             }
             db.execSQL(
@@ -413,31 +520,31 @@ class MedCareDatabase private constructor(
             )
         }
         if (oldVersion < 4) {
-            if (!hasColumn(db, "appointments", "queue_number")) {
+            if (hasTable(db, "appointments") && !hasColumn(db, "appointments", "queue_number")) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN queue_number INTEGER")
             }
-            if (!hasColumn(db, "appointments", "room_name")) {
+            if (hasTable(db, "appointments") && !hasColumn(db, "appointments", "room_name")) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN room_name TEXT DEFAULT 'Phòng khám 204'")
             }
-            if (!hasColumn(db, "appointments", "checked_in_at")) {
+            if (hasTable(db, "appointments") && !hasColumn(db, "appointments", "checked_in_at")) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN checked_in_at TEXT")
             }
         }
         if (oldVersion < 5) {
-            if (!hasColumn(db, "appointments", "checkin_qr_token")) {
+            if (hasTable(db, "appointments") && !hasColumn(db, "appointments", "checkin_qr_token")) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN checkin_qr_token TEXT")
             }
-            if (!hasColumn(db, "appointments", "checkin_qr_expires_at")) {
+            if (hasTable(db, "appointments") && !hasColumn(db, "appointments", "checkin_qr_expires_at")) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN checkin_qr_expires_at TEXT")
             }
-            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_checkin_qr_token ON appointments(checkin_qr_token)")
+            if (hasTable(db, "appointments")) db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_checkin_qr_token ON appointments(checkin_qr_token)")
         }
         if (oldVersion < 9) {
-            if (!hasColumn(db, "encounters", "status")) {
+            if (hasTable(db, "encounters") && !hasColumn(db, "encounters", "status")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN status TEXT NOT NULL DEFAULT 'DRAFT'")
             }
             if (oldVersion < 9) {
-                if (!hasColumn(db, "accounts", "password_salt")) {
+                if (hasTable(db, "accounts") && !hasColumn(db, "accounts", "password_salt")) {
                     db.execSQL("ALTER TABLE accounts ADD COLUMN password_salt TEXT NOT NULL DEFAULT 'medcare_salt'")
                 }
                 if (!hasTable(db, "facilities")) {
@@ -446,10 +553,10 @@ class MedCareDatabase private constructor(
                 if (!hasTable(db, "departments")) {
                     db.execSQL("CREATE TABLE departments (id INTEGER PRIMARY KEY AUTOINCREMENT, facility_id INTEGER NOT NULL, dept_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT, FOREIGN KEY(facility_id) REFERENCES facilities(id) ON UPDATE CASCADE ON DELETE CASCADE)")
                 }
-                if (!hasColumn(db, "doctors", "facility_id")) {
+                if (hasTable(db, "doctors") && !hasColumn(db, "doctors", "facility_id")) {
                     db.execSQL("ALTER TABLE doctors ADD COLUMN facility_id INTEGER")
                 }
-                if (!hasColumn(db, "doctors", "department_id")) {
+                if (hasTable(db, "doctors") && !hasColumn(db, "doctors", "department_id")) {
                     db.execSQL("ALTER TABLE doctors ADD COLUMN department_id INTEGER")
                 }
                 listOf(
@@ -462,7 +569,7 @@ class MedCareDatabase private constructor(
                     "spo2 INTEGER"
                 ).forEach { definition ->
                     val column = definition.substringBefore(' ')
-                    if (!hasColumn(db, "encounters", column)) {
+                    if (hasTable(db, "encounters") && !hasColumn(db, "encounters", column)) {
                         db.execSQL("ALTER TABLE encounters ADD COLUMN $definition")
                     }
                 }
@@ -473,16 +580,16 @@ class MedCareDatabase private constructor(
                     db.execSQL("CREATE TABLE health_articles (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, author TEXT NOT NULL, published_date TEXT NOT NULL)")
                 }
             }
-            if (!hasColumn(db, "encounters", "symptoms")) {
+            if (hasTable(db, "encounters") && !hasColumn(db, "encounters", "symptoms")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN symptoms TEXT")
             }
-            if (!hasColumn(db, "encounters", "vital_signs")) {
+            if (hasTable(db, "encounters") && !hasColumn(db, "encounters", "vital_signs")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN vital_signs TEXT")
             }
-            if (!hasColumn(db, "encounters", "completed_at")) {
+            if (hasTable(db, "encounters") && !hasColumn(db, "encounters", "completed_at")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN completed_at TEXT")
             }
-            if (!hasColumn(db, "encounters", "updated_at")) {
+            if (hasTable(db, "encounters") && !hasColumn(db, "encounters", "updated_at")) {
                 db.execSQL("ALTER TABLE encounters ADD COLUMN updated_at TEXT")
             }
             db.execSQL(
@@ -504,7 +611,7 @@ class MedCareDatabase private constructor(
             )
         }
         if (oldVersion < 7) {
-            if (!hasColumn(db, "patients", "identity_card")) {
+            if (hasTable(db, "patients") && !hasColumn(db, "patients", "identity_card")) {
                 db.execSQL("ALTER TABLE patients ADD COLUMN identity_card TEXT")
             }
             db.execSQL(
@@ -512,10 +619,10 @@ class MedCareDatabase private constructor(
             )
         }
         if (oldVersion < 10) {
-            if (!hasColumn(db, "relative_profiles", "linked_patient_id")) {
+            if (hasTable(db, "relative_profiles") && !hasColumn(db, "relative_profiles", "linked_patient_id")) {
                 db.execSQL("ALTER TABLE relative_profiles ADD COLUMN linked_patient_id INTEGER REFERENCES patients(id)")
             }
-            if (!hasColumn(db, "relative_profiles", "active")) {
+            if (hasTable(db, "relative_profiles") && !hasColumn(db, "relative_profiles", "active")) {
                 db.execSQL("ALTER TABLE relative_profiles ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
             }
         }
@@ -591,6 +698,10 @@ class MedCareDatabase private constructor(
         try {
             val db = writableDatabase
             db.execSQL("DELETE FROM audit_logs")
+            db.execSQL("DELETE FROM notifications")
+            db.execSQL("DELETE FROM patient_notifications")
+            db.execSQL("DELETE FROM relative_profiles")
+            db.execSQL("DELETE FROM health_insurance")
             db.execSQL("DELETE FROM encounter_history")
             db.execSQL("DELETE FROM charges")
             db.execSQL("DELETE FROM results")
@@ -606,6 +717,7 @@ class MedCareDatabase private constructor(
             db.execSQL("DELETE FROM patients")
             db.execSQL("DELETE FROM accounts")
             db.execSQL("DELETE FROM roles")
+            db.execSQL("DELETE FROM sqlite_sequence")
             seedDatabase(db)
             db.setTransactionSuccessful()
         } finally {
@@ -619,16 +731,16 @@ class MedCareDatabase private constructor(
             val adminRole = insertRole(db, "ADMIN", "Quản trị")
 
             val patientOneAccount = insertAccount(
-                db, patientRole, "patient.demo", "BN-DEMO-001", "medcare123"
+                db, patientRole, "patient.demo", "BN-DEMO-001", DEMO_PASSWORD
             )
             val patientTwoAccount = insertAccount(
-                db, patientRole, "patient.two", "BN-DEMO-002", "medcare123"
+                db, patientRole, "patient.two", "BN-DEMO-002", DEMO_PASSWORD
             )
             val doctorAccount = insertAccount(
-                db, doctorRole, "doctor.demo", "BS-DEMO-001", "medcare123"
+                db, doctorRole, "doctor.demo", "BS-DEMO-001", DEMO_PASSWORD
             )
             val adminAccount = insertAccount(
-                db, adminRole, "admin.demo", "QT-DEMO-001", "medcare123"
+                db, adminRole, "admin.demo", "QT-DEMO-001", DEMO_PASSWORD
             )
 
             val patientOne = insertPatient(
@@ -646,56 +758,10 @@ class MedCareDatabase private constructor(
             val doctor = insertDoctor(
                 db, doctorAccount, "LIC-DEMO-001", "BS. Lê Thu Hà", "Nội tổng quát"
             )
+            ensureExtraDemoDoctors(db)
 
             // Seed medicines
-            insertMedicine(
-                db, "MED-001", "Penicillin V 500mg", "Kháng sinh",
-                "Penicillin", "Viên", "Viên nén", "Uống 1 viên x 3 lần/ngày sau ăn"
-            )
-            insertMedicine(
-                db, "MED-002", "Amoxicillin 500mg", "Kháng sinh",
-                "Amoxicillin", "Viên", "Viên nang", "Uống 1 viên x 2 lần/ngày sau ăn"
-            )
-            insertMedicine(
-                db, "MED-003", "Paracetamol 500mg", "Giảm đau hạ sốt",
-                "Paracetamol", "Viên", "Viên nén", "Uống 1 viên khi sốt > 38.5°C"
-            )
-            insertMedicine(
-                db, "MED-004", "Ibuprofen 400mg", "Kháng viêm NSAID",
-                "Ibuprofen", "Viên", "Viên nén", "Uống 1 viên x 2 lần/ngày sau ăn no"
-            )
-            insertMedicine(
-                db, "MED-005", "Vitamin C 500mg", "Bổ sung vitamin",
-                "Acid Ascorbic", "Viên", "Viên sủi", "Hòa tan 1 viên trong 200ml nước"
-            )
-            insertMedicine(
-                db, "MED-006", "Cefuroxime 500mg", "Kháng sinh",
-                "Cefuroxime", "Viên", "Viên nén bao phim", "Uống 1 viên x 2 lần/ngày sau ăn"
-            )
-            insertMedicine(
-                db, "MED-007", "Omeprazole 20mg", "Tiêu hóa",
-                "Omeprazole", "Viên", "Viên nang", "Uống 1 viên trước bữa ăn sáng 30 phút"
-            )
-            insertMedicine(
-                db, "MED-008", "Esomeprazole 40mg", "Tiêu hóa",
-                "Esomeprazole", "Viên", "Viên nén bao tan trong ruột", "Uống 1 viên trước ăn sáng 30 phút"
-            )
-            insertMedicine(
-                db, "MED-009", "Cetirizine 10mg", "Hô hấp",
-                "Cetirizine Dihydrochloride", "Viên", "Viên nén bao phim", "Uống 1 viên buổi tối trước khi đi ngủ"
-            )
-            insertMedicine(
-                db, "MED-010", "Salbutamol 2mg", "Hô hấp",
-                "Salbutamol", "Viên", "Viên nén", "Uống 1 viên x 3-4 lần/ngày"
-            )
-            insertMedicine(
-                db, "MED-011", "Efferalgan 500mg", "Giảm đau hạ sốt",
-                "Paracetamol", "Viên", "Viên sủi", "Hòa tan 1 viên trong 150ml nước khi đau sốt"
-            )
-            insertMedicine(
-                db, "MED-012", "Meloxicam 7.5mg", "Kháng viêm NSAID",
-                "Meloxicam", "Viên", "Viên nén", "Uống 1 viên/ngày sau bữa ăn"
-            )
+            seedMedicines(db)
 
             // Seed medical services
             insertService(
@@ -729,26 +795,42 @@ class MedCareDatabase private constructor(
                 "Khong", "Hệ thống ghi nhận", null, "CHUA_RO_TIEN_SU"
             )
 
+            // Mốc thời gian tính theo ngày cài đặt để luồng đặt lịch, check-in, khám luôn thử được.
+            val now = LocalDateTime.now()
+            val visitOne = now.toLocalDate().minusDays(14)
+            val visitTwo = now.toLocalDate().minusDays(13)
+
             val appointmentOne = insertAppointment(
                 db, "APT-DEMO-001", patientOne, doctor,
-                "2026-12-08T09:00:00", "DA_XAC_NHAN", "Khám định kỳ"
+                "${visitOne}T09:00:00", AppointmentStatus.COMPLETED, "Khám định kỳ"
             )
             val appointmentTwo = insertAppointment(
                 db, "APT-DEMO-002", patientTwo, doctor,
-                "2026-12-09T10:30:00", "CHO_KHAM", "Khó thở nhẹ"
+                "${visitTwo}T10:30:00", AppointmentStatus.COMPLETED, "Khó thở nhẹ"
+            )
+            insertAppointment(
+                db, "APT-DEMO-003", patientOne, doctor,
+                demoSlotToday(now, 0), AppointmentStatus.CONFIRMED, "Tái khám, kiểm tra huyết áp"
+            )
+            insertAppointment(
+                db, "APT-DEMO-004", patientTwo, doctor,
+                demoSlotToday(now, 1), AppointmentStatus.CHECKED_IN, "Ho và khó thở nhẹ",
+                queueNumber = 101,
+                checkedInAt = now.format(ClinicSchedule.HOUR_MINUTE)
             )
 
             val encounterOne = insertEncounter(
                 db, "ENC-DEMO-001", appointmentOne, patientOne, doctor,
-                "2026-12-08T09:15:00", "Theo dõi sức khỏe",
-                "Bệnh nhân mẫu; không dùng dữ liệu thật."
+                "${visitOne}T09:15:00", "Theo dõi sức khỏe",
+                "Bệnh nhân mẫu; không dùng dữ liệu thật.",
+                Vitals(118, 76, 74, 36.7, 5.2, 54.0, 160.0, 98)
             )
             val encounterTwo = insertEncounter(
                 db, "ENC-DEMO-002", appointmentTwo, patientTwo, doctor,
-                "2026-12-09T10:45:00", "Theo dõi triệu chứng hô hấp",
-                "Kết quả khám mẫu; không dùng dữ liệu thật."
+                "${visitTwo}T10:45:00", "Theo dõi triệu chứng hô hấp",
+                "Kết quả khám mẫu; không dùng dữ liệu thật.",
+                Vitals(134, 86, 88, 37.2, null, 72.0, 170.0, 96)
             )
-
             insertPrescription(
                 db, "RX-DEMO-001", encounterOne, patientOne, doctor,
                 "Vitamin C", "500mg/ngày", "Uống 1 viên sau bữa sáng trong 7 ngày"
@@ -769,12 +851,12 @@ class MedCareDatabase private constructor(
 
             insertResult(
                 db, "RES-DEMO-001", orderOne, encounterOne, patientOne,
-                "7.2", "g/dL", "12-16", "BINH_THUONG", "2026-12-08T10:00:00"
+                "13.2", "g/dL", "12-16", "BINH_THUONG", "${visitOne}T10:00:00"
             )
             insertResult(
                 db, "RES-DEMO-002", orderTwo, encounterTwo, patientTwo,
                 "Không phát hiện bất thường", null, null, "DA_KET_THUC",
-                "2026-12-09T11:30:00"
+                "${visitTwo}T11:30:00"
             )
 
             insertCharge(
@@ -788,8 +870,14 @@ class MedCareDatabase private constructor(
 
             insertAudit(
                 db, adminAccount, "RESET_SEED", "DATABASE", null,
-                "Khởi tạo dữ liệu mẫu hư cấu", "2026-12-06T07:00:00"
+                "Khởi tạo dữ liệu mẫu hư cấu", now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
             )
+    }
+
+    private fun demoSlotToday(now: LocalDateTime, offset: Int): String {
+        val open = ClinicSchedule.openSlots(now.toLocalDate(), now)
+        val start = open.getOrNull(offset)?.start ?: open.lastOrNull()?.start ?: LocalTime.of(21, 0)
+        return "${now.toLocalDate()}T${start.format(ClinicSchedule.HOUR_MINUTE)}:00"
     }
 
     private fun insertRole(db: SQLiteDatabase, code: String, name: String): Long =
@@ -864,6 +952,58 @@ class MedCareDatabase private constructor(
         }
     )
 
+    /** Chỉ thêm thuốc mẫu còn thiếu, không ghi đè thuốc đã có. */
+    private fun seedMedicines(db: SQLiteDatabase) {
+        insertMedicine(
+            db, "MED-001", "Penicillin V 500mg", "Kháng sinh",
+            "Penicillin", "Viên", "Viên nén", "Uống 1 viên x 3 lần/ngày sau ăn"
+        )
+        insertMedicine(
+            db, "MED-002", "Amoxicillin 500mg", "Kháng sinh",
+            "Amoxicillin", "Viên", "Viên nang", "Uống 1 viên x 2 lần/ngày sau ăn"
+        )
+        insertMedicine(
+            db, "MED-003", "Paracetamol 500mg", "Giảm đau hạ sốt",
+            "Paracetamol", "Viên", "Viên nén", "Uống 1 viên khi sốt > 38.5°C"
+        )
+        insertMedicine(
+            db, "MED-004", "Ibuprofen 400mg", "Kháng viêm NSAID",
+            "Ibuprofen", "Viên", "Viên nén", "Uống 1 viên x 2 lần/ngày sau ăn no"
+        )
+        insertMedicine(
+            db, "MED-005", "Vitamin C 500mg", "Bổ sung vitamin",
+            "Acid Ascorbic", "Viên", "Viên sủi", "Hòa tan 1 viên trong 200ml nước"
+        )
+        insertMedicine(
+            db, "MED-006", "Cefuroxime 500mg", "Kháng sinh",
+            "Cefuroxime", "Viên", "Viên nén bao phim", "Uống 1 viên x 2 lần/ngày sau ăn"
+        )
+        insertMedicine(
+            db, "MED-007", "Omeprazole 20mg", "Tiêu hóa",
+            "Omeprazole", "Viên", "Viên nang", "Uống 1 viên trước bữa ăn sáng 30 phút"
+        )
+        insertMedicine(
+            db, "MED-008", "Esomeprazole 40mg", "Tiêu hóa",
+            "Esomeprazole", "Viên", "Viên nén bao tan trong ruột", "Uống 1 viên trước ăn sáng 30 phút"
+        )
+        insertMedicine(
+            db, "MED-009", "Cetirizine 10mg", "Hô hấp",
+            "Cetirizine Dihydrochloride", "Viên", "Viên nén bao phim", "Uống 1 viên buổi tối trước khi đi ngủ"
+        )
+        insertMedicine(
+            db, "MED-010", "Salbutamol 2mg", "Hô hấp",
+            "Salbutamol", "Viên", "Viên nén", "Uống 1 viên x 3-4 lần/ngày"
+        )
+        insertMedicine(
+            db, "MED-011", "Efferalgan 500mg", "Giảm đau hạ sốt",
+            "Paracetamol", "Viên", "Viên sủi", "Hòa tan 1 viên trong 150ml nước khi đau sốt"
+        )
+        insertMedicine(
+            db, "MED-012", "Meloxicam 7.5mg", "Kháng viêm NSAID",
+            "Meloxicam", "Viên", "Viên nén", "Uống 1 viên/ngày sau bữa ăn"
+        )
+    }
+
     private fun insertMedicine(
         db: SQLiteDatabase,
         code: String,
@@ -873,7 +1013,7 @@ class MedCareDatabase private constructor(
         unit: String?,
         dosageForm: String?,
         defaultUsage: String?
-    ): Long = db.insertOrThrow(
+    ): Long = db.insertWithOnConflict(
         "medicines",
         null,
         ContentValues().apply {
@@ -884,7 +1024,8 @@ class MedCareDatabase private constructor(
             put("unit", unit)
             put("dosage_form", dosageForm)
             put("default_usage", defaultUsage)
-        }
+        },
+        SQLiteDatabase.CONFLICT_IGNORE
     )
 
     private fun insertService(
@@ -936,7 +1077,9 @@ class MedCareDatabase private constructor(
         doctorId: Long,
         time: String,
         status: String,
-        reason: String
+        reason: String,
+        queueNumber: Int? = null,
+        checkedInAt: String? = null
     ): Long = db.insertOrThrow(
         "appointments",
         null,
@@ -947,6 +1090,9 @@ class MedCareDatabase private constructor(
             put("appointment_time", time)
             put("status", status)
             put("reason", reason)
+            put("room_name", ClinicSchedule.roomFor(doctorId))
+            queueNumber?.let { put("queue_number", it) }
+            checkedInAt?.let { put("checked_in_at", it) }
         }
     )
 
@@ -958,7 +1104,8 @@ class MedCareDatabase private constructor(
         doctorId: Long,
         time: String,
         diagnosis: String,
-        notes: String
+        notes: String,
+        vitals: Vitals
     ): Long = db.insertOrThrow(
         "encounters",
         null,
@@ -970,6 +1117,10 @@ class MedCareDatabase private constructor(
             put("encounter_time", time)
             put("diagnosis", diagnosis)
             put("notes", notes)
+            put("status", "COMPLETED")
+            put("completed_at", time)
+            put("updated_at", time)
+            putVitals(vitals)
         }
     )
 
@@ -1102,6 +1253,19 @@ class MedCareDatabase private constructor(
 
         internal fun forTesting(context: Context, databaseName: String): MedCareDatabase =
             MedCareDatabase(context, databaseName)
+
+        private const val DEMO_PASSWORD = "medcare123"
+
+        private val EXTRA_DEMO_DOCTORS = listOf(
+            DemoDoctor("doctor.cardio", "BS-DEMO-002", "LIC-DEMO-002", "BS. Phạm Quốc Huy", "Tim mạch"),
+            DemoDoctor("doctor.pedia", "BS-DEMO-003", "LIC-DEMO-003", "BS. Trần Ngọc Lan", "Nhi khoa")
+        )
+
+        /** Giá trị mặc định của cột salt; tài khoản cấp từ bản cũ dùng SHA-256 không salt. */
+        const val LEGACY_SALT = "medcare_salt"
+
+        fun newSalt(): String =
+            ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
         fun sha256(value: String): String =
             MessageDigest.getInstance("SHA-256")

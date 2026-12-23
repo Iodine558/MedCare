@@ -58,7 +58,10 @@ import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareDangerButton
 import com.example.medcare.ui.components.MedCareEmptyState
 import com.example.medcare.ui.components.MedCareFilterChip
-import com.example.medcare.ui.components.MedCareModuleRegistry
+import com.example.medcare.ui.components.ActionNotice
+import com.example.medcare.ui.components.MedCareFormDialog
+import com.example.medcare.ui.components.MedCareFormField
+import com.example.medcare.ui.components.MedCareNotice
 import com.example.medcare.ui.components.MedCarePrimaryButton
 import com.example.medcare.ui.components.MedCareSearchField
 import com.example.medcare.ui.components.MedCareSectionHeader
@@ -80,6 +83,7 @@ import kotlinx.coroutines.withContext
 fun AdminAccountsScreen(
     accountId: Long = -1L,
     repository: MedCareRepository? = null,
+    onNotificationClick: () -> Unit = {},
     onProfileClick: () -> Unit = {}
 ) {
     var searchQuery by remember(accountId) { mutableStateOf("") }
@@ -89,7 +93,9 @@ fun AdminAccountsScreen(
     var pendingToggleAccount by remember(accountId) { mutableStateOf<AccountSummary?>(null) }
     var showRbacDialog by remember(accountId) { mutableStateOf(false) }
     var showProvisionDialog by remember(accountId) { mutableStateOf(false) }
-    var feedbackMessage by remember(accountId) { mutableStateOf<String?>(null) }
+    var notice by remember(accountId) { mutableStateOf<ActionNotice?>(null) }
+    var isBusy by remember(accountId) { mutableStateOf(false) }
+    var provisionError by remember(accountId) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(accountId, reloadKey) {
@@ -97,7 +103,6 @@ fun AdminAccountsScreen(
             uiState = UiState.Success(previewAccounts())
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val accounts = repository.getAllAccountsForAdmin(accountId)
@@ -131,9 +136,9 @@ fun AdminAccountsScreen(
             roleBadge = UserRole.ADMIN.displayBadge(),
             roleBadgeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
             roleBadgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            onNotificationClick = {
-                feedbackMessage = "Hệ thống phân quyền RBAC đang giám sát mọi phiên truy cập theo tài khoản."
-            },
+            showNotificationDot = false,
+            notificationContentDescription = "Mở nhật ký hệ thống",
+            onNotificationClick = onNotificationClick,
             onProfileClick = onProfileClick
         )
 
@@ -144,21 +149,6 @@ fun AdminAccountsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MedCareStatusBadge(
-                        text = "TUÂN THỦ RBAC & BỘ Y TẾ",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    MedCareStatusBadge(
-                        text = "Zero Trust Active",
-                        containerColor = MaterialTheme.medCareColors.successContainer,
-                        contentColor = MaterialTheme.medCareColors.onSuccessContainer
-                    )
-                }
                 Text(
                     text = "Quản trị Tài khoản & Phân quyền",
                     style = MaterialTheme.typography.headlineSmall,
@@ -166,38 +156,31 @@ fun AdminAccountsScreen(
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
-                    text = "Kiểm soát truy cập theo vai trò Bệnh nhân, Bác sĩ và Quản trị (KAN-23 / KAN-25)",
+                    text = "Cấp tài khoản, khóa và mở khóa theo vai trò",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            if (feedbackMessage != null) {
-                MedCareAlertBanner(
-                    icon = Icons.Default.Security,
-                    title = "Thông báo quản trị",
-                    message = feedbackMessage.orEmpty(),
-                    containerColor = MaterialTheme.medCareColors.infoContainer,
-                    contentColor = MaterialTheme.medCareColors.onInfoContainer,
-                    accentColor = MaterialTheme.colorScheme.primary
-                )
-            }
-
+            MedCareNotice(notice = notice, onDismiss = { notice = null })
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MedCarePrimaryButton(
-                    text = "Ma trận quyền & Module",
+                    text = "Xem quyền từng vai trò",
                     icon = Icons.Default.GridOn,
                     onClick = { showRbacDialog = true },
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 MedCareTonalButton(
-                    text = "Cấp tài khoản (KAN-25)",
+                    text = "Cấp tài khoản",
                     icon = Icons.Default.PersonAdd,
-                    onClick = { showProvisionDialog = true }
+                    onClick = {
+                        provisionError = null
+                        showProvisionDialog = true
+                    }
                 )
             }
 
@@ -356,27 +339,27 @@ fun AdminAccountsScreen(
                 TextButton(
                     onClick = {
                         pendingToggleAccount = null
-                        if (repository == null || accountId < 0L) {
-                            feedbackMessage = "Chế độ xem trước không thay đổi cơ sở dữ liệu."
-                            return@TextButton
-                        }
+                        if (repository == null || isBusy) return@TextButton
+                        isBusy = true
                         scope.launch {
                             val updated = withContext(Dispatchers.IO) {
-                                repository.setAccountActive(
-                                    requestingAccountId = accountId,
-                                    targetAccountId = target.accountId,
-                                    active = willActivate
-                                )
+                                runCatching {
+                                    repository.setAccountActive(
+                                        requestingAccountId = accountId,
+                                        targetAccountId = target.accountId,
+                                        active = willActivate
+                                    )
+                                }.getOrDefault(false)
                             }
+                            isBusy = false
                             if (updated) {
-                                feedbackMessage = if (willActivate) {
-                                    "Đã mở khóa tài khoản ${target.identifier}."
-                                } else {
-                                    "Đã tạm khóa tài khoản ${target.identifier}."
-                                }
+                                notice = ActionNotice(
+                                    if (willActivate) "Đã mở khóa tài khoản ${target.identifier}."
+                                    else "Đã tạm khóa tài khoản ${target.identifier}."
+                                )
                                 reloadKey++
                             } else {
-                                feedbackMessage = "Không thể thay đổi trạng thái tài khoản này (không thể tự khóa tài khoản đang đăng nhập)."
+                                notice = ActionNotice("Không đổi được trạng thái của ${target.identifier}. Hãy thử lại.", true)
                             }
                         }
                     },
@@ -405,7 +388,7 @@ fun AdminAccountsScreen(
             onDismissRequest = { showRbacDialog = false },
             title = {
                 Text(
-                    text = "Ma trận phân quyền & Tiến độ Module",
+                    text = "Quyền của từng vai trò",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -416,29 +399,12 @@ fun AdminAccountsScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "• Bệnh nhân: Chỉ xem hồ sơ, lịch hẹn, đơn thuốc, CLS của chính mình.\n" +
-                            "• Bác sĩ: Xem hồ sơ bệnh nhân được phân công, cập nhật chẩn đoán & kê đơn.\n" +
-                            "• Quản trị: Quản lý tài khoản, khóa/mở quyền truy cập và xem Audit Log.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Bệnh nhân: đặt lịch, check-in, xem hồ sơ, đơn thuốc và kết quả của chính mình.\n\n" +
+                            "Bác sĩ: quản lý hồ sơ bệnh nhân, khám, kê đơn, chỉ định và trả kết quả cận lâm sàng.\n\n" +
+                            "Quản trị: cấp, khóa và mở tài khoản, xem nhật ký, sao lưu dữ liệu.",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MedCareModuleRegistry.trackedModules.forEach { module ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "[${module.ticket}] ${module.role.displayBadge()} • ${module.status}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = module.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                    }
                 }
             },
             confirmButton = {
@@ -454,22 +420,25 @@ fun AdminAccountsScreen(
 
     if (showProvisionDialog) {
         ProvisionAccountDialog(
+            isBusy = isBusy,
+            error = provisionError,
             onDismiss = { showProvisionDialog = false },
             onSubmit = { request ->
-                showProvisionDialog = false
-                if (repository == null || accountId < 0L) {
-                    feedbackMessage = "Chế độ xem trước không thay đổi cơ sở dữ liệu."
-                } else {
+                if (repository != null && !isBusy) {
+                    isBusy = true
+                    provisionError = null
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             repository.provisionAccount(accountId, request)
                         }
+                        isBusy = false
                         when (result) {
                             is AccountProvisionResult.Success -> {
-                                feedbackMessage = "Đã cấp tài khoản ${result.account.identifier} cho ${result.account.displayName}."
+                                showProvisionDialog = false
+                                notice = ActionNotice("Đã cấp tài khoản ${result.account.identifier} cho ${result.account.displayName}.")
                                 reloadKey++
                             }
-                            is AccountProvisionResult.Error -> feedbackMessage = result.message
+                            is AccountProvisionResult.Error -> provisionError = result.message
                         }
                     }
                 }
@@ -478,8 +447,11 @@ fun AdminAccountsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProvisionAccountDialog(
+    isBusy: Boolean,
+    error: String?,
     onDismiss: () -> Unit,
     onSubmit: (AccountProvisionRequest) -> Unit
 ) {
@@ -491,125 +463,43 @@ private fun ProvisionAccountDialog(
     var specialty by remember { mutableStateOf("") }
     var role by remember { mutableStateOf(UserRole.PATIENT) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Cấp tài khoản mới",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("Họ và tên") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("Tên đăng nhập") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = identifier,
-                    onValueChange = { identifier = it },
-                    label = { Text("Mã định danh") },
-                    supportingText = { Text("Ví dụ: BN-001, BS-001 hoặc QT-001") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Mật khẩu tạm thời") },
-                    supportingText = { Text("Tối thiểu 8 ký tự") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "Vai trò",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    UserRole.entries.forEach { option ->
-                        MedCareFilterChip(
-                            title = option.label,
-                            count = null,
-                            selected = role == option,
-                            onClick = { role = option }
-                        )
-                    }
-                }
-                if (role != UserRole.ADMIN) {
-                    OutlinedTextField(
-                        value = profileCode,
-                        onValueChange = { profileCode = it },
-                        label = {
-                            Text(if (role == UserRole.DOCTOR) "Mã hành nghề" else "Mã hồ sơ bệnh án")
-                        },
-                        supportingText = {
-                            Text(if (role == UserRole.DOCTOR) "Bắt buộc với bác sĩ" else "Có thể để trống để tự sinh mã hồ sơ")
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (role == UserRole.DOCTOR) {
-                    OutlinedTextField(
-                        value = specialty,
-                        onValueChange = { specialty = it },
-                        label = { Text("Chuyên khoa") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSubmit(
-                        AccountProvisionRequest(
-                            username = username,
-                            identifier = identifier,
-                            password = password,
-                            role = role,
-                            displayName = displayName,
-                            profileCode = profileCode,
-                            specialty = specialty
-                        )
-                    )
-                },
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-            ) {
-                Text("Cấp tài khoản", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-            ) {
-                Text("Hủy")
-            }
+    MedCareFormDialog(
+        title = "Cấp tài khoản mới",
+        confirmText = "Cấp tài khoản",
+        confirmEnabled = displayName.isNotBlank() && username.isNotBlank() && identifier.isNotBlank() &&
+            password.length >= 8 && (role != UserRole.DOCTOR || (profileCode.isNotBlank() && specialty.isNotBlank())),
+        isBusy = isBusy,
+        error = error,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onSubmit(AccountProvisionRequest(username, identifier, password, role, displayName, profileCode, specialty))
         }
-    )
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            UserRole.entries.forEach { option -> MedCareFilterChip(option.label, role == option, { role = option }) }
+        }
+        MedCareFormField("Họ và tên", displayName, { displayName = it }, maxLength = 100)
+        MedCareFormField("Tên đăng nhập", username, { username = it.trim() }, maxLength = 50)
+        MedCareFormField("Mã định danh", identifier, { identifier = it.trim() }, maxLength = 40, placeholder = "BN-001, BS-001, QT-001")
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Mật khẩu tạm thời") },
+            supportingText = { Text("Tối thiểu 8 ký tự") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (role == UserRole.PATIENT) {
+            MedCareFormField("Mã hồ sơ (để trống để tự sinh)", profileCode, { profileCode = it.trim() }, maxLength = 40)
+        }
+        if (role == UserRole.DOCTOR) {
+            MedCareFormField("Mã hành nghề", profileCode, { profileCode = it.trim() }, maxLength = 40)
+            MedCareFormField("Chuyên khoa", specialty, { specialty = it }, maxLength = 80)
+        }
+    }
 }
-
 @Composable
 private fun AdminMetricTile(
     value: String,
@@ -729,7 +619,7 @@ private fun AdminAccountCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 MedCareStatusBadge(
-                    text = account.roleCode,
+                    text = account.roleName,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
@@ -789,7 +679,7 @@ private fun AdminAccountCard(
                     }
                 }
                 MedCarePrimaryButton(
-                    text = "Xem quyền RBAC",
+                    text = "Xem quyền",
                     icon = Icons.Default.AdminPanelSettings,
                     onClick = onInspectPermissions
                 )

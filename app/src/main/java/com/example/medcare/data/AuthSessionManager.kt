@@ -46,6 +46,13 @@ class AuthSessionManager(context: Context) {
         return prefs.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
     }
 
+    /** Phiên chỉ hết hạn sau 30 phút không thao tác, không ngắt giữa lúc đang dùng. */
+    fun extend(nowMillis: Long = System.currentTimeMillis()) {
+        val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
+        if (nowMillis >= expiresAt || expiresAt - nowMillis > SESSION_DURATION_MILLIS - 30_000L) return
+        prefs.edit().putLong(KEY_EXPIRES_AT, nowMillis + SESSION_DURATION_MILLIS).apply()
+    }
+
     fun isDemoSession(): Boolean = prefs.getBoolean(KEY_IS_DEMO, false)
 
     fun revoke() {

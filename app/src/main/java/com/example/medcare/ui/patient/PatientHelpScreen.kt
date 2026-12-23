@@ -59,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
 import com.example.medcare.ui.components.MedCareFilterChip
-import com.example.medcare.ui.components.MedCareModuleRegistry
+import androidx.compose.ui.platform.LocalContext
+import com.example.medcare.ui.components.dialHotline
+import com.example.medcare.ui.components.sendFeedbackEmail
 import com.example.medcare.ui.components.MedCareOfflineBanner
 import com.example.medcare.ui.components.MedCarePrimaryButton
 import com.example.medcare.ui.components.MedCareSearchField
@@ -78,6 +80,7 @@ fun PatientHelpScreen(
     onBack: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
+    val context = LocalContext.current
     var selectedCategory by remember { mutableIntStateOf(0) } // 0: Tất cả, 1: Đặt khám, 2: Kết quả CLS, 3: Thẻ y tế, 4: Hỏi đáp
     var searchQuery by remember { mutableStateOf("") }
 
@@ -87,18 +90,18 @@ fun PatientHelpScreen(
             "1. Cách đặt lịch khám bệnh",
             listOf(
                 "Nhấn vào tab 'Đặt khám' ở thanh điều hướng.",
-                "Chọn hình thức khám, chuyên khoa và bác sĩ phụ trách.",
+                "Chọn chuyên khoa và bác sĩ.",
                 "Chọn ngày khám, khung giờ còn chỗ và nhập triệu chứng sơ bộ.",
-                "Nhấn 'Xác nhận đặt lịch' để lưu lịch hẹn vào hồ sơ."
+                "Nhấn nút 'Đặt lịch' ở cuối trang để gửi lịch hẹn cho bác sĩ."
             )
         ),
         Triple(
             2,
             "2. Cách tra cứu kết quả cận lâm sàng",
             listOf(
-                "Chọn tab 'Kết quả CLS' trên thanh điều hướng.",
+                "Chọn tab 'Kết quả' trên thanh điều hướng.",
                 "Lọc theo loại 'Xét nghiệm', 'Chẩn đoán hình ảnh' hoặc 'Tất cả'.",
-                "Nhấn 'Xem phiếu kết quả' để xem chỉ số chi tiết và khoảng tham chiếu."
+                "Nhấn 'Xem kết quả' để xem chỉ số, khoảng tham chiếu và lời giải thích ngắn."
             )
         ),
         Triple(
@@ -106,18 +109,18 @@ fun PatientHelpScreen(
             "3. Sử dụng Thẻ KCB & Mã QR cá nhân",
             listOf(
                 "Mở tab 'Cá nhân' và chọn 'Xem mã QR thẻ KCB'.",
-                "Đưa mã hồ sơ tại quầy tiếp đón hoặc Kiosk để lấy số thứ tự."
+                "Đưa mã cho nhân viên tại quầy tiếp đón để tìm nhanh hồ sơ của bạn."
             )
         )
     )
 
     val faqItems = listOf(
         "Tôi có thể hủy hoặc dời lịch khám đã đặt không?" to
-            "Có. Bạn có thể liên hệ bộ phận tiếp đón hoặc hủy trước giờ hẹn ít nhất 02 tiếng.",
+            "Có. Mở Lịch khám và bấm Hủy lịch khi chưa check-in. Muốn dời giờ, hãy hủy rồi đặt khung giờ mới.",
         "Ứng dụng có hỗ trợ thanh toán BHYT không?" to
-            "Có. Hệ thống hỗ trợ hiển thị mức giảm trừ BHYT theo thông tin hồ sơ.",
+            "Ứng dụng ước tính phần BHYT chi trả theo mã thẻ. Mức thật do quầy viện phí xác nhận.",
         "Bao lâu sau khi xét nghiệm thì có kết quả trên app?" to
-            "Kết quả xét nghiệm thường có sau 45–90 phút; chẩn đoán hình ảnh sau 1–2 giờ."
+            "Ngay khi bác sĩ trả kết quả, bạn nhận thông báo và thấy phiếu trong tab Kết quả CLS."
     )
 
     val queryLower = searchQuery.trim().lowercase()
@@ -229,7 +232,7 @@ fun PatientHelpScreen(
                     ) {
                         WorkflowStepItem(1, "Đặt lịch khám trực tuyến", "Chọn bác sĩ, chuyên khoa và khung giờ hẹn phù hợp.", Icons.Default.CalendarMonth)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        WorkflowStepItem(2, "Check-in nhanh tại bệnh viện", "Quét mã hồ sơ tại Kiosk lễ tân để lấy số thứ tự ưu tiên.", Icons.Default.QrCodeScanner)
+                        WorkflowStepItem(2, "Check-in nhanh tại bệnh viện", "Đưa mã QR ở Trang chủ cho nhân viên quét, hoặc tự check-in trên ứng dụng để lấy số thứ tự.", Icons.Default.QrCodeScanner)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         WorkflowStepItem(3, "Khám & Thực hiện cận lâm sàng", "Thực hiện xét nghiệm, chụp chiếu theo chỉ định bác sĩ.", Icons.Default.MedicalServices)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -266,43 +269,6 @@ fun PatientHelpScreen(
                     MedCareSectionHeader(title = "Câu hỏi thường gặp (FAQ)")
                     filteredFaqs.forEach { (q, a) ->
                         FaqItem(question = q, answer = a)
-                    }
-                }
-            }
-
-            // Roadmap & Module Tracking (KAN-23, KAN-24, KAN-25)
-            MedCareSectionHeader(title = "Theo dõi mô-đun hệ thống")
-            MedCareCard(containerColor = MaterialTheme.medCareColors.surfaceSubtle) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MedCareModuleRegistry.trackedModules.forEach { spec ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${spec.ticket} • ${spec.role.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = spec.title,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            MedCareStatusBadge(
-                                text = spec.status,
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
             }
@@ -354,13 +320,13 @@ fun PatientHelpScreen(
                         MedCarePrimaryButton(
                             text = "1900 8866",
                             icon = Icons.Default.Phone,
-                            onClick = {},
+                            onClick = { context.dialHotline() },
                             modifier = Modifier.weight(1f)
                         )
                         MedCareSecondaryButton(
                             text = "Gửi phản hồi",
                             icon = Icons.Default.Email,
-                            onClick = {},
+                            onClick = { context.sendFeedbackEmail() },
                             modifier = Modifier.weight(1f)
                         )
                     }

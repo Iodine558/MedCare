@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +29,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
+
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -83,8 +83,27 @@ import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import android.database.SQLException
+import android.util.Log
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.material.icons.filled.EventRepeat
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.medcare.data.AllergyOperationResult
+import com.example.medcare.data.ApiException
+import com.example.medcare.data.AppointmentStatus
+import com.example.medcare.data.ClinicLabels
+import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.data.LabFlag
+import com.example.medcare.data.LabReference
+import com.example.medcare.data.VitalLevel
+import com.example.medcare.data.VitalSigns
+import com.example.medcare.ui.components.ActionNotice
+import com.example.medcare.ui.components.AutoRefreshEffect
+import com.example.medcare.ui.components.MedCareFormDialog
+import com.example.medcare.ui.components.MedCareNotice
+import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,7 +112,8 @@ data class DoctorExamData(
     val allergies: List<Allergy>,
     val encounters: List<Encounter>,
     val orders: List<LabOrderWithResult>,
-    val prescriptions: List<Prescription>
+    val prescriptions: List<Prescription>,
+    val doctorId: Long?
 )
 
 internal data class DoctorVitalsForm(
@@ -126,97 +146,69 @@ fun DoctorExamScreen(
     accountId: Long = -1L,
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
+    hasUnreadNotifications: Boolean = false,
     onProfileClick: () -> Unit = {},
     onNotificationClick: (() -> Unit)? = null,
     onNavigateToPrescription: (Long) -> Unit = {},
     onOpenPatientExam: (Long) -> Unit = {},
     onBackToQueue: () -> Unit = {}
 ) {
-    var selectedTab by remember(accountId) { mutableIntStateOf(0) } // 0: Lịch sử khám, 1: CLS, 2: Đơn thuốc
+    var selectedTab by rememberSaveable(accountId) { mutableIntStateOf(0) } // 0: Lịch sử khám, 1: CLS, 2: Đơn thuốc
     var uiState by remember(accountId, selectedPatientId) { mutableStateOf<UiState<DoctorExamData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
-    var showAddNoteDialog by remember(accountId) { mutableStateOf(false) }
-    var diagnosisInput by remember(accountId) { mutableStateOf("") }
-    var notesInput by remember(accountId) { mutableStateOf("") }
-    var symptomsInput by remember(accountId) { mutableStateOf("") }
-    var showVitalsDialog by remember(accountId, selectedPatientId) { mutableStateOf(false) }
+    var openDialog by remember(accountId, selectedPatientId) { mutableStateOf<ExamDialog?>(null) }
+    var dialogError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
+    var isBusy by remember(accountId) { mutableStateOf(false) }
+    var notice by remember(accountId) { mutableStateOf<ActionNotice?>(null) }
     var vitalsForm by remember(accountId, selectedPatientId) { mutableStateOf(DoctorVitalsForm()) }
-    var vitalsError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
-    var isSavingVitals by remember(accountId, selectedPatientId) { mutableStateOf(false) }
-    var vitalsMessage by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
     var queueEntries by remember(accountId) { mutableStateOf<List<QueueEntry>>(emptyList()) }
     var queueError by remember(accountId) { mutableStateOf<String?>(null) }
-    var queueActionMessage by remember(accountId) { mutableStateOf<String?>(null) }
     var queueReloadKey by remember(accountId) { mutableIntStateOf(0) }
-    var queueLoading by remember(accountId) { mutableStateOf(false) }
-    var selectedQueueFilter by remember(accountId) { mutableIntStateOf(0) }
-    var activeAppointmentId by remember(accountId) { mutableStateOf<Long?>(null) }
+    var queueLoading by remember(accountId) { mutableStateOf(true) }
+    var selectedQueueFilter by rememberSaveable(accountId) { mutableIntStateOf(0) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val bookingRepository = remember(context, repository) {
+        repository?.let { BookingCheckInRepository(context, appointmentRepository = it) }
+    }
+
+    // Lượt khám hôm nay của bệnh nhân đang mở; hàng đợi đã xếp đang khám, đang chờ, chưa check-in.
+    val activeEntry = queueEntries.firstOrNull {
+        it.patientId == selectedPatientId && it.status != AppointmentStatus.COMPLETED && it.dateIso <= LocalDate.now().toString()
+    }
+    val activeVisitId = activeEntry?.takeIf { it.status != "CHO_CHECK_IN" }?.appointmentId
 
     LaunchedEffect(accountId, queueReloadKey) {
-        queueError = null
-        queueLoading = true
-        try {
-            queueEntries = withContext(Dispatchers.IO) {
-                BookingCheckInRepository(
-                    context,
-                    appointmentRepository = repository
-                ).getClinicQueueForStaff(accountId)
+        val bookings = bookingRepository
+        if (bookings != null && accountId > 0L) {
+            try {
+                queueEntries = withContext(Dispatchers.IO) { bookings.getClinicQueueForStaff(accountId) }
+                queueError = null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                queueError = "Không cập nhật được hàng đợi. Danh sách bên dưới có thể đã cũ."
             }
-        } catch (exception: Exception) {
-            queueError = exception.message ?: "Không thể tải hàng đợi khám."
-        } finally {
-            queueLoading = false
         }
+        queueLoading = false
     }
 
-    LaunchedEffect(accountId, repository) {
-        if (repository == null || accountId < 0L) return@LaunchedEffect
-        while (isActive) {
-            delay(3_000)
-            queueReloadKey++
-        }
-    }
+    AutoRefreshEffect(key = accountId, enabled = repository != null && accountId > 0L) { queueReloadKey++ }
 
     LaunchedEffect(accountId, selectedPatientId, reloadKey) {
-        if (selectedPatientId == null) {
-            uiState = UiState.Empty(
-                title = "Chọn lượt khám",
-                message = "Chọn bệnh nhân trong hàng đợi để xem phiếu khám."
-            )
-            return@LaunchedEffect
-        }
+        if (selectedPatientId == null) return@LaunchedEffect
         if (repository == null || accountId < 0L) {
-            uiState = UiState.Success(
-                DoctorExamData(
-                    patient = Patient(
-                        id = 1L,
-                        accountId = 1L,
-                        medicalRecordCode = "MR-DEMO-001",
-                        fullName = "Nguyễn Minh An",
-                        dateOfBirth = "1995-04-18",
-                        gender = "Nữ",
-                        phone = "0900000001",
-                        address = null
-                    ),
-                    allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
-                    encounters = listOf(Encounter(1L, "ENC-DEMO-001", 1L, 1L, 1L, "2026-12-08T09:15:00", "Theo dõi sức khỏe", "Bệnh nhân mẫu")),
-                    orders = emptyList(),
-                    prescriptions = emptyList()
-                )
-            )
+            uiState = UiState.Empty(title = "Chưa đăng nhập", message = "Đăng nhập tài khoản bác sĩ để mở phiếu khám.")
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
-        uiState = withContext(Dispatchers.IO) {
+        val loaded: UiState<DoctorExamData> = withContext(Dispatchers.IO) {
             runCatching {
                 val patient = repository.getPatientForRequest(accountId, selectedPatientId)
                 if (patient == null) {
                     UiState.Empty(
-                        title = "Chưa chọn bệnh nhân",
-                        message = "Vui lòng chọn bệnh nhân từ danh sách Hồ sơ BN để bắt đầu khám."
+                        title = "Không mở được hồ sơ",
+                        message = "Hồ sơ đã bị xóa, đã gộp hoặc không thuộc quyền xem của bạn."
                     )
                 } else {
                     UiState.Success(
@@ -225,20 +217,59 @@ fun DoctorExamScreen(
                             allergies = repository.getAllergiesForPatient(patient.id, accountId),
                             encounters = repository.getEncountersForPatient(patient.id, accountId),
                             orders = repository.getLabOrdersWithResultsForPatient(patient.id, accountId),
-                            prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                            prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId),
+                            doctorId = repository.getDoctorByAccountId(accountId)?.id
                         )
                     )
                 }
             }.getOrElse { exception ->
                 UiState.Error(
                     title = "Không thể tải dữ liệu khám",
-                    message = exception.message?.takeIf { it.isNotBlank() }
-                        ?: "Vui lòng thử lại sau."
+                    message = exception.message?.takeIf { it.isNotBlank() } ?: "Vui lòng thử lại sau."
                 )
             }
         }
+        uiState = loaded
     }
 
+    fun showDialog(dialog: ExamDialog) {
+        dialogError = null
+        openDialog = dialog
+    }
+
+    /** Chạy một thao tác ghi: khóa bấm lặp, báo lỗi ngay trong hộp thoại đang mở hoặc trên màn hình. */
+    fun runAction(action: () -> BookingActionResult<*>) {
+        if (isBusy) return
+        isBusy = true
+        dialogError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    action()
+                } catch (error: ApiException) {
+                    BookingActionResult.Error(error.message ?: "Máy chủ chưa xử lý được yêu cầu.")
+                } catch (error: SQLException) {
+                    Log.e("DoctorExam", "Could not save", error)
+                    BookingActionResult.Error("Không lưu được dữ liệu. Vui lòng thử lại.")
+                }
+            }
+            isBusy = false
+            when (result) {
+                is BookingActionResult.Success<*> -> {
+                    openDialog = null
+                    notice = ActionNotice(result.message)
+                    (result.data as? QueueEntry)?.let { onOpenPatientExam(it.patientId) }
+                }
+                is BookingActionResult.Error ->
+                    if (openDialog != null) dialogError = result.message else notice = ActionNotice(result.message, true)
+            }
+            queueReloadKey++
+            reloadKey++
+        }
+    }
+
+    fun outcome(succeeded: Boolean, success: String, failure: String): BookingActionResult<Unit> =
+        if (succeeded) BookingActionResult.Success(Unit, success) else BookingActionResult.Error(failure)
     val scrollState = rememberScrollState()
 
     Column(
@@ -251,8 +282,8 @@ fun DoctorExamScreen(
         MedCareTopBar(
             roleSubtitle = "Khám Bệnh",
             roleBadge = "Bác sĩ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo khẩn cấp",
+            hasAlertNotifications = hasUnreadNotifications,
+            showNotificationDot = false,
             onNotificationClick = { onNotificationClick?.invoke() },
             onProfileClick = onProfileClick
         )
@@ -263,51 +294,25 @@ fun DoctorExamScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            MedCareNotice(notice = notice, onDismiss = { notice = null })
             if (selectedPatientId == null) {
                 DoctorQueueCard(
                     accountId = accountId,
                     entries = queueEntries,
                     isLoading = queueLoading,
                     errorMessage = queueError,
-                    actionMessage = queueActionMessage,
+                    isBusy = isBusy,
                     selectedFilter = selectedQueueFilter,
                     onFilterChange = { selectedQueueFilter = it },
                     onRefresh = { queueReloadKey++ },
-                    onOpenPatientExam = { patientId, appointmentId ->
-                        activeAppointmentId = appointmentId
-                        onOpenPatientExam(patientId)
-                    },
+                    onCallNext = { bookingRepository?.let { repo -> runAction { repo.callNextPatient(accountId) } } },
+                    onOpenPatientExam = onOpenPatientExam,
                     onAdvance = { entry, nextStatus ->
-                        scope.launch {
-                            queueActionMessage = null
-                            try {
-                                val result = withContext(Dispatchers.IO) {
-                                    BookingCheckInRepository(
-                                        context,
-                                        appointmentRepository = repository
-                                    ).advanceQueueStatus(
-                                        requestingAccountId = accountId,
-                                        appointmentId = entry.appointmentId,
-                                        nextStatus = nextStatus
-                                    )
-                                }
-                                when (result) {
-                                    is BookingActionResult.Success -> {
-                                        queueActionMessage = result.message
-                                        queueReloadKey++
-                                    }
-                                    is BookingActionResult.Error -> {
-                                        queueActionMessage = result.message
-                                    }
-                                }
-                            } catch (exception: Exception) {
-                                queueActionMessage = exception.message
-                                    ?: "Không thể cập nhật hàng đợi."
-                            }
+                        bookingRepository?.let { repo ->
+                            runAction { repo.advanceQueueStatus(accountId, entry.appointmentId, nextStatus) }
                         }
                     }
-                )
-            } else {
+                )            } else {
                 MedCareTonalButton(
                     text = "Quay lại hàng đợi khám",
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -321,16 +326,17 @@ fun DoctorExamScreen(
                 ) { data ->
                 val patient = data.patient
                 val latestVitalsEncounter = data.encounters.firstOrNull { it.vitals != null }
-                val encounterToUpdate = data.encounters.firstOrNull {
-                    it.appointmentId == activeAppointmentId && it.status != "COMPLETED"
-                } ?: data.encounters.firstOrNull { it.status == "DRAFT" }
+                val myDoctorId = data.doctorId
+                val mine = data.encounters.filter { myDoctorId == null || it.doctorId == myDoctorId }
+                val encounterToUpdate = mine.firstOrNull { activeVisitId != null && it.appointmentId == activeVisitId }
+                    ?: mine.firstOrNull { it.status == "DRAFT" && (it.appointmentId == null || activeVisitId == null) }
 
                 if (data.allergies.isNotEmpty()) {
                     MedCareAlertBanner(
                         icon = Icons.Default.Warning,
                         title = "CẢNH BÁO DỊ ỨNG ĐÃ GHI NHẬN",
                         message = data.allergies.joinToString("; ") {
-                            "${it.substance} — ${it.reaction ?: "Dị ứng"} (${it.severity})"
+                            "${it.substance}: ${it.reaction ?: "chưa rõ biểu hiện"} (${ClinicLabels.severity(it.severity).lowercase()})"
                         }
                     )
                 }
@@ -368,28 +374,51 @@ fun DoctorExamScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${patient.medicalRecordCode} • ${patient.gender ?: "-"} • ${patient.dateOfBirth ?: "-"}",
+                                    text = listOfNotNull(
+                                        patient.medicalRecordCode,
+                                        patient.gender,
+                                        patient.dateOfBirth?.let(ClinicSchedule::formatDate)
+                                    ).joinToString(", "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
-
-                    }
-                }
-
-                vitalsMessage?.let { message ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = message,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        activeEntry?.let { entry ->
+                            HorizontalDivider()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MedCareStatusBadge(text = AppointmentStatus.label(entry.status))
+                                Text(
+                                    listOfNotNull(entry.queueNumber?.let { "Số $it" }, entry.timeRange, entry.roomName).joinToString(", "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            entry.reason?.takeIf(String::isNotBlank)?.let {
+                                Text("Bệnh nhân khai: $it", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            val next = when (entry.status) {
+                                "CHO_CHECK_IN" -> "Check-in cho bệnh nhân" to AppointmentStatus.CHECKED_IN
+                                "DANG_CHO_KHAM" -> "Bắt đầu khám" to AppointmentStatus.IN_PROGRESS
+                                else -> null
+                            }
+                            next?.let { (label, status) ->
+                                MedCareTonalButton(
+                                    text = label,
+                                    icon = Icons.Default.MedicalServices,
+                                    enabled = !isBusy,
+                                    onClick = {
+                                        bookingRepository?.let { repo ->
+                                            runAction { repo.advanceQueueStatus(accountId, entry.appointmentId, status) }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -400,32 +429,35 @@ fun DoctorExamScreen(
                         vitalsForm = DoctorVitalsForm.from(
                             encounterToUpdate?.vitals ?: latestVitalsEncounter?.vitals
                         )
-                        vitalsError = null
-                        showVitalsDialog = true
+                        showDialog(ExamDialog.VitalsForm)
                     }
                 )
 
-                if (showVitalsDialog) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (!isSavingVitals) showVitalsDialog = false
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.MedicalServices,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        title = { Text("Cập nhật chỉ số sinh hiệu") },
-                        text = {
-                            Column(
-                                modifier = Modifier
-                                    .heightIn(max = 480.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
+                if (openDialog == ExamDialog.VitalsForm) {
+                    MedCareFormDialog(
+                        title = "Cập nhật chỉ số sinh hiệu",
+                        confirmText = "Lưu sinh hiệu",
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onDismiss = { openDialog = null },
+                        onConfirm = {
+                            val (vitals, validationError) = vitalsForm.toVitalsOrError()
+                            if (vitals == null) {
+                                dialogError = validationError
+                            } else if (repository != null) {
+                                runAction {
+                                    val saved = if (encounterToUpdate != null) {
+                                        repository.recordEncounterVitals(accountId, patient.id, encounterToUpdate.id, vitals)
+                                    } else {
+                                        repository.saveEncounter(
+                                            accountId, patient.id, null, activeVisitId, activeEntry?.reason.orEmpty(), "", "", vitals, false
+                                        ) != null
+                                    }
+                                    outcome(saved, "Đã lưu chỉ số sinh hiệu vào bệnh án.", "Không lưu được sinh hiệu. Kiểm tra quyền truy cập rồi thử lại.")
+                                }
+                            }
+                        }
+                    ) {                                Text(
                                     text = "Lưu kết quả đo vào bệnh án của ${patient.fullName}.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -498,66 +530,8 @@ fun DoctorExamScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                vitalsError?.let { message ->
-                                    Text(
-                                        text = message,
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                enabled = !isSavingVitals && repository != null,
-                                onClick = {
-                                    val (vitals, validationError) = vitalsForm.toVitalsOrError()
-                                    if (vitals == null) {
-                                        vitalsError = validationError
-                                        return@Button
-                                    }
-                                    scope.launch {
-                                        isSavingVitals = true
-                                        vitalsError = null
-                                        try {
-                                            val saved = withContext(Dispatchers.IO) {
-                                                repository?.recordEncounterVitals(
-                                                    requestingAccountId = accountId,
-                                                    patientId = patient.id,
-                                                    encounterId = encounterToUpdate?.id,
-                                                    vitals = vitals
-                                                ) ?: false
-                                            }
-                                            if (saved) {
-                                                showVitalsDialog = false
-                                                vitalsMessage = "Đã lưu chỉ số sinh hiệu vào bệnh án."
-                                                reloadKey++
-                                            } else {
-                                                vitalsError = "Không thể lưu sinh hiệu. Vui lòng kiểm tra quyền truy cập và thử lại."
-                                            }
-                                        } catch (exception: Exception) {
-                                            vitalsError = exception.message
-                                                ?: "Không thể lưu sinh hiệu. Vui lòng thử lại."
-                                        } finally {
-                                            isSavingVitals = false
-                                        }
-                                    }
-                                }
-                            ) {
-                                Text(if (isSavingVitals) "Đang lưu..." else "Lưu sinh hiệu")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                enabled = !isSavingVitals,
-                                onClick = { showVitalsDialog = false }
-                            ) {
-                                Text("Hủy")
-                            }
-                        }
-                    )
+                    }
                 }
-
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -588,11 +562,12 @@ fun DoctorExamScreen(
                         if (data.encounters.isEmpty()) {
                             MedCareEmptyState(
                                 title = "Chưa có đợt khám",
-                                message = "Thêm ghi chú đợt khám đầu tiên cho bệnh nhân này."
+                                message = "Mở phiếu khám bên dưới để ghi triệu chứng và chẩn đoán."
                             )
                         } else {
                             data.encounters.forEach { enc ->
-                                MedCareCard {
+                                val canEdit = myDoctorId != null && enc.doctorId == myDoctorId
+                                MedCareCard(onClick = if (canEdit) ({ showDialog(ExamDialog.EncounterForm(enc)) }) else null) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -604,12 +579,12 @@ fun DoctorExamScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = enc.time.replace("T", " "),
+                                                text = ClinicSchedule.formatDateTime(enc.time),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             MedCareStatusBadge(
-                                                text = if (enc.status == "COMPLETED") "Hoàn tất • ${enc.code}" else "Nháp • ${enc.code}"
+                                                text = ClinicLabels.encounter(enc.status)
                                             )
                                         }
                                         Text(
@@ -626,9 +601,16 @@ fun DoctorExamScreen(
                                         }
                                         if (!enc.notes.isNullOrBlank()) {
                                             Text(
-                                                text = enc.notes,
+                                                text = "Dặn dò: ${enc.notes}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (canEdit) {
+                                            Text(
+                                                "Chạm để mở phiếu",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
@@ -637,7 +619,11 @@ fun DoctorExamScreen(
                         }
                     }
                     1 -> {
-                        MedCareSectionHeader(title = "Chỉ định & Kết quả CLS")
+                        MedCareSectionHeader(
+                            title = "Chỉ định và kết quả",
+                            actionLabel = "Thêm chỉ định",
+                            onActionClick = { showDialog(ExamDialog.LabOrder) }
+                        )
                         if (data.orders.isEmpty()) {
                             MedCareEmptyState(
                                 title = "Chưa có chỉ định CLS",
@@ -656,14 +642,49 @@ fun DoctorExamScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(ord.description, style = MaterialTheme.typography.titleSmall)
-                                            MedCareStatusBadge(text = ord.orderStatus)
+                                            Text(ord.description, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                            MedCareStatusBadge(
+                                                text = when {
+                                                    ord.orderStatus == "DA_HUY" -> "Đã hủy"
+                                                    ord.result != null -> "Có kết quả"
+                                                    else -> "Chờ kết quả"
+                                                }
+                                            )
                                         }
                                         Text(
-                                            text = "Kết quả: ${ord.result?.value ?: "Đang chờ"} ${ord.result?.unit ?: ""}".trim(),
+                                            "${ClinicLabels.orderType(ord.orderType)}, ${ord.doctorName}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        ord.result?.let { result ->
+                                            val flag = LabReference.evaluate(result.value, result.referenceRange)
+                                            Text(
+                                                text = listOfNotNull(
+                                                    listOfNotNull(result.value, result.unit).joinToString(" "),
+                                                    flag?.label,
+                                                    result.referenceRange?.takeIf(String::isNotBlank)?.let { "tham chiếu $it" }
+                                                ).joinToString(", "),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (flag == null || flag == LabFlag.NORMAL) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.error
+                                                }
+                                            )
+                                        }
+                                        if (ord.orderStatus != "DA_HUY") {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                TextButton(onClick = { showDialog(ExamDialog.ResultForm(ord)) }) {
+                                                    Text(if (ord.result == null) "Nhập kết quả" else "Sửa kết quả")
+                                                }
+                                                if (ord.result == null) {
+                                                    TextButton(onClick = { showDialog(ExamDialog.CancelOrder(ord)) }) {
+                                                        Text("Hủy chỉ định", color = MaterialTheme.colorScheme.error)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -710,202 +731,139 @@ fun DoctorExamScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Thao tác lâm sàng & Hàng đợi",
+                            text = "Thao tác khám",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            MedCareTonalButton(
-                                text = "Gọi BN tiếp theo",
-                                icon = Icons.Default.Person,
-                                onClick = {
-                                    scope.launch {
-                                        val appointmentId = activeAppointmentId
-                                        val result = withContext(Dispatchers.IO) {
-                                            if (appointmentId == null) {
-                                                BookingActionResult.Error(
-                                                    "Không xác định được lịch khám đang được chọn."
-                                                )
-                                            } else {
-                                                BookingCheckInRepository(
-                                                    context,
-                                                    appointmentRepository = repository
-                                                ).advanceQueueStatus(
-                                                    requestingAccountId = accountId,
-                                                    appointmentId = appointmentId,
-                                                    nextStatus = "DANG_KHAM"
-                                                )
-                                            }
-                                        }
-                                        queueActionMessage = when (result) {
-                                            is BookingActionResult.Success ->
-                                                "Đã chuyển bệnh nhân sang trạng thái đang khám."
-                                            is BookingActionResult.Error -> result.message
-                                        }
-                                        queueReloadKey++
-                                        reloadKey++
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            queueActionMessage?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            MedCareTonalButton(
-                                text = "Hoàn thành khám",
-                                icon = Icons.Default.EditNote,
-                                onClick = {
-                                    scope.launch {
-                                        val appointmentId = activeAppointmentId
-                                        val result = withContext(Dispatchers.IO) {
-                                            if (appointmentId == null) {
-                                                BookingActionResult.Error(
-                                                    "Không xác định được lịch khám đang được chọn."
-                                                )
-                                            } else {
-                                                BookingCheckInRepository(
-                                                    context,
-                                                    appointmentRepository = repository
-                                                ).advanceQueueStatus(
-                                                    requestingAccountId = accountId,
-                                                    appointmentId = appointmentId,
-                                                    nextStatus = "HOAN_THANH"
-                                                )
-                                            }
-                                        }
-                                        queueActionMessage = when (result) {
-                                            is BookingActionResult.Success ->
-                                                "Đã hoàn thành lịch khám."
-                                            is BookingActionResult.Error -> result.message
-                                        }
-                                        queueReloadKey++
-                                        reloadKey++
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        MedCareTonalButton(
-                            text = "+ Cập nhật ghi chú & chẩn đoán đợt khám",
+                        MedCarePrimaryButton(
+                            text = if (encounterToUpdate == null) "Mở phiếu khám" else "Tiếp tục phiếu khám",
                             icon = Icons.Default.EditNote,
-                            onClick = { showAddNoteDialog = true },
+                            enabled = !isBusy,
+                            onClick = { showDialog(ExamDialog.EncounterForm(encounterToUpdate)) },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        MedCarePrimaryButton(
-                            text = "Kê đơn thuốc cho bệnh nhân",
-                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                            onClick = { onNavigateToPrescription(patient.id) },
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = 2
+                        ) {
+                            val half = Modifier.weight(1f)
+                            MedCareTonalButton("Kê đơn", { onNavigateToPrescription(patient.id) }, half, Icons.AutoMirrored.Filled.ReceiptLong)
+                            MedCareTonalButton("Chỉ định CLS", { showDialog(ExamDialog.LabOrder) }, half, Icons.Default.Science)
+                            MedCareTonalButton("Thêm dị ứng", { showDialog(ExamDialog.AllergyForm) }, half, Icons.Default.Warning)
+                            MedCareTonalButton("Hẹn tái khám", { showDialog(ExamDialog.FollowUp) }, half, Icons.Default.EventRepeat)
+                        }
+                        MedCareTonalButton(
+                            text = "Gọi bệnh nhân tiếp theo",
+                            icon = Icons.Default.Person,
+                            enabled = !isBusy,
+                            onClick = { bookingRepository?.let { repo -> runAction { repo.callNextPatient(accountId) } } },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
 
-                if (showAddNoteDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showAddNoteDialog = false },
-                        title = { Text("Thêm chẩn đoán đợt khám") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = symptomsInput,
-                                    onValueChange = { symptomsInput = it },
-                                    label = { Text("Triệu chứng") },
-                                    modifier = Modifier.fillMaxWidth()
+                val store = repository
+                if (store != null) when (val dialog = openDialog) {
+                    is ExamDialog.EncounterForm -> EncounterDialog(
+                        patientName = patient.fullName,
+                        existing = dialog.encounter,
+                        visitReason = activeEntry?.reason,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onSave = { symptoms, diagnosis, notes, complete ->
+                            runAction {
+                                val saved = store.saveEncounter(
+                                    accountId, patient.id, dialog.encounter?.id,
+                                    if (dialog.encounter == null || dialog.encounter.status == "DRAFT") activeVisitId else null,
+                                    symptoms, diagnosis, notes, null, complete
                                 )
-                                OutlinedTextField(
-                                    value = diagnosisInput,
-                                    onValueChange = { diagnosisInput = it },
-                                    label = { Text("Chẩn đoán") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = notesInput,
-                                    onValueChange = { notesInput = it },
-                                    label = { Text("Ghi chú lâm sàng") },
-                                    modifier = Modifier.fillMaxWidth()
+                                outcome(
+                                    saved != null,
+                                    if (complete) "Đã lưu chẩn đoán và gửi thông báo cho bệnh nhân." else "Đã lưu nháp phiếu khám.",
+                                    "Không lưu được phiếu khám. Kiểm tra nội dung rồi thử lại."
                                 )
                             }
                         },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    if (repository != null && diagnosisInput.isNotBlank()) {
-                                        scope.launch {
-                                            val savedDiagnosis = diagnosisInput
-                                            withContext(Dispatchers.IO) {
-                                                repository.addEncounterNote(
-                                                    requestingAccountId = accountId,
-                                                    patientId = patient.id,
-                                                    diagnosis = savedDiagnosis,
-                                                    notes = notesInput,
-                                                    symptoms = symptomsInput,
-                                                    status = "COMPLETED"
-                                                )
-                                            }
-                                            com.example.medcare.data.NotificationHelper.sendSystemNotification(
-                                                context,
-                                                "Kết quả khám bệnh mới",
-                                                "BS. Lê Thu Hà đã cập nhật chẩn đoán: $savedDiagnosis. Mở app để xem chi tiết đơn thuốc & dặn dò."
-                                            )
-                                            diagnosisInput = ""
-                                            notesInput = ""
-                                            symptomsInput = ""
-                                            showAddNoteDialog = false
-                                            reloadKey++
-                                        }
-                                    } else {
-                                        showAddNoteDialog = false
-                                    }
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text("Lưu & Gửi thông báo")
-                            }
-                        },
-                        dismissButton = {
-                            Column(horizontalAlignment = Alignment.End) {
-                                TextButton(
-                                    onClick = {
-                                        if (repository != null) {
-                                            scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    repository.addEncounterNote(
-                                                        requestingAccountId = accountId,
-                                                        patientId = patient.id,
-                                                        diagnosis = diagnosisInput,
-                                                        notes = notesInput,
-                                                        symptoms = symptomsInput,
-                                                        status = "DRAFT"
-                                                    )
-                                                }
-                                                diagnosisInput = ""
-                                                notesInput = ""
-                                                symptomsInput = ""
-                                                showAddNoteDialog = false
-                                                reloadKey++
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text("Lưu nháp")
-                                }
-                                TextButton(
-                                    onClick = { showAddNoteDialog = false },
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text("Hủy")
-                                }
-                            }
-                        }
+                        onDismiss = { openDialog = null }
                     )
+                    ExamDialog.LabOrder -> LabOrderDialog(
+                        patientName = patient.fullName,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onCreate = { type, description ->
+                            selectedTab = 1
+                            runAction {
+                                val encounterId = store.openEncounterId(accountId, patient.id, activeVisitId)
+                                outcome(
+                                    encounterId != null && store.createLabOrder(accountId, patient.id, encounterId, type, description) != null,
+                                    "Đã gửi chỉ định $description cho bệnh nhân.",
+                                    "Không tạo được chỉ định. Vui lòng thử lại."
+                                )
+                            }
+                        },
+                        onDismiss = { openDialog = null }
+                    )
+                    is ExamDialog.ResultForm -> LabResultDialog(
+                        order = dialog.order,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onSave = { value, unit, range ->
+                            runAction {
+                                outcome(
+                                    store.saveLabResult(accountId, dialog.order.orderId, value, unit, range),
+                                    "Đã trả kết quả ${dialog.order.description}.",
+                                    "Không lưu được. Chỉ bác sĩ ra chỉ định mới được trả kết quả."
+                                )
+                            }
+                        },
+                        onDismiss = { openDialog = null }
+                    )
+                    is ExamDialog.CancelOrder -> MedCareFormDialog(
+                        title = "Hủy chỉ định?",
+                        confirmText = "Hủy chỉ định",
+                        isDestructive = true,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onConfirm = {
+                            runAction {
+                                outcome(
+                                    store.cancelLabOrder(accountId, dialog.order.orderId),
+                                    "Đã hủy chỉ định ${dialog.order.description}.",
+                                    "Không hủy được. Chỉ bác sĩ ra chỉ định mới được hủy."
+                                )
+                            }
+                        },
+                        onDismiss = { openDialog = null }
+                    ) { Text("Bệnh nhân sẽ được báo không cần thực hiện ${dialog.order.description}.") }
+                    ExamDialog.AllergyForm -> AllergyDialog(
+                        patientName = patient.fullName,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onSave = { substance, reaction, severity ->
+                            runAction {
+                                when (val saved = store.savePatientAllergy(accountId, patient.id, substance, reaction, severity)) {
+                                    is AllergyOperationResult.Success ->
+                                        BookingActionResult.Success(Unit, "Đã ghi nhận dị ứng ${saved.allergy.substance}.")
+                                    is AllergyOperationResult.Error -> BookingActionResult.Error(saved.message)
+                                }
+                            }
+                        },
+                        onDismiss = { openDialog = null }
+                    )
+                    ExamDialog.FollowUp -> FollowUpDialog(
+                        patientName = patient.fullName,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onSchedule = { days, note ->
+                            bookingRepository?.let { repo ->
+                                runAction { repo.scheduleFollowUp(accountId, patient.id, days, note) }
+                            }
+                        },
+                        onDismiss = { openDialog = null }
+                    )
+                    ExamDialog.VitalsForm, null -> Unit
                 }
             }
             }
@@ -913,6 +871,15 @@ fun DoctorExamScreen(
     }
 }
 
+private sealed interface ExamDialog {
+    data object VitalsForm : ExamDialog
+    data object LabOrder : ExamDialog
+    data object AllergyForm : ExamDialog
+    data object FollowUp : ExamDialog
+    data class EncounterForm(val encounter: Encounter?) : ExamDialog
+    data class ResultForm(val order: LabOrderWithResult) : ExamDialog
+    data class CancelOrder(val order: LabOrderWithResult) : ExamDialog
+}
 @Composable
 private fun DoctorVitalsCard(
     vitals: Vitals?,
@@ -957,9 +924,7 @@ private fun DoctorVitalsCard(
                         )
                         Text(
                             text = recordedAt?.takeIf(String::isNotBlank)
-                                ?.replace("T", " ")
-                                ?.take(16)
-                                ?.let { "Ghi nhận gần nhất · $it" }
+                                ?.let { "Đo lúc ${ClinicSchedule.formatDateTime(it)}" }
                                 ?: "Chưa có dữ liệu đo",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -997,7 +962,18 @@ private fun DoctorVitalsCard(
                 DoctorVitalTile("SpO₂", vitals?.spo2?.toString() ?: "—", "%", Modifier.weight(1f))
                 DoctorVitalTile("Cân nặng", vitals?.weight.displayVital(), "kg", Modifier.weight(1f))
             }
-            DoctorVitalTile("Chiều cao", vitals?.height.displayVital(), "cm", Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DoctorVitalTile("Chiều cao", vitals?.height.displayVital(), "cm", Modifier.weight(1f))
+                DoctorVitalTile("BMI", vitals?.let(VitalSigns::bmi).displayVital(), "kg/m²", Modifier.weight(1f))
+            }
+            vitals?.let(VitalSigns::assess).orEmpty().filter { it.level != VitalLevel.NORMAL }.forEach { item ->
+                Text(
+                    "${item.name} ${item.value}: ${item.note}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (item.level == VitalLevel.ALERT) MaterialTheme.colorScheme.error else MaterialTheme.medCareColors.warning
+                )
+            }
         }
     }
 }
@@ -1134,21 +1110,24 @@ private fun DoctorQueueCard(
     entries: List<QueueEntry>,
     isLoading: Boolean,
     errorMessage: String?,
-    actionMessage: String?,
+    isBusy: Boolean,
     selectedFilter: Int,
     onFilterChange: (Int) -> Unit,
     onRefresh: () -> Unit,
-    onOpenPatientExam: (Long, Long) -> Unit,
+    onCallNext: () -> Unit,
+    onOpenPatientExam: (Long) -> Unit,
     onAdvance: (QueueEntry, String) -> Unit
 ) {
-    val waitingCount = entries.count {
-        it.status == "CHO_CHECK_IN" || it.status == "DANG_CHO_KHAM"
-    }
-    val inProgressCount = entries.count { it.status == "DANG_KHAM" }
+    val todayIso = LocalDate.now().toString()
+    val today = entries.filter { it.dateIso <= todayIso }
+    val upcoming = entries.filter { it.dateIso > todayIso }
+    val waitingCount = today.count { it.status == "DANG_CHO_KHAM" }
+    val inProgressCount = today.count { it.status == "DANG_KHAM" }
     val filteredEntries = when (selectedFilter) {
-        1 -> entries.filter { it.status == "CHO_CHECK_IN" || it.status == "DANG_CHO_KHAM" }
-        2 -> entries.filter { it.status == "DANG_KHAM" }
-        else -> entries
+        1 -> today.filter { it.status == "DANG_CHO_KHAM" }
+        2 -> today.filter { it.status == "DANG_KHAM" }
+        3 -> upcoming
+        else -> today
     }
 
     MedCareCard {
@@ -1170,7 +1149,7 @@ private fun DoctorQueueCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${entries.size} bệnh nhân đang trong danh sách",
+                        text = "Hôm nay ${today.size} lượt, sắp tới ${upcoming.size} lịch",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1202,8 +1181,8 @@ private fun DoctorQueueCard(
                 )
                 QueueSummaryCard(
                     modifier = Modifier.weight(1f),
-                    value = entries.size,
-                    label = "Tổng lượt"
+                    value = today.count { it.status == AppointmentStatus.COMPLETED },
+                    label = "Đã xong"
                 )
             }
 
@@ -1213,9 +1192,9 @@ private fun DoctorQueueCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MedCareFilterChip(
-                    title = "Tất cả",
+                    title = "Hôm nay",
                     selected = selectedFilter == 0,
-                    count = entries.size,
+                    count = today.size,
                     onClick = { onFilterChange(0) }
                 )
                 MedCareFilterChip(
@@ -1230,7 +1209,21 @@ private fun DoctorQueueCard(
                     count = inProgressCount,
                     onClick = { onFilterChange(2) }
                 )
+                MedCareFilterChip(
+                    title = "Sắp tới",
+                    selected = selectedFilter == 3,
+                    count = upcoming.size,
+                    onClick = { onFilterChange(3) }
+                )
             }
+            MedCarePrimaryButton(
+                text = "Gọi bệnh nhân tiếp theo",
+                icon = Icons.Default.Person,
+                enabled = waitingCount > 0 && !isBusy,
+                loading = isBusy,
+                onClick = onCallNext,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             errorMessage?.let {
                 Surface(
@@ -1241,23 +1234,6 @@ private fun DoctorQueueCard(
                         text = it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    )
-                }
-            }
-
-            actionMessage?.let {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(12.dp)
@@ -1276,11 +1252,7 @@ private fun DoctorQueueCard(
                 )
             } else if (filteredEntries.isEmpty()) {
                 Text(
-                    text = if (entries.isEmpty()) {
-                        "Chưa có bệnh nhân trong hàng đợi."
-                    } else {
-                        "Không có bệnh nhân ở trạng thái này."
-                    },
+                    text = if (selectedFilter == 0) "Hôm nay chưa có lịch khám nào." else "Không có bệnh nhân ở mục này.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -1291,7 +1263,7 @@ private fun DoctorQueueCard(
                 filteredEntries.forEachIndexed { index, entry ->
                     QueuePatientCard(
                         entry = entry,
-                        accountId = accountId,
+                        enabled = accountId > 0L && !isBusy,
                         onOpenPatientExam = onOpenPatientExam,
                         onAdvance = onAdvance
                     )
@@ -1339,16 +1311,15 @@ private fun QueueSummaryCard(
 @Composable
 private fun QueuePatientCard(
     entry: QueueEntry,
-    accountId: Long,
-    onOpenPatientExam: (Long, Long) -> Unit = { _, _ -> },
+    enabled: Boolean,
+    onOpenPatientExam: (Long) -> Unit = {},
     onAdvance: (QueueEntry, String) -> Unit
 ) {
     val isInProgress = entry.status == "DANG_KHAM"
-    val containerColor = if (isInProgress) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
+    val containerColor by animateColorAsState(
+        if (isInProgress) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        label = "queueCard"
+    )
     val cardBorder = BorderStroke(
         width = 1.dp,
         color = if (isInProgress) {
@@ -1372,12 +1343,12 @@ private fun QueuePatientCard(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val (actionLabel, nextStatus) = when (entry.status) {
-        "CHO_CHECK_IN" -> "Check-in" to "DA_CHECK_IN"
+        "CHO_CHECK_IN" -> if (entry.isToday) "Check-in" to "DA_CHECK_IN" else null to null
         "DANG_CHO_KHAM" -> "Gọi khám" to "DANG_KHAM"
         "DANG_KHAM" -> "Hoàn tất" to "HOAN_THANH"
         else -> null to null
     }
-    val formattedTime = remember(entry.timeRange) { formatQueueTimeDisplay(entry.timeRange) }
+    val formattedTime = "${entry.timeRange}, ${ClinicSchedule.formatDate(entry.dateIso)}"
     val primaryTextColor = if (isInProgress) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
@@ -1395,7 +1366,7 @@ private fun QueuePatientCard(
         },
         containerColor = containerColor,
         border = cardBorder,
-        onClick = { onOpenPatientExam(entry.patientId, entry.appointmentId) }
+        onClick = { onOpenPatientExam(entry.patientId) }
     ) {
         Column(
             modifier = Modifier
@@ -1418,12 +1389,12 @@ private fun QueuePatientCard(
                     modifier = Modifier
                         .size(48.dp)
                         .semantics {
-                            contentDescription = "Số thứ tự ${entry.queueNumber}"
+                            contentDescription = entry.queueNumber?.let { "Số thứ tự $it" } ?: "Chưa có số thứ tự"
                         }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = entry.queueNumber.toString(),
+                            text = entry.queueNumber?.toString() ?: "–",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (isInProgress) {
@@ -1453,7 +1424,7 @@ private fun QueuePatientCard(
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         MedCareStatusBadge(
-                            text = queueStatusLabel(entry.status),
+                            text = AppointmentStatus.label(entry.status),
                             containerColor = badgeContainerColor,
                             contentColor = badgeContentColor
                         )
@@ -1530,7 +1501,7 @@ private fun QueuePatientCard(
 
                     if (actionLabel != null && nextStatus != null) {
                         Button(
-                            enabled = accountId > 0L,
+                            enabled = enabled,
                             onClick = { onAdvance(entry, nextStatus) },
                             shape = MaterialTheme.shapes.medium,
                             colors = if (isInProgress) {
@@ -1565,36 +1536,6 @@ private fun QueuePatientCard(
     }
 }
 
-private val ISO_DATE_TIME_REGEX = Regex(
-    """^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$"""
-)
-private val DATE_AND_RANGE_REGEX = Regex("""^(\d{4})-(\d{2})-(\d{2})\s+(.+)$""")
-
-private fun formatQueueTimeDisplay(rawTime: String): String {
-    val trimmed = rawTime.trim()
-    if (trimmed.isEmpty()) return "Chưa có giờ hẹn"
-
-    ISO_DATE_TIME_REGEX.matchEntire(trimmed)?.let { match ->
-        val (year, month, day, time) = match.destructured
-        return "$time • $day/$month/$year"
-    }
-
-    DATE_AND_RANGE_REGEX.matchEntire(trimmed)?.let { match ->
-        val (year, month, day, range) = match.destructured
-        return "$range • $day/$month/$year"
-    }
-
-    return trimmed
-}
-
-private fun queueStatusLabel(status: String): String = when (status) {
-    "CHO_CHECK_IN" -> "Chờ check-in"
-    "DANG_CHO_KHAM" -> "Đang chờ khám"
-    "DANG_KHAM" -> "Đang khám"
-    "HOAN_THANH" -> "Hoàn thành"
-    else -> status.replace('_', ' ')
-}
-
 @Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun QueuePatientCardPreview() {
@@ -1615,11 +1556,12 @@ private fun QueuePatientCardPreview() {
                     medicalRecordCode = "MR-002",
                     specialty = "Nội tổng quát",
                     roomName = "Phòng khám 204",
-                    timeRange = "2026-12-09T10:30:00",
+                    dateIso = "2026-12-09",
+                    timeRange = "10:30 - 11:00",
                     status = "CHO_CHECK_IN",
                     checkedInAt = null
                 ),
-                accountId = 1L,
+                enabled = true,
                 onAdvance = { _, _ -> }
             )
             QueuePatientCard(
@@ -1632,11 +1574,12 @@ private fun QueuePatientCardPreview() {
                     medicalRecordCode = "MR-003",
                     specialty = "Nội Hô hấp",
                     roomName = "Phòng khám 204",
-                    timeRange = "2026-12-09 08:00 - 08:30",
+                    dateIso = "2026-12-09",
+                    timeRange = "08:00 - 08:30",
                     status = "DANG_KHAM",
                     checkedInAt = "08:05"
                 ),
-                accountId = 1L,
+                enabled = true,
                 onAdvance = { _, _ -> }
             )
         }

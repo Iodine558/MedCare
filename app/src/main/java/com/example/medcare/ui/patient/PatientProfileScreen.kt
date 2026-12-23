@@ -20,7 +20,23 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.medcare.data.Allergy
+import com.example.medcare.data.ClinicLabels
+import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.data.ProfileValidation
+import com.example.medcare.ui.components.AutoRefreshEffect
+import com.example.medcare.ui.components.MedCareAlertBanner
+import com.example.medcare.ui.components.MedCareFilterChip
+import com.example.medcare.ui.components.MedCareFormDialog
+import com.example.medcare.ui.components.MedCareFormField
+import com.example.medcare.ui.components.dialHotline
+import com.example.medcare.ui.components.openNotificationSettings
+import java.time.LocalDate
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
@@ -74,7 +90,8 @@ import kotlinx.coroutines.withContext
 
 data class PatientProfileData(
     val patient: Patient,
-    val charges: List<Charge>
+    val charges: List<Charge>,
+    val allergies: List<Allergy> = emptyList()
 )
 
 private data class PatientProfileEditData(
@@ -149,6 +166,9 @@ fun PatientProfileScreen(
     var editingProfile by remember(accountId) { mutableStateOf<PatientProfileEditData?>(null) }
     var isSavingProfile by remember(accountId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    AutoRefreshEffect(key = accountId, intervalMillis = 15_000, enabled = repository != null) { reloadKey++ }
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId < 0L) {
@@ -169,7 +189,6 @@ fun PatientProfileScreen(
             )
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val patient = repository.getPatientByAccountId(accountId)
@@ -180,7 +199,9 @@ fun PatientProfileScreen(
                     )
                 } else {
                     val charges = repository.getChargesForPatient(patient.id, accountId)
-                    UiState.Success(PatientProfileData(patient, charges))
+                    UiState.Success(
+                        PatientProfileData(patient, charges, repository.getAllergiesForPatient(patient.id, accountId))
+                    )
                 }
             }.getOrElse {
                 UiState.Error(
@@ -291,6 +312,19 @@ fun PatientProfileScreen(
                     }
                 }
 
+                if (data.allergies.isNotEmpty()) {
+                    MedCareAlertBanner(
+                        icon = Icons.Default.Warning,
+                        title = "Dị ứng đã ghi nhận",
+                        message = data.allergies.joinToString("\n") { allergy ->
+                            listOfNotNull(
+                                "${allergy.substance} (${ClinicLabels.severity(allergy.severity).lowercase()})",
+                                allergy.reaction?.takeIf(String::isNotBlank)
+                            ).joinToString(": ")
+                        } + "\nBáo cho nhân viên y tế trước khi dùng thuốc mới."
+                    )
+                }
+
                 // Digital Card
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MedCareSectionHeader(title = "Hồ sơ & thẻ y tế")
@@ -354,7 +388,7 @@ fun PatientProfileScreen(
                                         "Chưa có hóa đơn viện phí nào."
                                     } else {
                                         data.charges.joinToString("\n") {
-                                            "• ${it.code}: ${it.description} — ${it.amountMinor}đ (${it.status})"
+                                            "${it.description}\n${ClinicLabels.money(it.amountMinor)}, ${ClinicLabels.charge(it.status).lowercase()}, mã ${it.code}\n"
                                         }
                                     }
                                 }
@@ -363,7 +397,7 @@ fun PatientProfileScreen(
                             MedCareMenuRow(
                                 icon = Icons.Default.HealthAndSafety,
                                 title = "Bảo hiểm y tế",
-                                subtitle = "Quản lý thông tin bảo hiểm (KAN-24)",
+                                subtitle = "Thông tin thẻ và hạn sử dụng",
                                 onClick = {
                                     activeFeaturePatient = patient
                                     activeFeature = PatientProfileFeature.HEALTH_INSURANCE
@@ -373,7 +407,7 @@ fun PatientProfileScreen(
                             MedCareMenuRow(
                                 icon = Icons.Default.FamilyRestroom,
                                 title = "Hồ sơ người thân",
-                                subtitle = "Thêm và quản lý người thân (KAN-24)",
+                                subtitle = "Thêm và quản lý người thân",
                                 onClick = {
                                     activeFeaturePatient = patient
                                     activeFeature = PatientProfileFeature.RELATIVES
@@ -391,27 +425,18 @@ fun PatientProfileScreen(
                             MedCareMenuRow(
                                 icon = Icons.Default.NotificationsActive,
                                 title = "Thông báo & nhắc nhở",
-                                onClick = {
-                                    infoDialogTitle = "Thông báo & nhắc nhở"
-                                    infoDialogBody = "Nhắc lịch tái khám và uống thuốc đang được bật."
-                                }
+                                subtitle = "Bật quyền để nhận nhắc uống thuốc và lịch khám",
+                                onClick = { context.openNotificationSettings() }
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             MedCareMenuRow(
                                 icon = Icons.Default.Lock,
                                 title = "Mật khẩu & bảo mật",
-                                subtitle = "Phiên đăng nhập tự hết hạn sau 30 phút",
+                                subtitle = "Tự đăng xuất sau 30 phút không dùng",
                                 onClick = {
                                     infoDialogTitle = "Bảo mật tài khoản"
-                                    infoDialogBody = "Hệ thống tự động khóa khi nhập sai quá 5 lần và hết phiên sau 30 phút."
+                                    infoDialogBody = "Nhập sai mật khẩu 5 lần, tài khoản bị khóa 5 phút. Không dùng ứng dụng trong 30 phút, bạn sẽ được đăng xuất. Muốn đổi mật khẩu, gọi 1900 8866."
                                 }
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            MedCareMenuRow(
-                                icon = Icons.Default.Language,
-                                title = "Ngôn ngữ",
-                                badgeText = "Tiếng Việt",
-                                onClick = {}
                             )
                         }
                     }
@@ -425,7 +450,7 @@ fun PatientProfileScreen(
                             MedCareMenuRow(
                                 icon = Icons.AutoMirrored.Filled.Help,
                                 title = "Hướng dẫn sử dụng & Trợ giúp",
-                                subtitle = "Quy trình khám, tra cứu CLS & lộ trình KAN-24/25",
+                                subtitle = "Quy trình khám và câu hỏi thường gặp",
                                 onClick = handleHelpClick
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -433,10 +458,7 @@ fun PatientProfileScreen(
                                 icon = Icons.Default.SupportAgent,
                                 title = "Liên hệ hỗ trợ",
                                 subtitle = "Tổng đài 1900 8866",
-                                onClick = {
-                                    infoDialogTitle = "Liên hệ hỗ trợ"
-                                    infoDialogBody = "Tổng đài hỗ trợ bệnh nhân MedCare: 1900 8866 (24/7)."
-                                }
+                                onClick = { context.dialHotline() }
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             MedCareMenuRow(
@@ -522,7 +544,7 @@ fun PatientProfileScreen(
                 } else {
                     scope.launch {
                         isSavingProfile = true
-                        val result = withContext(Dispatchers.IO) {
+                        val result = withContext(Dispatchers.IO) { runCatching {
                             repository.updatePatient(
                                 requestingAccountId = accountId,
                                 patientId = editData.patient.id,
@@ -533,7 +555,7 @@ fun PatientProfileScreen(
                                 phone = phone,
                                 address = address
                             )
-                        }
+                        }.getOrElse { PatientOperationResult.Error("Không lưu được. Kiểm tra kết nối rồi thử lại.") } }
                         isSavingProfile = false
                         when (result) {
                             is PatientOperationResult.Success -> {
@@ -562,94 +584,40 @@ private fun PatientProfileEditDialog(
     onConfirm: (fullName: String, dateOfBirth: String, gender: String, phone: String, address: String) -> Unit
 ) {
     var fullName by remember(patient.id) { mutableStateOf(patient.fullName) }
-    var dateOfBirth by remember(patient.id) { mutableStateOf(patient.dateOfBirth.orEmpty()) }
+    var dateOfBirth by remember(patient.id) { mutableStateOf(patient.dateOfBirth?.let(ClinicSchedule::formatDate).orEmpty()) }
     var gender by remember(patient.id) { mutableStateOf(patient.gender.orEmpty()) }
     var phone by remember(patient.id) { mutableStateOf(patient.phone.orEmpty()) }
     var address by remember(patient.id) { mutableStateOf(patient.address.orEmpty()) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Chỉnh sửa thông tin cá nhân") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = fullName,
-                    onValueChange = { fullName = it },
-                    label = { Text("Họ và tên *") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Số điện thoại") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it },
-                    label = { Text("Địa chỉ") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = dateOfBirth,
-                    onValueChange = { dateOfBirth = it },
-                    label = { Text("Ngày sinh (YYYY-MM-DD)") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = gender,
-                    onValueChange = { gender = it },
-                    label = { Text("Giới tính") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(fullName, dateOfBirth, gender, phone, address) },
-                enabled = !isSaving,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text("Lưu thay đổi")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSaving,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-            ) {
-                Text("Hủy")
-            }
+    val dateError = ProfileValidation.dateError(dateOfBirth, "Ngày sinh", allowFuture = false, today = LocalDate.now())
+    val phoneError = ProfileValidation.phoneError(phone)
+    val nameError = ProfileValidation.nameError(fullName)
+    MedCareFormDialog(
+        title = "Sửa thông tin cá nhân",
+        confirmText = "Lưu thay đổi",
+        confirmEnabled = fullName.isNotBlank() && nameError == null && dateError == null && phoneError == null,
+        isBusy = isSaving,
+        error = errorMessage,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onConfirm(fullName.trim(), ProfileValidation.toIsoDate(dateOfBirth).orEmpty(), gender, phone.trim(), address.trim())
         }
-    )
+    ) {
+        MedCareFormField("Họ và tên", fullName, { fullName = it }, maxLength = 100, errorText = nameError)
+        MedCareFormField("Số điện thoại", phone, { phone = it }, keyboardType = KeyboardType.Phone, maxLength = 15, errorText = phoneError)
+        MedCareFormField("Địa chỉ", address, { address = it }, maxLength = 300)
+        MedCareFormField("Ngày sinh", dateOfBirth, { dateOfBirth = it }, maxLength = 10, placeholder = "18/04/1995", errorText = dateError)
+        GenderChips(gender) { gender = it }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GenderChips(selected: String, onSelect: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Nam", "Nữ", "Khác").forEach { MedCareFilterChip(it, selected == it, { onSelect(it) }) }
+    }
+}
 @Preview(showBackground = true)
 @Composable
 fun PatientProfileScreenPreview() {

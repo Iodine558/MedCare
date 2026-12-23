@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -32,8 +34,10 @@ fun MedCarePrimaryButton(
     loading: Boolean = false,
     contentDescriptionText: String? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
+        interactionSource = interactionSource,
         enabled = enabled && !loading,
         shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.buttonColors(
@@ -42,6 +46,7 @@ fun MedCarePrimaryButton(
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         modifier = modifier
+            .pressScale(interactionSource)
             .defaultMinSize(minHeight = 48.dp)
             .semantics {
                 if (contentDescriptionText != null) {
@@ -82,8 +87,10 @@ fun MedCareTonalButton(
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
+        interactionSource = interactionSource,
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.buttonColors(
@@ -91,7 +98,7 @@ fun MedCareTonalButton(
             contentColor = contentColor
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+        modifier = modifier.pressScale(interactionSource).defaultMinSize(minHeight = 48.dp)
     ) {
         if (icon != null) {
             Icon(
@@ -117,8 +124,10 @@ fun MedCareSecondaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
+        interactionSource = interactionSource,
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -126,7 +135,7 @@ fun MedCareSecondaryButton(
             contentColor = MaterialTheme.colorScheme.primary
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+        modifier = modifier.pressScale(interactionSource).defaultMinSize(minHeight = 48.dp)
     ) {
         if (icon != null) {
             Icon(
@@ -152,8 +161,10 @@ fun MedCareDangerButton(
     icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
+        interactionSource = interactionSource,
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.buttonColors(
@@ -161,7 +172,7 @@ fun MedCareDangerButton(
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+        modifier = modifier.pressScale(interactionSource).defaultMinSize(minHeight = 48.dp)
     ) {
         if (icon != null) {
             Icon(

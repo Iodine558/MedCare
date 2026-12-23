@@ -37,6 +37,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.medcare.ui.theme.medCareColors
@@ -50,13 +54,15 @@ fun MedCareCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
         Card(
             onClick = onClick,
+            interactionSource = interactionSource,
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = containerColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             border = border,
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth().pressScale(interactionSource, 0.985f),
             content = content
         )
     } else {
@@ -138,23 +144,32 @@ fun MedCareFilterChip(
     count: Int? = null,
     isAlert: Boolean = false
 ) {
-    val containerColor = when {
-        selected -> MaterialTheme.colorScheme.primary
-        isAlert -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.medCareColors.surfaceSubtle
-    }
-    val contentColor = when {
-        selected -> MaterialTheme.colorScheme.onPrimary
-        isAlert -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            selected -> MaterialTheme.colorScheme.primary
+            isAlert -> MaterialTheme.colorScheme.errorContainer
+            else -> MaterialTheme.medCareColors.surfaceSubtle
+        },
+        label = "chipContainer"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            selected -> MaterialTheme.colorScheme.onPrimary
+            isAlert -> MaterialTheme.colorScheme.onErrorContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "chipContent"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
+        selected = selected,
         onClick = onClick,
+        interactionSource = interactionSource,
         color = containerColor,
         shape = MaterialTheme.shapes.extraLarge,
         shadowElevation = if (selected) 2.dp else 0.dp,
-        modifier = modifier.defaultMinSize(minHeight = 40.dp)
+        modifier = modifier.pressScale(interactionSource, 0.95f).defaultMinSize(minHeight = 40.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),

@@ -68,6 +68,19 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.core.content.ContextCompat
+import com.example.medcare.ui.components.dialHotline
+import com.example.medcare.ui.doctor.QrCheckInScannerDialog
 import com.example.medcare.data.AuthenticatedAccount
 import com.example.medcare.data.LoginResult
 import com.example.medcare.data.UserRole
@@ -97,11 +110,27 @@ fun LoginScreen(
     },
     onLoginSuccess: (AuthenticatedAccount) -> Unit = {}
 ) {
-    var selectedRole by remember { mutableStateOf(UserRole.PATIENT) }
-    var idNumber by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val loginPrefs = remember { context.getSharedPreferences("medcare_login", Context.MODE_PRIVATE) }
+    val savedIdentifier = remember { loginPrefs.getString("identifier", "").orEmpty() }
+    var selectedRole by rememberSaveable {
+        mutableStateOf(UserRole.entries.firstOrNull { it.code == loginPrefs.getString("role", null) } ?: UserRole.PATIENT)
+    }
+    var idNumber by rememberSaveable { mutableStateOf(savedIdentifier) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var rememberMe by remember { mutableStateOf(false) }
+    var rememberMe by rememberSaveable { mutableStateOf(savedIdentifier.isNotEmpty()) }
+    var showScanner by remember { mutableStateOf(false) }
+    var infoMessage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showScanner = true
+    }
+    val finishLogin: (AuthenticatedAccount) -> Unit = { account ->
+        loginPrefs.edit().apply {
+            if (rememberMe) putString("identifier", idNumber.trim()).putString("role", selectedRole.code) else clear()
+        }.apply()
+        onLoginSuccess(account)
+    }
     var loginError by remember { mutableStateOf<String?>(null) }
     var isLoggingIn by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
@@ -179,6 +208,7 @@ fun LoginScreen(
                 }
             }
             Surface(
+                onClick = { context.dialHotline() },
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = MaterialTheme.shapes.extraLarge
             ) {
@@ -350,7 +380,7 @@ fun LoginScreen(
                             },
                             placeholder = {
                                 Text(
-                                    text = "VD: BN-DEMO-001, BS-DEMO-001, QT-DEMO-001",
+                                    text = if (selectedRole == UserRole.PATIENT) "Mã tài khoản, CCCD hoặc thẻ BHYT" else "Mã tài khoản",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -365,12 +395,14 @@ fun LoginScreen(
                             trailingIcon = {
                                 IconButton(
                                     onClick = {
-                                        loginError = "Quét QR CCCD chưa được kích hoạt trên thiết bị này."
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                            PackageManager.PERMISSION_GRANTED
+                                        ) showScanner = true else cameraPermission.launch(Manifest.permission.CAMERA)
                                     }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.QrCodeScanner,
-                                        contentDescription = "Quét mã QR CCCD hoặc BHYT",
+                                        contentDescription = "Quét mã QR trên CCCD hoặc thẻ KCB",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -401,7 +433,8 @@ fun LoginScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    loginError = "Vui lòng liên hệ bộ phận hỗ trợ 1900 8866 để cấp lại mật khẩu."
+                                    infoMessage = "Quên mật khẩu" to
+                                        "Gọi 1900 8866 và cung cấp mã hồ sơ để được cấp lại mật khẩu. Nhân viên y tế liên hệ quản trị viên của cơ sở."
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
@@ -456,15 +489,19 @@ fun LoginScreen(
 
                     // Remember Me
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .toggleable(value = rememberMe, role = Role.Checkbox, onValueChange = { rememberMe = it })
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Checkbox(
                             checked = rememberMe,
-                            onCheckedChange = { rememberMe = it }
+                            onCheckedChange = null
                         )
                         Text(
-                            text = "Ghi nhớ đăng nhập",
+                            text = "Nhớ mã đăng nhập trên máy này",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -504,7 +541,7 @@ fun LoginScreen(
                             onDismissSessionNotice()
                             onLogin(idNumber, password, selectedRole) { result ->
                                 when (result) {
-                                    is LoginResult.Success -> onLoginSuccess(result.account)
+                                    is LoginResult.Success -> finishLogin(result.account)
                                     is LoginResult.OtpRequired -> {
                                         pendingOtpAccount = result.account
                                         otpCode = ""
@@ -522,56 +559,6 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Biometric Login Button
-                    MedCareTonalButton(
-                        text = "Đăng nhập bằng Sinh trắc học",
-                        icon = Icons.Default.Fingerprint,
-                        onClick = {
-                            loginError = "Đăng nhập sinh trắc học chưa được kích hoạt."
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Divider
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                        Text(
-                            text = "HOẶC TIẾP TỤC VỚI",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-
-                    // VNeID & BHYT buttons
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        maxItemsInEachRow = 2
-                    ) {
-                        MedCareTonalButton(
-                            text = "VNeID",
-                            icon = Icons.Default.VerifiedUser,
-                            containerColor = MaterialTheme.medCareColors.surfaceSubtle,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            onClick = { loginError = "Đăng nhập VNeID chưa được kích hoạt." },
-                            modifier = Modifier.weight(1f)
-                        )
-                        MedCareTonalButton(
-                            text = "Thẻ BHYT",
-                            icon = Icons.Default.MedicalServices,
-                            containerColor = MaterialTheme.medCareColors.surfaceSubtle,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            onClick = { loginError = "Đăng nhập BHYT chưa được kích hoạt." },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
                     // Help Links
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -579,7 +566,7 @@ fun LoginScreen(
                         verticalArrangement = Arrangement.Center
                     ) {
                         TextButton(
-                            onClick = { loginError = "Liên hệ tổng đài hỗ trợ kỹ thuật: 1900 8866." },
+                            onClick = { context.dialHotline() },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(
@@ -589,11 +576,14 @@ fun LoginScreen(
                             )
                         }
                         TextButton(
-                            onClick = { loginError = "Tài khoản mẫu: BN-DEMO-001 / BS-DEMO-001 / QT-DEMO-001 (MK: medcare123)" },
+                            onClick = {
+                                infoMessage = "Tài khoản dùng thử" to
+                                    "Bệnh nhân: BN-DEMO-001\nBác sĩ: BS-DEMO-001\nQuản trị: QT-DEMO-001\nMật khẩu chung: medcare123\n\nTài khoản thật do quản trị viên cơ sở cấp."
+                            },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(
-                                text = "Hướng dẫn đăng ký",
+                                text = "Tài khoản dùng thử",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -617,6 +607,7 @@ fun LoginScreen(
                                     value = otpCode,
                                     onValueChange = { otpCode = it.filter { character -> character.isDigit() }.take(6) },
                                     label = { Text("Mã OTP (6 số)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -636,12 +627,13 @@ fun LoginScreen(
                                         pendingOtpAccount = null
                                         loginError = null
                                         otpAttempts = 0
-                                        onLoginSuccess(account)
+                                        finishLogin(account)
                                     } else {
                                         otpAttempts++
                                         loginError = if (otpAttempts >= MAX_OTP_ATTEMPTS) {
                                             pendingOtpAccount = null
-                                            "Đã khóa thử mã OTP tạm thời do nhập sai quá nhiều lần."
+                                            otpAttempts = 0
+                                            "Bạn đã nhập sai OTP quá nhiều lần. Hãy đăng nhập lại từ đầu."
                                         } else {
                                             "Mã OTP không chính xác. Còn ${MAX_OTP_ATTEMPTS - otpAttempts} lần thử."
                                         }
@@ -673,13 +665,7 @@ fun LoginScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Điều khoản sử dụng • Chính sách bảo mật",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "© 2026 MedCare Smart Hospital Systems. Chuẩn BYT & ISO 27001.",
+                    text = "© 2026 MedCare",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -723,7 +709,7 @@ fun LoginScreen(
                     HorizontalDivider()
 
                     Text("HOTLINE TƯ VẤN & CẤP CỨU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                    Text("Tổng đài hỗ trợ 24/7: 1900 1234", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    Text("Tư vấn: 1900 8866. Cấp cứu: 115", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
@@ -739,6 +725,35 @@ fun LoginScreen(
             dismissButton = {
                 TextButton(onClick = { showGuestPortal = false }) {
                     Text("Đóng")
+                }
+            }
+        )
+    }
+
+    infoMessage?.let { (title, message) ->
+        AlertDialog(
+            onDismissRequest = { infoMessage = null },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { infoMessage = null }) { Text("Đã hiểu") } }
+        )
+    }
+
+    if (showScanner) {
+        QrCheckInScannerDialog(
+            isCheckingIn = false,
+            title = "Quét mã đăng nhập",
+            hint = "Đưa mã QR trên CCCD hoặc thẻ KCB MedCare vào khung hình.",
+            onDismiss = { showScanner = false },
+            onQrPayload = { payload ->
+                showScanner = false
+                if (payload.startsWith("MEDCARE-QR")) {
+                    loginError = "Đây là mã check-in, không phải mã đăng nhập."
+                } else {
+                    // QR trên CCCD có dạng số CCCD|CMND cũ|họ tên|...
+                    idNumber = payload.substringBefore('|').trim().take(64)
+                    selectedRole = UserRole.PATIENT
+                    loginError = null
                 }
             }
         )

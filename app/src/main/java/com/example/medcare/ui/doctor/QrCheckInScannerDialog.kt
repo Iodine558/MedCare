@@ -22,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 fun QrCheckInScannerDialog(
     isCheckingIn: Boolean,
     onDismiss: () -> Unit,
+    title: String = "Quét QR check-in",
+    hint: String = "Đưa mã QR lịch hẹn hoặc thẻ KCB vào khung hình.",
     onQrPayload: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -54,15 +57,26 @@ fun QrCheckInScannerDialog(
     var cameraError by remember { mutableStateOf<String?>(null) }
     val alreadyDetected = remember { AtomicBoolean(false) }
 
+    val scanner = remember {
+        BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+    }
+    val currentOnQrPayload by rememberUpdatedState(onQrPayload)
+
     DisposableEffect(Unit) {
         onDispose {
-            cameraExecutor.shutdown()
+            // Tắt camera ngay khi đóng, nếu không đèn camera vẫn sáng tới khi rời màn hình.
+            val provider = ProcessCameraProvider.getInstance(context)
+            provider.addListener({
+                runCatching { provider.get().unbindAll() }
+                scanner.close()
+                cameraExecutor.shutdown()
+            }, ContextCompat.getMainExecutor(context))
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Quét QR check-in", fontWeight = FontWeight.Bold) },
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -81,16 +95,10 @@ fun QrCheckInScannerDialog(
                     } else {
                         AndroidView(
                             factory = { AndroidViewContext ->
-                                PreviewView(AndroidViewContext).apply {
+                                val previewView = PreviewView(AndroidViewContext).apply {
                                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                     scaleType = PreviewView.ScaleType.FILL_CENTER
                                 }
-                            },
-                            update = { previewView ->
-                                val options = BarcodeScannerOptions.Builder()
-                                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                                    .build()
-                                val scanner = BarcodeScanning.getClient(options)
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
 
                                 cameraProviderFuture.addListener({
@@ -118,7 +126,7 @@ fun QrCheckInScannerDialog(
                                                                 if (!payload.isNullOrBlank() &&
                                                                     alreadyDetected.compareAndSet(false, true)
                                                                 ) {
-                                                                    onQrPayload(payload)
+                                                                    currentOnQrPayload(payload)
                                                                 }
                                                             }
                                                             .addOnFailureListener {
@@ -144,6 +152,7 @@ fun QrCheckInScannerDialog(
                                         cameraError = "Không thể khởi động camera."
                                     }
                                 }, ContextCompat.getMainExecutor(context))
+                                previewView
                             },
                             modifier = Modifier.matchParentSize()
                         )
@@ -151,7 +160,7 @@ fun QrCheckInScannerDialog(
                 }
 
                 Text(
-                    text = cameraError ?: "Đưa mã QR lịch hẹn vào khung hình.",
+                    text = cameraError ?: hint,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center
                 )

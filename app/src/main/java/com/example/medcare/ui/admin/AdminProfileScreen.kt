@@ -53,7 +53,8 @@ import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareDangerButton
 import com.example.medcare.ui.components.MedCareLogoutDialog
 import com.example.medcare.ui.components.MedCareMenuRow
-import com.example.medcare.ui.components.MedCareModuleRegistry
+import androidx.compose.ui.platform.LocalContext
+import com.example.medcare.ui.components.dialHotline
 import com.example.medcare.ui.components.MedCareSectionHeader
 import com.example.medcare.ui.components.MedCareStateContent
 import com.example.medcare.ui.components.MedCareTonalButton
@@ -78,6 +79,7 @@ fun AdminProfileScreen(
     var uiState by remember(accountId) { mutableStateOf<UiState<AccountSummary>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
     var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
+    val context = LocalContext.current
     var dialogTitle by remember(accountId) { mutableStateOf<String?>(null) }
     var dialogMessage by remember(accountId) { mutableStateOf<String?>(null) }
 
@@ -96,7 +98,6 @@ fun AdminProfileScreen(
             )
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
         uiState = withContext(Dispatchers.IO) {
             runCatching {
                 val summary = repository.getAccountSummary(accountId)
@@ -130,10 +131,9 @@ fun AdminProfileScreen(
             roleBadge = UserRole.ADMIN.displayBadge(),
             roleBadgeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
             roleBadgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            onNotificationClick = {
-                dialogTitle = "Thông báo Quản trị"
-                dialogMessage = "Tài khoản Quản trị có quyền theo dõi Audit Log và quản trị tài khoản toàn hệ thống."
-            },
+            showNotificationDot = false,
+            notificationContentDescription = "Mở nhật ký hệ thống",
+            onNotificationClick = onNavigateToAuditLog,
             onProfileClick = onProfileClick
         )
 
@@ -243,17 +243,6 @@ fun AdminProfileScreen(
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                             )
                         }
-                        MedCareTonalButton(
-                            text = "Xem mã QR xác thực Admin",
-                            icon = Icons.Default.QrCode,
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                            onClick = {
-                                dialogTitle = "Mã QR Xác thực Quản trị"
-                                dialogMessage = "Định danh: ${summary.identifier}\nTên đăng nhập: ${summary.username}\nVai trò: ${summary.roleCode}\nTrạng thái: ${if (summary.active) "Đang hoạt động" else "Đã khóa"}"
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
 
@@ -288,26 +277,10 @@ fun AdminProfileScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         MedCareMenuRow(
                             icon = Icons.Default.Dns,
-                            title = "Trạng thái cơ sở dữ liệu SQLite",
-                            subtitle = "Đã kết nối dữ liệu thực theo tài khoản (KAN-23)",
-                            onClick = {
-                                dialogTitle = "Kết nối Dữ liệu (KAN-23)"
-                                dialogMessage = "Dữ liệu Bệnh nhân, Bác sĩ và Quản trị được cô lập và kiểm tra quyền truy cập tại tầng Repository."
-                            }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MedCareMenuRow(
-                            icon = Icons.Default.Key,
-                            title = "Lộ trình mở rộng (KAN-24 / KAN-25)",
-                            subtitle = "Theo dõi các màn hình và tính năng đang hoàn thiện",
-                            onClick = {
-                                dialogTitle = "Theo dõi KAN-23 / KAN-24 / KAN-25"
-                                dialogMessage = MedCareModuleRegistry.trackedModules.joinToString("\n\n") {
-                                    "[${it.ticket}] ${it.role.displayBadge()}: ${it.title} (${it.status})"
-                                }
-                            }
-                        )
-                    }
+                            title = "Sao lưu dữ liệu",
+                            subtitle = "Tạo và kiểm tra bản sao lưu",
+                            onClick = onNavigateToSecurity
+                        )                    }
                 }
 
                 MedCareSectionHeader(title = "Hỗ trợ kỹ thuật")
@@ -325,11 +298,9 @@ fun AdminProfileScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         MedCareMenuRow(
                             icon = Icons.Default.HeadsetMic,
-                            title = "Hỗ trợ sự cố khẩn cấp (24/7)",
-                            onClick = {
-                                dialogTitle = "Đội ngũ trực kỹ thuật MedCare"
-                                dialogMessage = "Liên hệ bộ phận An toàn thông tin nội bộ qua kênh trực 24/7 khi phát hiện sự cố phiên đăng nhập."
-                            }
+                            title = "Gọi hỗ trợ kỹ thuật",
+                            subtitle = "1900 8866",
+                            onClick = { context.dialHotline() }
                         )
                     }
                 }

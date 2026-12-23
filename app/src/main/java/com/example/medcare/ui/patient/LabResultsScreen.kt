@@ -36,7 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.data.LabFlag
 import com.example.medcare.data.LabOrderWithResult
+import com.example.medcare.data.LabReference
+import com.example.medcare.ui.components.AutoRefreshEffect
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
@@ -67,8 +71,7 @@ fun LabResultsScreen(
     var selectedItem by remember(accountId) { mutableStateOf<LabOrderWithResult?>(null) }
 
     LaunchedEffect(accountId, repository, reloadKey) {
-        uiState = UiState.Loading
-        uiState = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             if (repository == null || accountId < 0L) {
                 UiState.Error(
                     title = "Không thể tải kết quả CLS",
@@ -82,10 +85,16 @@ fun LabResultsScreen(
                 )
             }
         }
+        // Lỗi khi tự làm mới không xóa danh sách đang xem.
+        if (loaded !is UiState.Error || uiState !is UiState.Success) uiState = loaded
     }
 
+    AutoRefreshEffect(key = accountId, enabled = repository != null) { reloadKey++ }
+
     val scrollState = rememberScrollState()
-    val detail = selectedItem
+    val detail = selectedItem?.let { selected ->
+        (uiState as? UiState.Success)?.data?.firstOrNull { it.orderCode == selected.orderCode } ?: selected
+    }
     BackHandler(enabled = detail != null) { selectedItem = null }
     if (detail != null) {
         LabResultDetailScreen(item = detail, onBack = { selectedItem = null })
@@ -188,6 +197,16 @@ fun LabResultsScreen(
 }
 
 @Composable
+internal fun LabFlagText(item: LabOrderWithResult) {
+    val flag = LabReference.evaluate(item.result?.value, item.result?.referenceRange) ?: return
+    Text(
+        text = if (flag == LabFlag.NORMAL) "Trong khoảng tham chiếu" else "${flag.label} hơn khoảng tham chiếu",
+        style = MaterialTheme.typography.labelLarge,
+        color = if (flag == LabFlag.NORMAL) MaterialTheme.medCareColors.success else MaterialTheme.colorScheme.error
+    )
+}
+
+@Composable
 private fun LabOrderCard(
     item: LabOrderWithResult,
     onViewDetail: () -> Unit
@@ -233,7 +252,7 @@ private fun LabOrderCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Mã: ${item.orderCode} • ${item.result?.time?.take(10) ?: "Chưa trả KQ"}",
+                            text = "Mã ${item.orderCode}, ${item.result?.time?.let(ClinicSchedule::formatDateTime) ?: "chưa trả kết quả"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -277,6 +296,7 @@ private fun LabOrderCard(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        LabFlagText(item)
                     }
                 }
             }

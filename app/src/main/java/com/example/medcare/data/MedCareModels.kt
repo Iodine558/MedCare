@@ -340,6 +340,16 @@ data class AppNotification(
     val createdAt: String
 )
 
+/** Loại thông báo quyết định màn hình được mở khi người nhận bấm vào. */
+object NotificationType {
+    const val APPOINTMENT = "APPOINTMENT"
+    const val ENCOUNTER = "ENCOUNTER"
+    const val PRESCRIPTION = "PRESCRIPTION"
+    const val LAB_RESULT = "LAB_RESULT"
+    const val ALLERGY = "ALLERGY"
+    const val REMINDER = "REMINDER"
+}
+
 data class DoctorReportMetrics(
     val filterType: Int, // 0: Hom nay, 1: Thang nay, 2: Quy nay
     val examinedPatientsCount: Int,

@@ -52,8 +52,18 @@ import com.example.medcare.ui.components.MedCareTopBar
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.medcare.data.AppointmentStatus
+import com.example.medcare.data.BookingActionResult
+import com.example.medcare.ui.components.ActionNotice
+import com.example.medcare.ui.components.AutoRefreshEffect
+import com.example.medcare.ui.components.MedCareFilterChip
+import com.example.medcare.ui.components.MedCareNotice
+import java.time.LocalDate
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -78,13 +88,36 @@ fun PatientAppointmentsScreen(
         mutableStateOf(Calendar.getInstance())
     }
     var selectedBooking by remember(accountId) { mutableStateOf<PatientBookingItem?>(null) }
+    var showHistory by remember(accountId) { mutableStateOf(false) }
+    var confirmCancel by remember(accountId) { mutableStateOf(false) }
+    var isWorking by remember(accountId) { mutableStateOf(false) }
+    var dialogError by remember(accountId) { mutableStateOf<String?>(null) }
+    var notice by remember(accountId) { mutableStateOf<ActionNotice?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bookingRepository = remember(context, repository) {
+        repository?.let { BookingCheckInRepository(context, appointmentRepository = it) }
+    }
 
-    LaunchedEffect(accountId, repository) {
-        if (repository == null || accountId < 0L) return@LaunchedEffect
-        while (isActive) {
-            delay(3_000)
-            reloadKey++
+    AutoRefreshEffect(key = accountId, enabled = repository != null && accountId > 0L) { reloadKey++ }
+
+    fun runAction(action: BookingCheckInRepository.() -> BookingActionResult<*>) {
+        val bookings = bookingRepository ?: return
+        if (isWorking) return
+        isWorking = true
+        dialogError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { bookings.action() }
+            isWorking = false
+            confirmCancel = false
+            when (result) {
+                is BookingActionResult.Success<*> -> {
+                    notice = ActionNotice(result.message)
+                    selectedBooking = null
+                    reloadKey++
+                }
+                is BookingActionResult.Error -> dialogError = result.message
+            }
         }
     }
 
@@ -96,7 +129,7 @@ fun PatientAppointmentsScreen(
         if (uiState !is UiState.Success) {
             uiState = UiState.Loading
         }
-        uiState = withContext(Dispatchers.IO) {
+        val loaded: UiState<List<PatientBookingItem>> = withContext(Dispatchers.IO) {
             runCatching {
                 val patient = repository.getPatientByAccountId(accountId)
                 if (patient == null) {
@@ -107,14 +140,11 @@ fun PatientAppointmentsScreen(
                     )
                 } else {
                     UiState.Success(
-                        BookingCheckInRepository(
-                            context,
-                            appointmentRepository = repository
-                        ).getPatientBookings(
+                        bookingRepository?.getPatientBookings(
                             patientId = patient.id,
                             requestingAccountId = accountId,
-                            includeCancelled = false
-                        )
+                            includeCancelled = true
+                        ).orEmpty()
                     )
                 }
             }.getOrElse {
@@ -124,6 +154,7 @@ fun PatientAppointmentsScreen(
                 )
             }
         }
+        if (loaded !is UiState.Error || uiState !is UiState.Success) uiState = loaded
     }
 
     Column(
@@ -142,10 +173,9 @@ fun PatientAppointmentsScreen(
             loadingMessage = "Đang tải lịch khám...",
             onRetry = { reloadKey++ }
         ) { bookings ->
-            val upcomingBookings = bookings.filter {
-                it.status !in setOf("DA_HUY", "HOAN_THANH")
-            }
-            val bookingsByDate = upcomingBookings.groupBy { it.dateLabel.take(10) }
+            val bookingsByDate = bookings.filter { it.status != AppointmentStatus.CANCELLED }.groupBy { it.dateIso }
+            val upcoming = bookings.filter { it.isUpcoming }.sortedWith(compareBy({ it.dateIso }, { it.timeRange }))
+            val history = bookings.filterNot { it.isUpcoming }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -156,6 +186,7 @@ fun PatientAppointmentsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                item { MedCareNotice(notice = notice, onDismiss = { notice = null }) }
                 item {
                     MedCareCard {
                         Column(
@@ -254,6 +285,9 @@ fun PatientAppointmentsScreen(
                                                         }
                                                     },
                                                 shape = MaterialTheme.shapes.small,
+                                                border = if (dateKey == LocalDate.now().toString()) {
+                                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                                } else null,
                                                 color = if (isSelected) {
                                                     MaterialTheme.colorScheme.primaryContainer
                                                 } else {
@@ -310,8 +344,40 @@ fun PatientAppointmentsScreen(
                         )
                     }
                 } else {
-                    items(dayBookings, key = { it.appointmentId }) { booking ->
-                        BookingCalendarItem(booking) { selectedBooking = booking }
+                    items(dayBookings, key = { "day-${it.appointmentId}" }) { booking ->
+                        BookingCalendarItem(booking, modifier = Modifier.animateItem()) { selectedBooking = booking }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MedCareFilterChip(
+                            title = "Sắp tới",
+                            count = upcoming.size,
+                            selected = !showHistory,
+                            onClick = { showHistory = false }
+                        )
+                        MedCareFilterChip(
+                            title = "Lịch sử",
+                            count = history.size,
+                            selected = showHistory,
+                            onClick = { showHistory = true }
+                        )
+                    }
+                }
+                val listed = if (showHistory) history else upcoming
+                if (listed.isEmpty()) {
+                    item {
+                        Text(
+                            if (showHistory) "Chưa có lượt khám nào đã kết thúc." else "Chưa có lịch khám sắp tới.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                items(listed, key = { "list-${it.appointmentId}" }) { booking ->
+                    BookingCalendarItem(booking, showDate = true, modifier = Modifier.animateItem()) {
+                        dialogError = null
+                        selectedBooking = booking
                     }
                 }
             }
@@ -320,16 +386,28 @@ fun PatientAppointmentsScreen(
 
     selectedBooking?.let { booking ->
         AlertDialog(
-            onDismissRequest = { selectedBooking = null },
-            title = { Text("Chi tiết lịch khám") },
+            onDismissRequest = {
+                if (!isWorking) {
+                    selectedBooking = null
+                    confirmCancel = false
+                }
+            },
+            title = { Text(if (confirmCancel) "Hủy lịch khám này?" else "Chi tiết lịch khám") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (confirmCancel) {
+                        Text("Khung giờ sẽ được trả lại cho người khác và bác sĩ sẽ nhận thông báo. Bạn không khôi phục được lịch đã hủy.")
+                    }
+                    dialogError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     DetailLine("Mã lịch", booking.appointmentCode)
                     DetailLine("Bác sĩ", booking.doctorName)
                     DetailLine("Chuyên khoa", booking.specialty)
                     DetailLine("Thời gian", "${booking.dateLabel} • ${booking.timeRange}")
                     DetailLine("Phòng khám", booking.roomName)
-                    DetailLine("Trạng thái", appointmentStatusLabel(booking.status))
+                    DetailLine("Trạng thái", booking.statusLabel)
                     DetailLine("Lý do khám", booking.reason)
                     booking.queueNumber?.let {
                         DetailLine("Số thứ tự", "#$it")
@@ -340,8 +418,35 @@ fun PatientAppointmentsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedBooking = null }) {
-                    Text("Đóng")
+                when {
+                    confirmCancel -> TextButton(
+                        enabled = !isWorking,
+                        onClick = { runAction { cancelByPatient(booking.appointmentId, accountId) } }
+                    ) {
+                        Text(if (isWorking) "Đang hủy..." else "Hủy lịch", color = MaterialTheme.colorScheme.error)
+                    }
+                    booking.canCheckIn -> TextButton(
+                        enabled = !isWorking,
+                        onClick = {
+                            runAction {
+                                val patientId = repository?.getPatientByAccountId(accountId)?.id ?: -1L
+                                checkInWithQr(booking.appointmentId, patientId, accountId)
+                            }
+                        }
+                    ) { Text(if (isWorking) "Đang check-in..." else "Tôi đã tới, check-in") }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (!confirmCancel && booking.canCancel) {
+                        TextButton(enabled = !isWorking, onClick = { confirmCancel = true }) {
+                            Text("Hủy lịch", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(
+                        enabled = !isWorking,
+                        onClick = { if (confirmCancel) confirmCancel = false else selectedBooking = null }
+                    ) { Text(if (confirmCancel) "Giữ lịch" else "Đóng") }
                 }
             }
         )
@@ -351,16 +456,18 @@ fun PatientAppointmentsScreen(
 @Composable
 private fun BookingCalendarItem(
     booking: PatientBookingItem,
+    modifier: Modifier = Modifier,
+    showDate: Boolean = false,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .semantics {
                 role = Role.Button
                 contentDescription = "Lịch ${booking.timeRange}, ${booking.doctorName}, " +
-                    appointmentStatusLabel(booking.status)
+                    booking.statusLabel
             },
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface
@@ -397,9 +504,14 @@ private fun BookingCalendarItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "${booking.appointmentCode} • ${appointmentStatusLabel(booking.status)}",
+                    text = listOfNotNull(booking.dateLabel.takeIf { showDate }, booking.statusLabel, booking.appointmentCode)
+                        .joinToString(", "),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (booking.isMissed || booking.status == AppointmentStatus.CANCELLED) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
                 )
             }
         }
@@ -438,16 +550,6 @@ private fun dateTitle(date: Calendar): String =
 
 private fun calendarDateKey(date: Calendar): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date.time)
-
-private fun appointmentStatusLabel(status: String): String = when (status) {
-    "DA_DAT" -> "Đã đặt"
-    "DA_XAC_NHAN", "CHO_KHAM" -> "Đã xác nhận"
-    "DA_CHECK_IN" -> "Đã check-in"
-    "DANG_KHAM" -> "Đang khám"
-    "HOAN_THANH" -> "Hoàn thành"
-    "DA_HUY" -> "Đã hủy"
-    else -> status
-}
 
 @Preview(showBackground = true)
 @Composable

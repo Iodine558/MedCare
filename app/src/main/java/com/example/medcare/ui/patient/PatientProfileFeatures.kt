@@ -19,7 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +35,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.medcare.data.ClinicSchedule
+import com.example.medcare.data.InsuranceBenefit
+import com.example.medcare.data.ProfileValidation
+import com.example.medcare.ui.components.MedCareFormDialog
+import com.example.medcare.ui.components.MedCareFormField
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import com.example.medcare.data.HealthInsurance
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.Patient
@@ -105,8 +113,23 @@ internal fun PatientHealthInsuranceScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         FeatureValue(label = "Mã thẻ BHYT", value = insurance!!.cardNumber)
-                        FeatureValue(label = "Có giá trị từ", value = insurance!!.validFrom ?: "Chưa cập nhật")
-                        FeatureValue(label = "Ngày hết hạn", value = insurance!!.validUntil ?: "Chưa cập nhật")
+                        FeatureValue(
+                            label = "Mức hưởng khi khám đúng tuyến (ước tính)",
+                            value = "${InsuranceBenefit.coveragePercent(insurance!!.cardNumber)}%"
+                        )
+                        FeatureValue(label = "Có giá trị từ", value = insurance!!.validFrom?.let(ClinicSchedule::formatDate) ?: "Chưa cập nhật")
+                        FeatureValue(label = "Ngày hết hạn", value = insurance!!.validUntil?.let(ClinicSchedule::formatDate) ?: "Chưa cập nhật")
+                        val daysLeft = insurance!!.validUntil?.let {
+                            runCatching { ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(it)) }.getOrNull()
+                        }
+                        if (daysLeft != null && daysLeft <= 30) {
+                            Text(
+                                if (daysLeft < 0) "Thẻ đã hết hạn. Gia hạn để tiếp tục được BHYT chi trả."
+                                else "Thẻ còn $daysLeft ngày. Hãy gia hạn sớm.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                         FeatureValue(
                             label = "Nơi đăng ký khám chữa bệnh",
                             value = insurance!!.registeredFacility ?: "Chưa cập nhật"
@@ -170,72 +193,34 @@ private fun HealthInsuranceEditor(
     onSave: (String, String, String, String) -> Unit
 ) {
     var cardNumber by remember(initialValue) { mutableStateOf(initialValue?.cardNumber.orEmpty()) }
-    var validFrom by remember(initialValue) { mutableStateOf(initialValue?.validFrom.orEmpty()) }
-    var validUntil by remember(initialValue) { mutableStateOf(initialValue?.validUntil.orEmpty()) }
+    var validFrom by remember(initialValue) { mutableStateOf(initialValue?.validFrom?.let(ClinicSchedule::formatDate).orEmpty()) }
+    var validUntil by remember(initialValue) { mutableStateOf(initialValue?.validUntil?.let(ClinicSchedule::formatDate).orEmpty()) }
     var facility by remember(initialValue) { mutableStateOf(initialValue?.registeredFacility.orEmpty()) }
-    var validationMessage by remember(initialValue) { mutableStateOf<String?>(null) }
+    val today = LocalDate.now()
+    val cardError = if (cardNumber.isBlank()) null else ProfileValidation.insuranceCardError(cardNumber)
+    val fromError = ProfileValidation.dateError(validFrom, "Ngày bắt đầu", allowFuture = true, today = today)
+    val fromIso = ProfileValidation.toIsoDate(validFrom).orEmpty()
+    val untilIso = ProfileValidation.toIsoDate(validUntil).orEmpty()
+    val untilError = ProfileValidation.dateError(validUntil, "Ngày hết hạn", allowFuture = true, today = today)
+        ?: if (fromIso.isNotEmpty() && untilIso.isNotEmpty() && untilIso < fromIso) "Ngày hết hạn phải sau ngày bắt đầu." else null
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Thông tin bảo hiểm y tế") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = cardNumber,
-                    onValueChange = { cardNumber = it },
-                    label = { Text("Mã thẻ BHYT *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = validFrom,
-                    onValueChange = { validFrom = it },
-                    label = { Text("Có giá trị từ (YYYY-MM-DD)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = validUntil,
-                    onValueChange = { validUntil = it },
-                    label = { Text("Ngày hết hạn (YYYY-MM-DD)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = facility,
-                    onValueChange = { facility = it },
-                    label = { Text("Nơi đăng ký khám chữa bệnh") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                (validationMessage ?: errorMessage)?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !isSaving,
-                onClick = {
-                    if (cardNumber.isBlank()) {
-                        validationMessage = "Vui lòng nhập mã thẻ BHYT."
-                    } else {
-                        validationMessage = null
-                        onSave(cardNumber, validFrom, validUntil, facility)
-                    }
-                }
-            ) {
-                Text(if (isSaving) "Đang lưu..." else "Lưu")
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !isSaving, onClick = onDismiss) { Text("Hủy") }
+    MedCareFormDialog(
+        title = "Thẻ bảo hiểm y tế",
+        confirmText = "Lưu thẻ",
+        confirmEnabled = cardNumber.isNotBlank() && cardError == null && fromError == null && untilError == null,
+        isBusy = isSaving,
+        error = errorMessage,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onSave(cardNumber.trim().uppercase().replace(" ", "").replace("-", ""), fromIso, untilIso, facility)
         }
-    )
+    ) {
+        MedCareFormField("Số thẻ BHYT", cardNumber, { cardNumber = it }, maxLength = 20, errorText = cardError)
+        MedCareFormField("Có giá trị từ", validFrom, { validFrom = it }, maxLength = 10, placeholder = "01/01/2026", errorText = fromError)
+        MedCareFormField("Ngày hết hạn", validUntil, { validUntil = it }, maxLength = 10, placeholder = "31/12/2026", errorText = untilError)
+        MedCareFormField("Nơi đăng ký khám ban đầu", facility, { facility = it }, maxLength = 200)
+    }
 }
-
 @Composable
 internal fun PatientRelativesScreen(
     patient: Patient,
@@ -347,7 +332,7 @@ internal fun PatientRelativesScreen(
                             }
                             FeatureValue(label = "Mối quan hệ", value = relative.relationship)
                             relative.phone?.let { FeatureValue(label = "Số điện thoại", value = it) }
-                            relative.dateOfBirth?.let { FeatureValue(label = "Ngày sinh", value = it) }
+                            relative.dateOfBirth?.let { FeatureValue(label = "Ngày sinh", value = ClinicSchedule.formatDate(it)) }
                             relative.gender?.let { FeatureValue(label = "Giới tính", value = it) }
                             relative.identityCard?.let { FeatureValue(label = "CCCD", value = it) }
                         }
@@ -474,125 +459,63 @@ private fun RelativeEditor(
     var fullName by remember(relative) { mutableStateOf(relative.fullName) }
     var relationship by remember(relative) { mutableStateOf(relative.relationship) }
     var phone by remember(relative) { mutableStateOf(relative.phone.orEmpty()) }
-    var dateOfBirth by remember(relative) { mutableStateOf(relative.dateOfBirth.orEmpty()) }
+    var dateOfBirth by remember(relative) { mutableStateOf(relative.dateOfBirth?.let(ClinicSchedule::formatDate).orEmpty()) }
     var gender by remember(relative) { mutableStateOf(relative.gender.orEmpty()) }
     var identityCard by remember(relative) { mutableStateOf(relative.identityCard.orEmpty()) }
     var linkedPatientMedicalRecordCode by remember(relative) {
         mutableStateOf(relative.linkedPatientMedicalRecordCode.orEmpty())
     }
-    var validationMessage by remember(relative) { mutableStateOf<String?>(null) }
+    val dateError = ProfileValidation.dateError(dateOfBirth, "Ngày sinh", allowFuture = false, today = LocalDate.now())
+    val phoneError = ProfileValidation.phoneError(phone)
+    val cardError = ProfileValidation.identityCardError(identityCard)
+    val nameError = ProfileValidation.nameError(fullName)
+    val named = if (isRemote) linkedPatientMedicalRecordCode.isNotBlank() else fullName.isNotBlank()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (relative.id == 0L) "Thêm người thân" else "Chỉnh sửa người thân") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+    MedCareFormDialog(
+        title = if (relative.id == 0L) "Thêm người thân" else "Sửa hồ sơ người thân",
+        confirmText = "Lưu hồ sơ",
+        confirmEnabled = named && relationship.isNotBlank() &&
+            (isRemote || (nameError == null && dateError == null && phoneError == null && cardError == null)),
+        isBusy = isSaving,
+        error = errorMessage,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onSave(
                 if (isRemote) {
-                    OutlinedTextField(
-                        value = linkedPatientMedicalRecordCode,
-                        onValueChange = { linkedPatientMedicalRecordCode = it.trim() },
-                        label = { Text("Mã hồ sơ bệnh nhân *") },
-                        supportingText = { Text("Nhập mã hồ sơ trên thẻ MedCare của người thân.") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    relative.copy(
+                        relationship = relationship.trim(),
+                        linkedPatientMedicalRecordCode = linkedPatientMedicalRecordCode.trim()
                     )
                 } else {
-                    OutlinedTextField(
-                        value = fullName,
-                        onValueChange = { fullName = it },
-                        label = { Text("Họ và tên *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    relative.copy(
+                        fullName = fullName.trim(),
+                        relationship = relationship.trim(),
+                        phone = phone.trim().ifEmpty { null },
+                        dateOfBirth = ProfileValidation.toIsoDate(dateOfBirth),
+                        gender = gender.ifEmpty { null },
+                        identityCard = identityCard.trim().ifEmpty { null }
                     )
                 }
-                OutlinedTextField(
-                    value = relationship,
-                    onValueChange = { relationship = it },
-                    label = { Text("Mối quan hệ *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (!isRemote) {
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it },
-                        label = { Text("Số điện thoại") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = dateOfBirth,
-                        onValueChange = { dateOfBirth = it },
-                        label = { Text("Ngày sinh (YYYY-MM-DD)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = gender,
-                        onValueChange = { gender = it },
-                        label = { Text("Giới tính") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = identityCard,
-                        onValueChange = { identityCard = it },
-                        label = { Text("Số CCCD") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                (validationMessage ?: errorMessage)?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !isSaving,
-                onClick = {
-                    if (relationship.isBlank() ||
-                        (isRemote && linkedPatientMedicalRecordCode.isBlank()) ||
-                        (!isRemote && fullName.isBlank())
-                    ) {
-                        validationMessage = if (isRemote) {
-                            "Vui lòng nhập mã hồ sơ và mối quan hệ."
-                        } else {
-                            "Vui lòng nhập họ tên và mối quan hệ."
-                        }
-                    } else {
-                        validationMessage = null
-                        onSave(
-                            relative.copy(
-                                fullName = if (isRemote) relative.fullName else fullName.trim(),
-                                relationship = relationship.trim(),
-                                phone = if (isRemote) relative.phone else phone.trim().ifEmpty { null },
-                                dateOfBirth = if (isRemote) relative.dateOfBirth else dateOfBirth.trim().ifEmpty { null },
-                                gender = if (isRemote) relative.gender else gender.trim().ifEmpty { null },
-                                identityCard = if (isRemote) relative.identityCard else identityCard.trim().ifEmpty { null },
-                                linkedPatientId = relative.linkedPatientId,
-                                linkedPatientMedicalRecordCode = if (isRemote) {
-                                    linkedPatientMedicalRecordCode.trim()
-                                } else {
-                                    relative.linkedPatientMedicalRecordCode
-                                }
-                            )
-                        )
-                    }
-                }
-            ) {
-                Text(if (isSaving) "Đang lưu..." else "Lưu")
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !isSaving, onClick = onDismiss) { Text("Hủy") }
+            )
         }
-    )
+    ) {
+        if (isRemote) {
+            MedCareFormField(
+                "Mã hồ sơ trên thẻ MedCare của người thân", linkedPatientMedicalRecordCode,
+                { linkedPatientMedicalRecordCode = it.trim() }, maxLength = 40
+            )
+        } else {
+            MedCareFormField("Họ và tên", fullName, { fullName = it }, maxLength = 100, errorText = nameError)
+        }
+        MedCareFormField("Mối quan hệ", relationship, { relationship = it }, maxLength = 50, placeholder = "Mẹ, con, vợ...")
+        if (!isRemote) {
+            MedCareFormField("Số điện thoại", phone, { phone = it }, keyboardType = KeyboardType.Phone, maxLength = 15, errorText = phoneError)
+            MedCareFormField("Ngày sinh", dateOfBirth, { dateOfBirth = it }, maxLength = 10, placeholder = "18/04/1995", errorText = dateError)
+            GenderChips(gender) { gender = it }
+            MedCareFormField("Số CCCD", identityCard, { identityCard = it }, keyboardType = KeyboardType.Number, maxLength = 12, errorText = cardError)
+        }
+    }
 }
-
 @Composable
 private fun PatientFeatureHeader(title: String, onBack: () -> Unit) {
     Row(

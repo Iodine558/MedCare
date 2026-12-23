@@ -1,74 +1,28 @@
 package com.example.medcare.ui.doctor
 
+import android.database.SQLException
+import android.util.Log
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.LocalPharmacy
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import com.example.medcare.data.Allergy
-import com.example.medcare.data.Medicine
-import com.example.medcare.data.MedCareRepository
-import com.example.medcare.data.Patient
-import com.example.medcare.data.Prescription
-import com.example.medcare.ui.components.MedCareAlertBanner
-import com.example.medcare.ui.components.MedCareCard
-import com.example.medcare.ui.components.MedCareEmptyState
-import com.example.medcare.ui.components.MedCareFilterChip
-import com.example.medcare.ui.components.MedCarePrimaryButton
-import com.example.medcare.ui.components.MedCareSearchField
-import com.example.medcare.ui.components.MedCareSectionHeader
-import com.example.medcare.ui.components.MedCareStateContent
-import com.example.medcare.ui.components.MedCareStatusBadge
-import com.example.medcare.ui.components.MedCareTopBar
+import com.example.medcare.data.*
+import com.example.medcare.ui.components.*
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
 import com.example.medcare.ui.theme.medCareColors
@@ -79,8 +33,15 @@ import kotlinx.coroutines.withContext
 data class DoctorPrescriptionData(
     val patient: Patient,
     val allergies: List<Allergy>,
-    val prescriptions: List<Prescription>
+    val prescriptions: List<Prescription>,
+    val medicines: List<Medicine>,
+    val doctorId: Long?
 )
+
+private sealed interface RxDialog {
+    data class Edit(val prescription: Prescription?, val medicine: Medicine?) : RxDialog
+    data class Delete(val prescription: Prescription) : RxDialog
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,591 +49,381 @@ fun DoctorPrescriptionScreen(
     accountId: Long = -1L,
     selectedPatientId: Long? = null,
     repository: MedCareRepository? = null,
+    hasUnreadNotifications: Boolean = false,
     onProfileClick: () -> Unit = {},
-    onNotificationClick: (() -> Unit)? = null
+    onNotificationClick: () -> Unit = {},
+    onBack: () -> Unit = {}
 ) {
-    var drugSearch by remember(accountId) { mutableStateOf("") }
-    var selectedFilter by remember(accountId) { mutableIntStateOf(0) }
+    var search by rememberSaveable(accountId) { mutableStateOf("") }
+    var selectedCategory by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
     var uiState by remember(accountId, selectedPatientId) { mutableStateOf<UiState<DoctorPrescriptionData>>(UiState.Loading) }
     var reloadKey by remember(accountId) { mutableIntStateOf(0) }
-    var showAddRxDialog by remember(accountId) { mutableStateOf(false) }
-    var editingPrescription by remember(accountId) { mutableStateOf<Prescription?>(null) }
-    var prescriptionToDelete by remember(accountId) { mutableStateOf<Prescription?>(null) }
-    var medicineInput by remember(accountId) { mutableStateOf("") }
-    var medicineSearchInput by remember(accountId) { mutableStateOf("") }
-    var selectedMedicine by remember(accountId) { mutableStateOf<Medicine?>(null) }
-    var medicines by remember(accountId) { mutableStateOf<List<Medicine>>(emptyList()) }
-    var dosageInput by remember(accountId) { mutableStateOf("") }
-    var instructionsInput by remember(accountId) { mutableStateOf("") }
-    var allergyWarning by remember(accountId) { mutableStateOf<String?>(null) }
-
+    var dialog by remember(accountId) { mutableStateOf<RxDialog?>(null) }
+    var dialogError by remember(accountId) { mutableStateOf<String?>(null) }
+    var isBusy by remember(accountId) { mutableStateOf(false) }
+    var notice by remember(accountId) { mutableStateOf<ActionNotice?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(accountId, selectedPatientId, reloadKey) {
-        if (repository == null || accountId < 0L) {
-            medicines = demoMedicines()
-            uiState = UiState.Success(
-                DoctorPrescriptionData(
-                    patient = Patient(
-                        id = 1L,
-                        accountId = 1L,
-                        medicalRecordCode = "MR-DEMO-001",
-                        fullName = "Nguyễn Minh An",
-                        dateOfBirth = "1995-04-18",
-                        gender = "Nữ",
-                        phone = "0900000001",
-                        address = null
-                    ),
-                    allergies = listOf(Allergy(1L, 1L, "Penicillin", "Phát ban", "Cao")),
-                    prescriptions = listOf(
-                        Prescription(1L, "RX-DEMO-001", 1L, 1L, 1L, "Vitamin C", "500mg/ngày", "Uống sau bữa sáng")
-                    )
-                )
+        if (repository == null || accountId <= 0L || selectedPatientId == null) {
+            uiState = UiState.Empty(
+                title = "Chưa chọn bệnh nhân",
+                message = "Chọn bệnh nhân từ Hồ sơ BN hoặc hàng đợi trước khi kê đơn."
             )
             return@LaunchedEffect
         }
-        uiState = UiState.Loading
-        val medicineCatalogResult = runCatching {
-            withContext(Dispatchers.IO) { repository.searchMedicines() }
-        }
-        if (medicineCatalogResult.isFailure) {
-            uiState = UiState.Error(
-                title = "Không thể tải danh mục thuốc",
-                message = "Vui lòng thử lại sau."
-            )
-            return@LaunchedEffect
-        }
-        medicines = medicineCatalogResult.getOrThrow()
-        uiState = withContext(Dispatchers.IO) {
+        val loaded: UiState<DoctorPrescriptionData> = withContext(Dispatchers.IO) {
             runCatching {
-                val targetId = selectedPatientId
-                    ?: repository.getPatientOverviewsForDoctor(accountId).firstOrNull()?.patient?.id
-                val patient = targetId?.let { repository.getPatientForRequest(accountId, it) }
+                val patient = repository.getPatientForRequest(accountId, selectedPatientId)
                 if (patient == null) {
-                    UiState.Empty(
-                        title = "Chưa chọn bệnh nhân",
-                        message = "Vui lòng chọn bệnh nhân từ Hồ sơ BN trước khi kê đơn."
-                    )
+                    UiState.Empty(title = "Không mở được hồ sơ", message = "Hồ sơ không còn hoặc không thuộc quyền xem của bạn.")
                 } else {
                     UiState.Success(
                         DoctorPrescriptionData(
                             patient = patient,
                             allergies = repository.getAllergiesForPatient(patient.id, accountId),
-                            prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                            prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId),
+                            medicines = repository.searchMedicines(),
+                            doctorId = repository.getDoctorByAccountId(accountId)?.id
                         )
                     )
                 }
             }.getOrElse {
-                UiState.Error(
-                    title = "Không thể tải đơn thuốc",
-                    message = "Vui lòng thử lại sau."
-                )
+                UiState.Error(title = "Không thể tải đơn thuốc", message = "Có lỗi khi đọc dữ liệu. Bấm Thử lại, nếu vẫn lỗi hãy mở lại ứng dụng.")
+            }
+        }
+        uiState = loaded
+    }
+
+    fun open(next: RxDialog) {
+        dialogError = null
+        dialog = next
+    }
+
+    fun save(success: String, failure: String, action: () -> Boolean) {
+        if (isBusy) return
+        isBusy = true
+        dialogError = null
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    if (action()) null else failure
+                } catch (exception: ApiException) {
+                    exception.message ?: failure
+                } catch (exception: SQLException) {
+                    Log.e("DoctorPrescription", "Could not save prescription", exception)
+                    failure
+                }
+            }
+            isBusy = false
+            if (error == null) {
+                dialog = null
+                notice = ActionNotice(success)
+                reloadKey++
+            } else {
+                dialogError = error
             }
         }
     }
-
-    val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(scrollState)
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
         MedCareTopBar(
             roleSubtitle = "Kê đơn thuốc",
             roleBadge = "Bác sĩ",
-            hasAlertNotifications = true,
-            notificationContentDescription = "Thông báo khẩn cấp",
-            onNotificationClick = { onNotificationClick?.invoke() },
+            hasAlertNotifications = hasUnreadNotifications,
+            showNotificationDot = false,
+            onNotificationClick = onNotificationClick,
             onProfileClick = onProfileClick
         )
-
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            MedCareTonalButton(
+                text = "Quay lại phiếu khám",
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                onClick = onBack,
+                modifier = Modifier.fillMaxWidth()
+            )
+            MedCareNotice(notice = notice, onDismiss = { notice = null })
             MedCareStateContent(
                 state = uiState,
                 loadingMessage = "Đang tải thông tin kê đơn...",
                 onRetry = { reloadKey++ }
             ) { data ->
                 val patient = data.patient
-
                 MedCareCard {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = CircleShape,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(patient.fullName, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = "Mã HS: ${patient.medicalRecordCode}",
+                                    "Mã hồ sơ ${patient.medicalRecordCode}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             MedCareStatusBadge(text = "${data.prescriptions.size} thuốc")
                         }
-
-                        if (data.allergies.isNotEmpty()) {
+                        if (data.allergies.isEmpty()) {
+                            Text(
+                                "Chưa ghi nhận dị ứng. Hỏi lại bệnh nhân trước khi kê thuốc.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
                             MedCareAlertBanner(
                                 icon = Icons.Default.Warning,
                                 title = "LƯU Ý DỊ ỨNG",
-                                message = data.allergies.joinToString(", ") { "${it.substance} (${it.severity})" }
+                                message = data.allergies.joinToString(", ") {
+                                    "${it.substance} (${ClinicLabels.severity(it.severity).lowercase()})"
+                                }
                             )
                         }
                     }
                 }
 
-                MedCareSearchField(
-                    value = drugSearch,
-                    onValueChange = { drugSearch = it },
-                    placeholder = "Lọc thuốc trong đơn..."
-                )
-
-                val categoryLabels = listOf("Tất cả", "Kháng sinh", "Giảm đau - Hạ sốt", "Kháng viêm NSAID", "Tiêu hóa", "Hô hấp", "Vitamin")
-                val selectedCategoryLabel = categoryLabels.getOrElse(selectedFilter) { "Tất cả" }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    categoryLabels.forEachIndexed { idx, label ->
-                        MedCareFilterChip(
-                            title = label,
-                            selected = selectedFilter == idx,
-                            onClick = { selectedFilter = idx }
-                        )
-                    }
-                }
-
-                val matchingCategoryMedicines = medicines.filter { medicine ->
-                    if (selectedFilter == 0) true else when {
-                        selectedCategoryLabel.contains("Kháng sinh", ignoreCase = true) -> medicine.category.contains("Kháng sinh", ignoreCase = true)
-                        selectedCategoryLabel.contains("Giảm đau", ignoreCase = true) -> medicine.category.contains("Giảm đau", ignoreCase = true) || medicine.category.contains("hạ sốt", ignoreCase = true)
-                        selectedCategoryLabel.contains("NSAID", ignoreCase = true) -> medicine.category.contains("NSAID", ignoreCase = true) || medicine.category.contains("Kháng viêm", ignoreCase = true)
-                        selectedCategoryLabel.contains("Tiêu hóa", ignoreCase = true) -> medicine.category.contains("Tiêu hóa", ignoreCase = true)
-                        selectedCategoryLabel.contains("Hô hấp", ignoreCase = true) -> medicine.category.contains("Hô hấp", ignoreCase = true) || medicine.category.contains("Dị ứng", ignoreCase = true)
-                        selectedCategoryLabel.contains("Vitamin", ignoreCase = true) -> medicine.category.contains("Vitamin", ignoreCase = true) || medicine.category.contains("Bổ sung", ignoreCase = true)
-                        else -> medicine.category.contains(selectedCategoryLabel, ignoreCase = true)
-                    }
-                }
-
-                MedCareSectionHeader(title = "Danh mục thuốc nhóm ($selectedCategoryLabel)")
-
-                if (matchingCategoryMedicines.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        matchingCategoryMedicines.forEach { medicine ->
-                            MedCareCard {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(medicine.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF131B2E))
-                                        Text("${medicine.category} • Hoạt chất: ${medicine.activeIngredient ?: "N/A"}", fontSize = 12.sp, color = Color(0xFF3F4850))
-                                        Text(medicine.defaultUsage ?: "Theo chỉ định bác sĩ", fontSize = 11.sp, color = Color(0xFF006A61))
-                                    }
-                                    Button(
-                                        onClick = {
-                                            selectedMedicine = medicine
-                                            medicineInput = medicine.name
-                                            medicineSearchInput = ""
-                                            dosageInput = medicine.unit?.let { "1 $it/ngày" } ?: "500mg/ngày"
-                                            instructionsInput = medicine.defaultUsage.orEmpty()
-                                            val matchedAllergy = data.allergies.firstOrNull { allergy ->
-                                                medicine.name.contains(allergy.substance, ignoreCase = true) ||
-                                                    medicine.activeIngredient.orEmpty().contains(allergy.substance, ignoreCase = true)
-                                            }
-                                            allergyWarning = matchedAllergy?.let { "CẢNH BÁO DỊ ỨNG: Bệnh nhân có tiền sử dị ứng với ${it.substance}!" }
-                                            showAddRxDialog = true
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006194)),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("+ Kê đơn thuốc này", fontSize = 11.sp, color = Color.White)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                MedCareSectionHeader(title = "Danh sách thuốc đã kê")
-
-                val q = drugSearch.trim().lowercase()
-                val filteredRx = data.prescriptions.filter { rx ->
-                    q.isBlank() || rx.medicine.lowercase().contains(q)
-                }
-
-                if (filteredRx.isEmpty()) {
-                    MedCareEmptyState(
-                        title = "Chưa có thuốc phù hợp",
-                        message = "Nhấn 'Thêm thuốc mới' để kê đơn cho bệnh nhân.",
-                        icon = Icons.Default.LocalPharmacy
+                MedCareSectionHeader(title = "Thuốc đã kê")
+                if (data.prescriptions.isEmpty()) {
+                    Text(
+                        "Đơn đang trống. Chọn thuốc trong danh mục bên dưới.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    filteredRx.forEachIndexed { idx, rx ->
-                        MedCareCard {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}. ${rx.medicine}",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        MedCareStatusBadge(text = rx.dosage ?: "-")
-                                        IconButton(
-                                            onClick = {
-                                                editingPrescription = rx
-                                                val catalogMedicine = medicines.firstOrNull { medicine ->
-                                                    medicine.name.equals(rx.medicine, ignoreCase = true) ||
-                                                        medicine.name.contains(rx.medicine, ignoreCase = true) ||
-                                                        rx.medicine.contains(medicine.name, ignoreCase = true)
-                                                }
-                                                selectedMedicine = catalogMedicine
-                                                medicineInput = catalogMedicine?.name ?: rx.medicine
-                                                medicineSearchInput = ""
-                                                dosageInput = rx.dosage.orEmpty()
-                                                instructionsInput = rx.instructions.orEmpty()
-                                                allergyWarning = catalogMedicine?.let { medicine ->
-                                                    data.allergies.firstOrNull { allergy ->
-                                                        medicine.name.contains(allergy.substance, ignoreCase = true) ||
-                                                            medicine.activeIngredient.orEmpty().contains(
-                                                                allergy.substance,
-                                                                ignoreCase = true
-                                                            )
-                                                    }?.let { allergy ->
-                                                        "Cảnh báo: Bệnh nhân dị ứng với ${allergy.substance}!"
-                                                    }
-                                                }
-                                                showAddRxDialog = true
-                                            },
-                                        ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa ${rx.medicine}")
-                                        }
-                                        IconButton(
-                                            onClick = { prescriptionToDelete = rx }
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "Xóa ${rx.medicine}",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
+                }
+                data.prescriptions.forEach { rx ->
+                    val isMine = data.doctorId != null && rx.doctorId == data.doctorId
+                    MedCareCard {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rx.medicine, style = MaterialTheme.typography.titleMedium)
+                                    rx.dosage?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                }
+                                if (isMine) {
+                                    IconButton(onClick = {
+                                        open(RxDialog.Edit(rx, data.medicines.firstOrNull { it.name.equals(rx.medicine, true) }))
+                                    }) { Icon(Icons.Default.Edit, contentDescription = "Chỉnh sửa ${rx.medicine}") }
+                                    IconButton(onClick = { open(RxDialog.Delete(rx)) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Xóa ${rx.medicine}", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
-                                Surface(
-                                    color = MaterialTheme.medCareColors.surfaceSubtle,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = rx.instructions ?: "Theo chỉ định bác sĩ",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-
-                                prescriptionToDelete?.let { prescription ->
-                                    AlertDialog(
-                                        onDismissRequest = { prescriptionToDelete = null },
-                                        title = { Text("Xóa thuốc khỏi đơn?") },
-                                        text = {
-                                            Text("Bạn có chắc muốn xóa ${prescription.medicine} khỏi đơn thuốc của ${patient.fullName}?")
-                                        },
-                                        confirmButton = {
-                                            TextButton(
-                                                onClick = {
-                                                    if (repository != null) {
-                                                        scope.launch {
-                                                            val deleted = withContext(Dispatchers.IO) {
-                                                                repository.deletePrescription(
-                                                                    requestingAccountId = accountId,
-                                                                    prescriptionId = prescription.id,
-                                                                    patientId = patient.id
-                                                                )
-                                                            }
-                                                            if (deleted) reloadKey++
-                                                            prescriptionToDelete = null
-                                                        }
-                                                    } else {
-                                                        prescriptionToDelete = null
-                                                    }
-                                                },
-                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                            ) {
-                                                Text("Xóa", color = MaterialTheme.colorScheme.error)
-                                            }
-                                        },
-                                        dismissButton = {
-                                            TextButton(
-                                                onClick = { prescriptionToDelete = null },
-                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                            ) {
-                                                Text("Hủy")
-                                            }
-                                        }
-                                    )
-                                }
                             }
-                        }
-                    }
-                }
-
-                MedCarePrimaryButton(
-                    text = "Thêm thuốc mới vào đơn",
-                    icon = Icons.Default.Add,
-                    onClick = {
-                        allergyWarning = null
-                        editingPrescription = null
-                        medicineSearchInput = ""
-                        selectedMedicine = null
-                        medicineInput = ""
-                        dosageInput = ""
-                        instructionsInput = ""
-                        showAddRxDialog = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (showAddRxDialog) {
-                    val matchingMedicines = medicines.filter { medicine ->
-                        val query = medicineSearchInput.trim()
-                        query.isBlank() ||
-                            medicine.name.contains(query, ignoreCase = true) ||
-                            medicine.activeIngredient.orEmpty().contains(query, ignoreCase = true) ||
-                            medicine.category.contains(query, ignoreCase = true)
-                    }
-                    AlertDialog(
-                        onDismissRequest = { showAddRxDialog = false },
-                        title = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                rx.instructions?.takeIf(String::isNotBlank) ?: "Theo chỉ định bác sĩ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!isMine) {
                                 Text(
-                                    if (editingPrescription == null) "Thêm thuốc vào đơn" else "Chỉnh sửa thuốc",
-                                    style = MaterialTheme.typography.titleLarge
-                                )
-                                Text(
-                                    text = patient.fullName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "Chọn thuốc từ danh mục có sẵn",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    "Do ${rx.doctorName ?: "bác sĩ khác"} kê, chỉ xem",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                OutlinedTextField(
-                                    value = medicineSearchInput,
-                                    onValueChange = { medicineSearchInput = it },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Search,
-                                            contentDescription = "Tìm thuốc"
-                                        )
-                                    },
-                                    placeholder = { Text("Tìm theo tên, hoạt chất...") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 220.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (matchingMedicines.isEmpty()) {
+                            }
+                        }
+                    }
+                }
+
+                MedCareSectionHeader(title = "Danh mục thuốc")
+                MedCareSearchField(value = search, onValueChange = { search = it }, placeholder = "Tìm tên thuốc hoặc hoạt chất")
+                val categories = data.medicines.map { it.category }.distinct().sorted()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MedCareFilterChip("Tất cả", selectedCategory == null, { selectedCategory = null })
+                    categories.forEach { category ->
+                        MedCareFilterChip(category, selectedCategory == category, { selectedCategory = category })
+                    }
+                }
+                val query = search.trim()
+                val matches = data.medicines.filter { medicine ->
+                    (selectedCategory == null || medicine.category == selectedCategory) &&
+                        (query.isEmpty() || medicine.name.contains(query, true) || medicine.activeIngredient.orEmpty().contains(query, true))
+                }
+                Column(modifier = Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (matches.isEmpty()) {
+                        MedCareEmptyState(
+                            title = "Không tìm thấy thuốc",
+                            message = "Thử tên khác hoặc chọn nhóm Tất cả.",
+                            icon = Icons.Default.LocalPharmacy
+                        )
+                    }
+                    matches.forEach { medicine ->
+                        val risk = MedicationSafety.allergyAlerts(medicine.name, medicine.activeIngredient, data.allergies)
+                        MedCareCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(medicine.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        listOfNotNull(medicine.category, medicine.activeIngredient).joinToString(", "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    risk.firstOrNull()?.let {
                                         Text(
-                                            text = "Không tìm thấy thuốc trong danh mục.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 8.dp)
+                                            if (it.level == SafetyLevel.CRITICAL) "Bệnh nhân dị ứng" else "Nguy cơ dị ứng chéo",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.error
                                         )
-                                    } else {
-                                        matchingMedicines.forEach { medicine ->
-                                            val isSelected = selectedMedicine?.id == medicine.id
-                                            Surface(
-                                                color = if (isSelected) {
-                                                    MaterialTheme.colorScheme.primaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceVariant
-                                                },
-                                                shape = MaterialTheme.shapes.medium,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        selectedMedicine = medicine
-                                                        medicineInput = medicine.name
-                                                        medicineSearchInput = ""
-                                                        instructionsInput = medicine.defaultUsage.orEmpty()
-                                                        val matched = data.allergies.firstOrNull { allergy ->
-                                                            medicine.name.contains(allergy.substance, ignoreCase = true) ||
-                                                                medicine.activeIngredient.orEmpty().contains(
-                                                                    allergy.substance,
-                                                                    ignoreCase = true
-                                                                )
-                                                        }
-                                                        allergyWarning = matched?.let {
-                                                            "Cảnh báo: Bệnh nhân dị ứng với ${it.substance}!"
-                                                        }
-                                                    }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = medicine.name,
-                                                            style = MaterialTheme.typography.titleSmall
-                                                        )
-                                                        Text(
-                                                            text = "${medicine.category} • ${medicine.dosageForm.orEmpty()}",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                    if (isSelected) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Check,
-                                                            contentDescription = "Đã chọn",
-                                                            tint = MaterialTheme.colorScheme.primary
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
-                                HorizontalDivider()
-                                selectedMedicine?.let { medicine ->
-                                    Text(
-                                        text = "Đã chọn: ${medicine.name}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                allergyWarning?.let { warn ->
-                                    Text(
-                                        text = warn,
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                OutlinedTextField(
-                                    value = dosageInput,
-                                    onValueChange = { dosageInput = it },
-                                    label = { Text("Liều lượng (VD: 500mg/ngày)") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = instructionsInput,
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    label = { Text("Cách dùng từ danh mục") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                MedCareTonalButton(text = "Kê", onClick = { open(RxDialog.Edit(null, medicine)) })
                             }
+                        }
+                    }
+                }
+
+                val store = repository
+                when (val current = dialog) {
+                    is RxDialog.Edit -> PrescriptionDialog(
+                        patientName = patient.fullName,
+                        prescription = current.prescription,
+                        medicine = current.medicine,
+                        allergies = data.allergies,
+                        otherMedicines = data.prescriptions.filter { it.id != current.prescription?.id }.map { rx ->
+                            val known = data.medicines.firstOrNull { it.name.equals(rx.medicine, true) }
+                            "${rx.medicine} ${known?.activeIngredient.orEmpty()}"
                         },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    if (repository != null && selectedMedicine != null) {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                editingPrescription?.let { prescription ->
-                                                    repository.updatePrescription(
-                                                        requestingAccountId = accountId,
-                                                        prescriptionId = prescription.id,
-                                                        patientId = patient.id,
-                                                        medicine = medicineInput,
-                                                        dosage = dosageInput,
-                                                        instructions = instructionsInput
-                                                    )
-                                                } ?: repository.createPrescription(
-                                                    requestingAccountId = accountId,
-                                                    patientId = patient.id,
-                                                    medicine = medicineInput,
-                                                    dosage = dosageInput,
-                                                    instructions = instructionsInput
-                                                )
-                                            }
-                                            medicineInput = ""
-                                            medicineSearchInput = ""
-                                            selectedMedicine = null
-                                            dosageInput = ""
-                                            instructionsInput = ""
-                                            editingPrescription = null
-                                            showAddRxDialog = false
-                                            reloadKey++
-                                        }
-                                    } else {
-                                        showAddRxDialog = false
-                                    }
-                                },
-                                enabled = selectedMedicine != null,
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text("Lưu đơn")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = { showAddRxDialog = false },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text("Hủy")
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onDismiss = { dialog = null },
+                        onSave = { dosage, instructions, acceptedWarning ->
+                            val name = current.prescription?.medicine ?: current.medicine?.name.orEmpty()
+                            save("Đã lưu $name. Bệnh nhân đã nhận thông báo.", "Không lưu được thuốc. Vui lòng thử lại.") {
+                                val existing = current.prescription
+                                if (store == null) false
+                                else if (existing == null) {
+                                    store.createPrescription(
+                                        accountId, patient.id, name, dosage, instructions, acceptedWarning = acceptedWarning
+                                    ) != null
+                                } else {
+                                    store.updatePrescription(accountId, existing.id, patient.id, name, dosage, instructions) != null
+                                }
                             }
                         }
                     )
+                    is RxDialog.Delete -> MedCareFormDialog(
+                        title = "Bỏ thuốc khỏi đơn?",
+                        confirmText = "Bỏ thuốc",
+                        isDestructive = true,
+                        isBusy = isBusy,
+                        error = dialogError,
+                        onDismiss = { dialog = null },
+                        onConfirm = {
+                            save("Đã bỏ ${current.prescription.medicine} khỏi đơn.", "Không xóa được thuốc này.") {
+                                store?.deletePrescription(accountId, current.prescription.id, patient.id) == true
+                            }
+                        }
+                    ) {
+                        Text("${patient.fullName} sẽ được báo ngừng ${current.prescription.medicine}, giờ nhắc uống thuốc này cũng bị xóa.")
+                    }
+                    null -> Unit
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrescriptionDialog(
+    patientName: String,
+    prescription: Prescription?,
+    medicine: Medicine?,
+    allergies: List<Allergy>,
+    otherMedicines: List<String>,
+    isBusy: Boolean,
+    error: String?,
+    onSave: (dosage: String, instructions: String, acceptedWarning: String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val name = prescription?.medicine ?: medicine?.name.orEmpty()
+    val unit = medicine?.unit?.lowercase() ?: "viên"
+    val dialogKey = "${prescription?.id}-${medicine?.id}"
+    var perDose by rememberSaveable(dialogKey) { mutableStateOf("1") }
+    var timesPerDay by rememberSaveable(dialogKey) { mutableIntStateOf(2) }
+    var days by rememberSaveable(dialogKey) { mutableStateOf("5") }
+    var dosage by rememberSaveable(dialogKey) { mutableStateOf(prescription?.dosage.orEmpty()) }
+    var instructions by rememberSaveable(dialogKey) {
+        mutableStateOf(prescription?.instructions ?: medicine?.defaultUsage.orEmpty())
+    }
+    var accepted by rememberSaveable(dialogKey) { mutableStateOf(false) }
+    val alerts = remember(dialogKey, allergies, otherMedicines) {
+        MedicationSafety.allergyAlerts(name, medicine?.activeIngredient, allergies) +
+            MedicationSafety.duplicateAlerts(name, medicine?.activeIngredient, otherMedicines)
+    }
+    val doseNumber = perDose.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it <= 100 }
+    val dayNumber = days.toIntOrNull()?.takeIf { it in 1..180 }
+    val generated = if (doseNumber != null && dayNumber != null) {
+        val total = kotlin.math.ceil(doseNumber * timesPerDay * dayNumber).toInt()
+        "${VitalSigns.number(doseNumber)} $unit x $timesPerDay lần/ngày x $dayNumber ngày (tổng $total $unit)"
+    } else null
+    val finalDosage = if (prescription == null) generated.orEmpty() else dosage
+
+    MedCareFormDialog(
+        title = if (prescription == null) "Kê $name" else "Sửa $name",
+        subtitle = patientName,
+        confirmText = "Lưu vào đơn",
+        confirmEnabled = finalDosage.isNotBlank() && (alerts.isEmpty() || accepted),
+        isBusy = isBusy,
+        error = error,
+        onDismiss = onDismiss,
+        onConfirm = {
+            onSave(finalDosage, instructions, alerts.takeIf { it.isNotEmpty() }?.joinToString(" ") { it.message })
+        }
+    ) {
+        alerts.forEach { alert ->
+            val critical = alert.level == SafetyLevel.CRITICAL
+            MedCareAlertBanner(
+                icon = Icons.Default.Warning,
+                title = alert.title,
+                message = alert.message,
+                containerColor = if (critical) MaterialTheme.colorScheme.errorContainer else MaterialTheme.medCareColors.warningContainer,
+                contentColor = if (critical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.medCareColors.onWarningContainer,
+                accentColor = if (critical) MaterialTheme.colorScheme.error else MaterialTheme.medCareColors.warning
+            )
+        }
+        if (prescription == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MedCareFormField(
+                    "Mỗi lần ($unit)", perDose, { perDose = it }, Modifier.weight(1f), KeyboardType.Decimal, maxLength = 4,
+                    errorText = if (doseNumber == null) "Chưa hợp lệ" else null
+                )
+                MedCareFormField(
+                    "Số ngày", days, { days = it }, Modifier.weight(1f), KeyboardType.Number, maxLength = 3,
+                    errorText = if (dayNumber == null) "Từ 1 đến 180" else null
+                )
+            }
+            Text("Số lần mỗi ngày", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (1..4).forEach { MedCareFilterChip("$it lần", timesPerDay == it, { timesPerDay = it }) }
+            }
+            generated?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
+        } else {
+            MedCareFormField("Liều dùng", dosage, { dosage = it }, maxLength = 300, minLines = 2)
+        }
+        MedCareFormField("Cách dùng", instructions, { instructions = it }, minLines = 2)
+        if (alerts.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(value = accepted, role = Role.Checkbox, onValueChange = { accepted = it })
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Checkbox(checked = accepted, onCheckedChange = null)
+                Text("Tôi đã cân nhắc cảnh báo và vẫn kê thuốc này", style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -681,50 +432,5 @@ fun DoctorPrescriptionScreen(
 @Preview(showBackground = true)
 @Composable
 fun DoctorPrescriptionScreenPreview() {
-    MedCareTheme {
-        DoctorPrescriptionScreen()
-    }
+    MedCareTheme { DoctorPrescriptionScreen() }
 }
-
-private fun demoMedicines(): List<Medicine> = listOf(
-        Medicine(
-            id = 1L,
-            code = "MED-001",
-            name = "Penicillin V 500mg",
-            category = "Kháng sinh",
-            activeIngredient = "Penicillin",
-            unit = "Viên",
-            dosageForm = "Viên nén",
-            defaultUsage = "Uống 1 viên x 3 lần/ngày sau ăn"
-        ),
-        Medicine(
-            id = 2L,
-            code = "MED-002",
-            name = "Amoxicillin 500mg",
-            category = "Kháng sinh",
-            activeIngredient = "Amoxicillin",
-            unit = "Viên",
-            dosageForm = "Viên nang",
-            defaultUsage = "Uống 1 viên x 2 lần/ngày sau ăn"
-        ),
-        Medicine(
-            id = 3L,
-            code = "MED-003",
-            name = "Paracetamol 500mg",
-            category = "Giảm đau hạ sốt",
-            activeIngredient = "Paracetamol",
-            unit = "Viên",
-            dosageForm = "Viên nén",
-            defaultUsage = "Uống 1 viên khi sốt > 38.5°C"
-        ),
-        Medicine(
-            id = 4L,
-            code = "MED-005",
-            name = "Vitamin C 500mg",
-            category = "Bổ sung vitamin",
-            activeIngredient = "Acid Ascorbic",
-            unit = "Viên",
-            dosageForm = "Viên sủi",
-            defaultUsage = "Hòa tan 1 viên trong 200ml nước"
-        )
-)
