@@ -15,6 +15,12 @@ fun Context.dialHotline() = openOrExplain(
     "Máy này không gọi điện được. Hãy gọi $MEDCARE_HOTLINE từ máy khác."
 )
 
+/** Mở bản đồ theo tên và địa chỉ, để ứng dụng bản đồ tự xác định vị trí chính xác. */
+fun Context.openDirections(destination: String) = openOrExplain(
+    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(destination))),
+    "Máy này chưa có ứng dụng bản đồ hoặc trình duyệt."
+)
+
 fun Context.sendFeedbackEmail() = openOrExplain(
     Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:it-support@medcare.vn"))
         .putExtra(Intent.EXTRA_SUBJECT, "Góp ý ứng dụng MedCare"),

@@ -8,8 +8,9 @@ import kotlinx.serialization.SerializationException
 
 fun Application.configureStatusPages() {
     install(StatusPages) {
+        exception<ApiFailure> { call, failure -> call.respond(failure.status, ApiError(failure.message)) }
         exception<SerializationException> { call, _ ->
-            call.respond(ApiError("Invalid request body"))
+            call.respond(HttpStatusCode.BadRequest, ApiError("Invalid request body"))
         }
         exception<Throwable> { call, cause ->
             this@configureStatusPages.log.error("Unhandled request error", cause)

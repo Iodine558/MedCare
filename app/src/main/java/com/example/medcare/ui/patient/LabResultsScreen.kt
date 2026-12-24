@@ -41,7 +41,9 @@ import com.example.medcare.data.LabFlag
 import com.example.medcare.data.LabOrderWithResult
 import com.example.medcare.data.LabReference
 import com.example.medcare.ui.components.AutoRefreshEffect
+import androidx.compose.ui.platform.LocalContext
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.MediaVault
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareEmptyState
@@ -97,7 +99,9 @@ fun LabResultsScreen(
     }
     BackHandler(enabled = detail != null) { selectedItem = null }
     if (detail != null) {
-        LabResultDetailScreen(item = detail, onBack = { selectedItem = null })
+        val context = LocalContext.current
+        val vault = remember(repository) { MediaVault(context) { repository?.remoteClient } }
+        LabResultDetailScreen(item = detail, vault = vault, onBack = { selectedItem = null })
         return
     }
 

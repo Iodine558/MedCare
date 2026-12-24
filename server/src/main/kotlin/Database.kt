@@ -73,5 +73,9 @@ fun ResultSet.isoDateTime(column: String): String? =
     if (!hasColumn(column)) null
     else getTimestamp(column)?.toLocalDateTime()?.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
 
+fun ResultSet.optionalDouble(column: String): Double? =
+    if (!hasColumn(column)) null
+    else getDouble(column).let { if (wasNull()) null else it }
+
 private fun ResultSet.hasColumn(column: String): Boolean =
     (1..metaData.columnCount).any { metaData.getColumnLabel(it).equals(column, ignoreCase = true) }

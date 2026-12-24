@@ -136,6 +136,9 @@ private fun BookingFlowScreen(
     var selectedDateIso by rememberSaveable { mutableStateOf(ClinicSchedule.bookableDays(LocalDateTime.now(), 1).first().toString()) }
     var selectedSlotId by rememberSaveable { mutableStateOf<String?>(null) }
     var symptoms by rememberSaveable { mutableStateOf("") }
+    var wantsXray by rememberSaveable { mutableStateOf(true) }
+    val xraySigns = XrayAdvisor.matchedSigns(symptoms)
+    var ratings by remember { mutableStateOf<Map<Long, RatingSummary>>(emptyMap()) }
 
     var slots by remember { mutableStateOf<List<BookingSlot>>(emptyList()) }
     var isLoadingSlots by remember { mutableStateOf(false) }
@@ -157,6 +160,10 @@ private fun BookingFlowScreen(
             doctorsError = "Không tải được danh sách bác sĩ. Kiểm tra kết nối rồi thử lại."
         }
         doctorsLoaded = true
+        appointmentRepository?.let { source ->
+            // Điểm đánh giá chỉ là thông tin thêm; lỗi tải không được chặn việc đặt lịch.
+            withContext(Dispatchers.IO) { runCatching { ReviewRepository(context, source).ratings() } }.onSuccess { ratings = it }
+        }
     }
 
     val specialties = doctors.map { it.specialty }.distinct()
@@ -315,6 +322,28 @@ private fun BookingFlowScreen(
                         accentColor = MaterialTheme.colorScheme.error
                     )
                 }
+                AnimatedVisibility(visible = xraySigns.isNotEmpty()) {
+                    MedCareCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .toggleable(value = wantsXray, role = Role.Switch, onValueChange = { wantsXray = it })
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Gợi ý chụp X-quang ngực", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Vì bạn có ${xraySigns.joinToString(", ")}. Bác sĩ sẽ xác nhận chỉ định khi khám. " +
+                                        "Báo ngay cho bác sĩ nếu bạn đang hoặc có thể đang mang thai.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Switch(checked = wantsXray, onCheckedChange = null)
+                        }
+                    }
+                }
                 val suggestion = SymptomGuide.suggestSpecialty(symptoms, specialties)
                     ?.takeIf { it != selectedDoctor?.specialty }
                 AnimatedVisibility(visible = suggestion != null) {
@@ -364,6 +393,7 @@ private fun BookingFlowScreen(
                     else -> visibleDoctors.forEach { doctor ->
                         DoctorCard(
                             doctor = doctor,
+                            rating = ratings[doctor.doctorId],
                             selected = doctor.doctorId == selectedDoctor?.doctorId,
                             onClick = { selectedDoctorId = doctor.doctorId }
                         )
@@ -457,7 +487,9 @@ private fun BookingFlowScreen(
                                     doctorId = doctor.doctorId,
                                     dateIso = selectedDateIso,
                                     timeRange = chosenSlot.timeRange,
-                                    symptoms = symptoms
+                                    symptoms = symptoms,
+                                    useInsurance = useInsurance,
+                                    xraySuggested = wantsXray && xraySigns.isNotEmpty()
                                 )
                             }
                             isSubmitting = false
@@ -581,7 +613,7 @@ private fun ExamTypeButton(
 }
 
 @Composable
-private fun DoctorCard(doctor: DoctorBookingOption, selected: Boolean, onClick: () -> Unit) {
+private fun DoctorCard(doctor: DoctorBookingOption, rating: RatingSummary?, selected: Boolean, onClick: () -> Unit) {
     val container by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         label = "doctorContainer"
@@ -612,6 +644,13 @@ private fun DoctorCard(doctor: DoctorBookingOption, selected: Boolean, onClick: 
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(
+                        Icons.Default.Star, contentDescription = null,
+                        tint = MaterialTheme.medCareColors.warning, modifier = Modifier.size(16.dp)
+                    )
+                    Text(rating.label(), style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
                     ClinicLabels.money(doctor.baseFeeMinor),
                     style = MaterialTheme.typography.labelLarge,

@@ -16,6 +16,8 @@ object NotificationHelper {
     private const val CHANNEL_ID = "medcare_reminders_channel"
     private const val CHANNEL_NAME = "Nhắc lịch & Thuốc MedCare"
     private const val DOCTOR_CHANNEL_ID = "doctor_bookings"
+    private const val QUEUE_CHANNEL_ID = "queue_calls"
+    const val QUEUE_TAG = "queue_absent"
     const val OPEN_DOCTOR_NOTIFICATIONS = "com.example.medcare.OPEN_DOCTOR_NOTIFICATIONS"
 
     fun createNotificationChannel(context: Context) {
@@ -86,6 +88,44 @@ object NotificationHelper {
             "Mô phỏng thông báo: $title - $message (Lỗi thiết bị: ${e.message})"
         }
     }
+
+    /** Báo bệnh nhân vắng mặt quay lại phòng khám; đồng hồ trên thông báo tự đếm ngược tới [untilMillis]. */
+    @Suppress("MissingPermission")
+    fun sendAbsenceCountdown(context: Context, appointmentId: Long, roomName: String, untilMillis: Long) {
+        val remaining = untilMillis - System.currentTimeMillis()
+        val notifications = NotificationManagerCompat.from(context)
+        if (remaining <= 0 || !notifications.areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(QUEUE_CHANNEL_ID, "Gọi khám", NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = "Báo khi bác sĩ gọi tới lượt của bạn" }
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val intent = Intent(context, MainActivity::class.java)
+            .apply { flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP }
+        val notification = NotificationCompat.Builder(context, QUEUE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Bác sĩ đang gọi bạn")
+            .setContentText("Quay lại $roomName trước khi hết giờ để giữ lượt khám.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setWhen(untilMillis)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setTimeoutAfter(remaining)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(
+                PendingIntent.getActivity(context, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            )
+            .build()
+        notifications.notify(QUEUE_TAG, appointmentId.toInt(), notification)
+    }
+
+    fun cancelAbsenceCountdown(context: Context, appointmentId: Long) =
+        NotificationManagerCompat.from(context).cancel(QUEUE_TAG, appointmentId.toInt())
 
     @Suppress("MissingPermission")
     fun sendMedicationReminder(

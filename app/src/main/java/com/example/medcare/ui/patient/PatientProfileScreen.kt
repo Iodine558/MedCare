@@ -396,7 +396,8 @@ fun PatientProfileScreen(
                                         "Chưa có hóa đơn viện phí nào."
                                     } else {
                                         data.charges.joinToString("\n") {
-                                            "${it.description}\n${ClinicLabels.money(it.amountMinor)}, ${ClinicLabels.charge(it.status).lowercase()}, mã ${it.code}\n"
+                                            "${it.description}\nBạn trả ${ClinicLabels.money(it.patientMinor)}, BHYT trả ${ClinicLabels.money(it.insuranceMinor)}. " +
+                                                "${ClinicLabels.charge(it.status)}, mã ${it.code}\n"
                                         }
                                     }
                                 }

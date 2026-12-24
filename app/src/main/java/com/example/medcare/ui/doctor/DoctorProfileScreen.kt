@@ -29,7 +29,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-private data class DoctorProfileData(val doctor: Doctor, val today: Int, val upcoming: Int)
+private data class DoctorProfileData(
+    val doctor: Doctor, val today: Int, val upcoming: Int, val rating: RatingSummary?, val reviews: List<DoctorReview>
+)
 
 @Composable
 fun DoctorProfileScreen(
@@ -46,6 +48,8 @@ fun DoctorProfileScreen(
     var showQrDialog by remember(accountId) { mutableStateOf(false) }
     var showLogoutDialog by remember(accountId) { mutableStateOf(false) }
     val context = LocalContext.current
+    val reviewRepository = remember(repository) { repository?.let { ReviewRepository(context, it) } }
+    var showAllReviews by remember(accountId) { mutableStateOf(false) }
 
     LaunchedEffect(accountId, reloadKey) {
         if (repository == null || accountId <= 0L) {
@@ -68,7 +72,9 @@ fun DoctorProfileScreen(
                         DoctorProfileData(
                             doctor,
                             today = active.count { it.time.startsWith(today) },
-                            upcoming = active.count { it.time.take(10) > today }
+                            upcoming = active.count { it.time.take(10) > today },
+                            rating = reviewRepository?.ratings()?.get(doctor.id),
+                            reviews = reviewRepository?.getApproved(doctor.id).orEmpty()
                         )
                     )
                 }
@@ -144,7 +150,7 @@ fun DoctorProfileScreen(
                         MedCareMenuRow(
                             icon = Icons.Default.Event,
                             title = "Giờ khám và lịch hẹn",
-                            subtitle = "Hôm nay ${data.today} lượt, sắp tới ${data.upcoming} lịch",
+                            subtitle = "Hôm nay còn ${data.today} lượt, sắp tới ${data.upcoming} lịch",
                             onClick = {
                                 infoDialog = "Giờ khám và lịch hẹn" to
                                     "Nơi khám: $room\nSáng: 08:00 - 11:00\nChiều: 13:30 - 16:30\nTối: 17:30 - 21:30\nChủ nhật chỉ khám buổi sáng.\n\nMỗi khung 30 phút nhận tối đa ${ClinicSchedule.SLOT_CAPACITY} bệnh nhân. Hôm nay còn ${data.today} lượt đang mở, ${data.upcoming} lịch trong những ngày tới."
@@ -179,6 +185,15 @@ fun DoctorProfileScreen(
                             }
                         )
                     }
+                }
+
+                MedCareSectionHeader(title = "Phản hồi của bệnh nhân")
+                Text(data.rating.label(), style = MaterialTheme.typography.titleMedium)
+                (if (showAllReviews) data.reviews else data.reviews.take(3)).forEach {
+                    ReviewCard(it, it.patientName, reviewRepository?.media, showStatus = false)
+                }
+                if (data.reviews.size > 3 && !showAllReviews) {
+                    MedCareTonalButton("Xem cả ${data.reviews.size} phản hồi", { showAllReviews = true }, Modifier.fillMaxWidth())
                 }
 
                 MedCareDangerButton("Đăng xuất", { showLogoutDialog = true }, Modifier.fillMaxWidth())

@@ -52,7 +52,7 @@ object PushNotifications {
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.activeNotifications.filter {
-            it.tag == NOTIFICATION_TAG || it.tag?.startsWith(DOCTOR_NOTIFICATION_TAG) == true
+            it.tag == NOTIFICATION_TAG || it.tag == NotificationHelper.QUEUE_TAG || it.tag?.startsWith(DOCTOR_NOTIFICATION_TAG) == true
         }.forEach {
             manager.cancel(it.tag, it.id)
         }
@@ -86,6 +86,18 @@ object PushNotifications {
         val eventId = doctorBookingEventId(data, account.accountId, account.role) ?: return@synchronized
         NotificationHelper.sendDoctorBooking(context, eventId)
         _doctorBookings.tryEmit(account.accountId)
+    }
+
+    fun displayQueueAbsence(context: Context, data: Map<String, String>) = synchronized(lock) {
+        val session = AuthSessionManager(context)
+        val account = session.restore()
+        val accountId = activeAccount(context)
+        if (data["type"] != "queue_absent" || session.isDemoSession() || account?.role != UserRole.PATIENT ||
+            account.accountId != accountId || data["account_id"]?.toLongOrNull() != accountId
+        ) return@synchronized
+        val appointmentId = data["event_id"]?.toLongOrNull() ?: return@synchronized
+        val until = data["absent_until"]?.toLongOrNull() ?: return@synchronized
+        NotificationHelper.sendAbsenceCountdown(context, appointmentId, data["room_name"] ?: "phòng khám", until)
     }
 
     fun scheduleRegistration(context: Context) {
@@ -133,6 +145,7 @@ class MedCareMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         PushNotifications.displayResult(this, message.data)
         PushNotifications.displayDoctorBooking(this, message.data)
+        PushNotifications.displayQueueAbsence(this, message.data)
     }
 }
 

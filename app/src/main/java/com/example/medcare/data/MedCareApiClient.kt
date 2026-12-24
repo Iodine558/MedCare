@@ -136,6 +136,72 @@ class MedCareApiClient(
             ?: throw ApiException.ServerException(502, "Máy chủ AI trả về phản hồi không hợp lệ.")
     }
 
+    /** Tải tệp lên theo luồng; [onProgress] chạy từ 0 tới 1 theo số byte đã gửi. Trả về mã tệp trên máy chủ. */
+    suspend fun uploadMedia(file: java.io.File, mime: String, onProgress: (Float) -> Unit): Long =
+        withContext(Dispatchers.IO) {
+            val connection = openMedia("/media", "POST").apply {
+                doOutput = true
+                setRequestProperty("Content-Type", mime)
+                setFixedLengthStreamingMode(file.length())
+            }
+            mediaCall(connection) {
+                file.inputStream().use { input ->
+                    connection.outputStream.use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var sent = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            sent += read
+                            onProgress(sent.toFloat() / file.length())
+                        }
+                    }
+                }
+                checkMediaStatus(connection)
+                val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                JSONObject(text).getJSONObject("data").getLong("id")
+            }
+        }
+
+    suspend fun downloadMedia(id: Long, target: java.io.File) = withContext(Dispatchers.IO) {
+        val connection = openMedia("/media/$id", "GET")
+        mediaCall(connection) {
+            checkMediaStatus(connection)
+            connection.inputStream.use { input -> target.outputStream().use(input::copyTo) }
+            Unit
+        }
+    }
+
+    private fun openMedia(path: String, method: String): HttpURLConnection {
+        if (!isConfigured) throw ApiException.OfflineException("Chưa cấu hình MEDCARE_API_BASE_URL trong local.properties.")
+        val token = tokenProvider()?.takeIf { it.isNotBlank() } ?: throw ApiException.UnauthorizedException()
+        return (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 12_000
+            readTimeout = 60_000
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+    }
+
+    private fun checkMediaStatus(connection: HttpURLConnection) {
+        val status = connection.responseCode
+        if (status in 200..299) return
+        val text = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        val message = runCatching { JSONObject(text).optString("message") }.getOrNull()?.takeIf { it.isNotBlank() }
+        throw ApiException.ServerException(status, message ?: "Máy chủ từ chối tệp (HTTP $status).")
+    }
+
+    private inline fun <T> mediaCall(connection: HttpURLConnection, block: () -> T): T = try {
+        block()
+    } catch (error: ApiException) {
+        throw error
+    } catch (_: IOException) {
+        throw ApiException.OfflineException("Kết nối bị gián đoạn khi truyền tệp.")
+    } finally {
+        connection.disconnect()
+    }
+
     private fun requestJson(
         method: String,
         path: String,

@@ -16,7 +16,9 @@ enum class PatientUpdateDestination { APPOINTMENTS, RESULTS, PRESCRIPTIONS, PROF
 fun patientMessageUpdates(notifications: List<AppNotification>): List<PatientUpdate> =
     notifications.mapNotNull { item ->
         val destination = when (item.type) {
-            NotificationType.REMINDER -> PatientUpdateDestination.APPOINTMENTS
+            NotificationType.REMINDER, NotificationType.QUEUE, NotificationType.REVIEW ->
+                PatientUpdateDestination.APPOINTMENTS
+            NotificationType.CHARGE -> PatientUpdateDestination.PROFILE
             NotificationType.PRESCRIPTION -> PatientUpdateDestination.PRESCRIPTIONS
             NotificationType.ENCOUNTER -> PatientUpdateDestination.PROFILE
             NotificationType.ALLERGY -> PatientUpdateDestination.PROFILE

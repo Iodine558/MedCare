@@ -59,7 +59,12 @@ data class Appointment(
     val reason: String?,
     val queueNumber: Int? = null,
     val roomName: String? = null,
-    val checkedInAt: String? = null
+    val checkedInAt: String? = null,
+    val useInsurance: Boolean = false,
+    val xraySuggested: Boolean = false,
+    val absentUntil: Long? = null,
+    val queueOrder: Double? = null,
+    val skipCount: Int = 0
 )
 
 data class AppointmentDetails(
@@ -200,8 +205,18 @@ data class Prescription(
     val medicine: String,
     val dosage: String?,
     val instructions: String?,
-    val doctorName: String? = null
-)
+    val doctorName: String? = null,
+    val prescribedAt: String? = null,
+    val startDate: String? = null,
+    val durationDays: Int? = null
+) {
+    val start: java.time.LocalDate? get() = ClinicSchedule.parse(startDate ?: prescribedAt?.take(10))?.date
+    val end: java.time.LocalDate?
+        get() = durationDays?.let { days -> start?.let { PrescriptionSchedule.endDate(it, days) } }
+
+    fun phase(today: java.time.LocalDate = java.time.LocalDate.now()): MedicationPhase =
+        PrescriptionSchedule.phase(start, durationDays, today)
+}
 
 data class LabResult(
     val id: Long,
@@ -212,7 +227,8 @@ data class LabResult(
     val unit: String?,
     val referenceRange: String?,
     val status: String,
-    val time: String?
+    val time: String?,
+    val imageRef: String? = null
 )
 
 data class LabOrderWithResult(
@@ -222,7 +238,8 @@ data class LabOrderWithResult(
     val description: String,
     val orderStatus: String,
     val doctorName: String,
-    val result: LabResult?
+    val result: LabResult?,
+    val encounterId: Long? = null
 )
 
 sealed interface LabResultOperationResult {
@@ -237,8 +254,38 @@ data class Charge(
     val patientId: Long,
     val description: String,
     val amountMinor: Int,
-    val status: String
+    val status: String,
+    val insuranceMinor: Int = 0,
+    val createdAt: String? = null,
+    val paidAt: String? = null,
+    val patientName: String? = null
+) {
+    val patientMinor: Int get() = amountMinor - insuranceMinor
+    val isPaid: Boolean get() = status == BillingRules.PAID
+}
+
+data class ReviewMedia(val ref: String, val mime: String) {
+    val isVideo: Boolean get() = ReviewRules.isVideo(mime)
+}
+
+data class DoctorReview(
+    val id: Long,
+    val appointmentId: Long,
+    val appointmentCode: String,
+    val doctorId: Long,
+    val doctorName: String,
+    val patientName: String,
+    val rating: Int,
+    val reasons: List<String>,
+    val comment: String?,
+    val isComplaint: Boolean,
+    val status: ReviewStatus,
+    val rejectReason: String?,
+    val createdAt: String,
+    val media: List<ReviewMedia>
 )
+
+data class RatingSummary(val average: Double?, val count: Int)
 
 data class PatientRecordOverview(
     val patient: Patient,
@@ -380,6 +427,9 @@ object NotificationType {
     const val LAB_RESULT = "LAB_RESULT"
     const val ALLERGY = "ALLERGY"
     const val REMINDER = "REMINDER"
+    const val QUEUE = "QUEUE"
+    const val REVIEW = "REVIEW"
+    const val CHARGE = "CHARGE"
 }
 
 data class DoctorReportMetrics(

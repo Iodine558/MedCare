@@ -37,8 +37,13 @@ class AppointmentCheckInTest {
                         CREATE TABLE dbo.appointments (
                             id BIGINT PRIMARY KEY, appointment_code TEXT, patient_id BIGINT, doctor_id BIGINT,
                             appointment_time TIMESTAMP, status TEXT, reason TEXT, queue_number INT, room_name TEXT,
-                            checked_in_at TIMESTAMP, checkin_qr_token TEXT, checkin_qr_expires_at TIMESTAMP
+                            checked_in_at TIMESTAMP, checkin_qr_token TEXT, checkin_qr_expires_at TIMESTAMP,
+                            absent_until BIGINT, queue_order DOUBLE PRECISION, skip_count INT DEFAULT 0
                         );
+                        CREATE TABLE dbo.audit_logs(
+                            account_id BIGINT, action TEXT, entity_type TEXT, entity_id TEXT, details TEXT, created_at TIMESTAMP
+                        );
+                        SET TIME ZONE 'Asia/Ho_Chi_Minh';
                         INSERT INTO dbo.patients VALUES (10, 1), (20, 2);
                         INSERT INTO dbo.doctors VALUES (30, 3), (40, 4);
                         INSERT INTO dbo.appointments(id, appointment_code, patient_id, doctor_id, appointment_time, status)

@@ -106,7 +106,10 @@ class PatientAccessTest {
                             full_name TEXT, identity_card TEXT, date_of_birth DATE, gender TEXT, phone TEXT, address TEXT
                         );
                         CREATE TABLE dbo.doctors (id BIGINT PRIMARY KEY, account_id BIGINT, full_name TEXT, specialty TEXT);
-                        CREATE TABLE dbo.appointments (id BIGINT PRIMARY KEY, patient_id BIGINT, doctor_id BIGINT, appointment_time TIMESTAMP);
+                        CREATE TABLE dbo.appointments (
+                            id BIGINT PRIMARY KEY, patient_id BIGINT, doctor_id BIGINT, appointment_time TIMESTAMP,
+                            status TEXT, absent_until BIGINT
+                        );
                         CREATE TABLE dbo.encounters (
                             id BIGINT PRIMARY KEY, patient_id BIGINT, encounter_time TIMESTAMP,
                             encounter_type TEXT DEFAULT 'OUTPATIENT'

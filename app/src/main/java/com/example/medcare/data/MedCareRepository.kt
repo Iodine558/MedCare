@@ -26,10 +26,14 @@ class MedCareRepository(
     val isRemoteApiEnabled: Boolean
         get() = useRemoteApi
 
+    /** Chỉ có khi đang chạy trực tuyến; các kho dữ liệu khác dùng chung phiên đăng nhập này. */
+    internal val remoteClient: MedCareApiClient?
+        get() = apiClient?.takeIf { useRemoteApi }
+
     suspend fun chatWithAssistant(messages: List<AiChatTurn>): String {
         val client = apiClient?.takeIf { it.isConfigured && !isDemoModeProvider() }
             ?: return HealthGuide.reply(
-                messages.lastOrNull { it.role == AiChatRole.USER }?.content.orEmpty(),
+                messages.filter { it.role == AiChatRole.USER }.map { it.content },
                 queryList("SELECT DISTINCT specialty FROM doctors WHERE specialty IS NOT NULL", emptyArray()) { it.getString(0) }
             )
         return client.sendAiChatMessage(messages)
@@ -61,7 +65,13 @@ class MedCareRepository(
                 Permission.MANAGE_APPOINTMENTS,
                 Permission.MANAGE_PRESCRIPTIONS
             )
-            UserRole.ADMIN -> Permission.entries.toSet()
+            // Quản trị không khám, không kê đơn và không đổi trạng thái ca khám.
+            UserRole.ADMIN -> setOf(
+                Permission.VIEW_PATIENT_RECORDS,
+                Permission.MANAGE_CHARGES,
+                Permission.MANAGE_ACCOUNTS,
+                Permission.VIEW_AUDIT_LOG
+            )
         }
         return permission in permissions
     }
@@ -393,7 +403,7 @@ class MedCareRepository(
         return queryList(
             """
             SELECT id, result_code, order_id, patient_id,
-                   result_value, unit, reference_range, status, result_time
+                   result_value, unit, reference_range, status, result_time, image_ref
             FROM results
             WHERE patient_id = ?
             ORDER BY result_time DESC
@@ -428,7 +438,7 @@ class MedCareRepository(
             SELECT o.id AS order_id, o.order_code, o.order_type, o.description, o.status AS order_status,
                    d.full_name AS doctor_name,
                    r.id AS result_id, r.result_code, r.patient_id, r.result_value, r.unit,
-                   r.reference_range, r.status AS result_status, r.result_time
+                   r.reference_range, r.status AS result_status, r.result_time, r.image_ref, o.encounter_id
             FROM orders o
             JOIN doctors d ON d.id = o.doctor_id
             LEFT JOIN results r ON r.order_id = o.id
@@ -448,7 +458,8 @@ class MedCareRepository(
                     unit = cursor.getNullableString("unit"),
                     referenceRange = cursor.getNullableString("reference_range"),
                     status = cursor.getString(cursor.getColumnIndexOrThrow("result_status")),
-                    time = cursor.getNullableString("result_time")
+                    time = cursor.getNullableString("result_time"),
+                    imageRef = cursor.getNullableString("image_ref")
                 )
             } else null
 
@@ -459,7 +470,8 @@ class MedCareRepository(
                 description = cursor.getString(cursor.getColumnIndexOrThrow("description")),
                 orderStatus = cursor.getString(cursor.getColumnIndexOrThrow("order_status")),
                 doctorName = cursor.getString(cursor.getColumnIndexOrThrow("doctor_name")),
-                result = labResult
+                result = labResult,
+                encounterId = cursor.getNullableLong("encounter_id")
             )
         }
     }
@@ -507,6 +519,7 @@ class MedCareRepository(
         }
         val insertedId = db.insert("orders", null, values)
         if (insertedId <= 0L) return null
+        syncCharges(encounterId)
         insertAuditLog(
             requestingAccountId,
             "CREATE_LAB_ORDER",
@@ -529,7 +542,8 @@ class MedCareRepository(
         orderId: Long,
         value: String,
         unit: String? = null,
-        referenceRange: String? = null
+        referenceRange: String? = null,
+        imageRef: String? = null
     ): LabResultOperationResult {
         val cleanValue = value.trim()
         val cleanUnit = unit?.trim()?.ifEmpty { null }
@@ -549,6 +563,7 @@ class MedCareRepository(
                     .put("unit", cleanUnit ?: JSONObject.NULL)
                     .put("reference_range", cleanReference ?: JSONObject.NULL)
                     .put("status", status)
+                    .put("image_ref", imageRef ?: JSONObject.NULL)
                 val response = runBlocking {
                     apiClient!!.postJsonObject("/patients/$patientId/orders/$orderId/results", body)
                 }
@@ -581,6 +596,7 @@ class MedCareRepository(
             put("reference_range", cleanReference)
             put("status", status)
             put("result_time", currentIsoTimestamp())
+            put("image_ref", imageRef)
         }
         db.beginTransaction()
         try {
@@ -613,7 +629,7 @@ class MedCareRepository(
         }
         val saved = queryList(
             """
-            SELECT id, result_code, order_id, patient_id, result_value, unit, reference_range, status, result_time
+            SELECT id, result_code, order_id, patient_id, result_value, unit, reference_range, status, result_time, image_ref
             FROM results WHERE order_id = ?
             """.trimIndent(),
             arrayOf(orderId.toString())
@@ -632,6 +648,10 @@ class MedCareRepository(
             arrayOf(orderId.toString(), doctor.id.toString())
         ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: return false
         db.update("orders", ContentValues().apply { put("status", "DA_HUY") }, "id = ?", arrayOf(orderId.toString()))
+        db.update(
+            "charges", ContentValues().apply { put("status", "DA_HUY") },
+            "charge_code = ? AND status = ?", arrayOf("CH-O$orderId", BillingRules.UNPAID)
+        )
         insertAuditLog(
             requestingAccountId, "CANCEL_LAB_ORDER", "LAB_ORDER", orderId.toString(),
             "Hủy chỉ định ${order.second} của BN #${order.first}"
@@ -646,10 +666,6 @@ class MedCareRepository(
 
     /** Phiếu khám đang mở của bác sĩ với bệnh nhân; tạo phiếu nháp nếu chưa có. */
     fun openEncounterId(requestingAccountId: Long, patientId: Long, appointmentId: Long? = null): Long? {
-        if (useRemoteApi) {
-            return getEncountersForPatient(patientId).firstOrNull()?.id
-                ?: saveEncounterDraft(requestingAccountId, patientId, "", "", "", "")?.id
-        }
         val doctor = getDoctorByAccountId(requestingAccountId) ?: return null
         val today = LocalDate.now().toString()
         val existing = getEncountersForPatient(patientId).filter { it.doctorId == doctor.id }
@@ -677,7 +693,8 @@ class MedCareRepository(
         return queryList(
             """
             SELECT pr.id, pr.prescription_code, pr.encounter_id, pr.patient_id, pr.doctor_id,
-                   pr.medicine, pr.dosage, pr.instructions, d.full_name AS doctor_name
+                   pr.medicine, pr.dosage, pr.instructions, d.full_name AS doctor_name,
+                   pr.prescribed_at, pr.start_date, pr.duration_days
             FROM prescriptions pr
             JOIN doctors d ON d.id = pr.doctor_id
             WHERE pr.patient_id = ?
@@ -721,10 +738,11 @@ class MedCareRepository(
         if (!canAccessPatient(requestingAccountId, patientId)) return emptyList()
         return queryList(
             """
-            SELECT id, charge_code, encounter_id, patient_id, description, amount_minor, status
+            SELECT id, charge_code, encounter_id, patient_id, description, amount_minor, status,
+                   insurance_minor, created_at, paid_at
             FROM charges
             WHERE patient_id = ?
-            ORDER BY id DESC
+            ORDER BY COALESCE(created_at, '') DESC, id DESC
             """.trimIndent(),
             arrayOf(patientId.toString())
         ) { it.toCharge() }
@@ -799,13 +817,17 @@ class MedCareRepository(
         doctorId: Long,
         appointmentTime: String,
         reason: String?,
-        status: String = "CHO_KHAM"
+        status: String = "CHO_KHAM",
+        useInsurance: Boolean = false,
+        xraySuggested: Boolean = false
     ): Appointment? {
         if (useRemoteApi) {
             val body = JSONObject().apply {
                 put("doctor_id", doctorId)
                 put("appointment_time", appointmentTime)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
+                put("use_insurance", useInsurance)
+                put("xray_suggested", xraySuggested)
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/appointments", body) }
             val data = resp.optJSONObject("data") ?: resp
@@ -825,6 +847,8 @@ class MedCareRepository(
                 put("status", status)
                 put("reason", reason?.takeIf { it.isNotBlank() } ?: "Khám theo yêu cầu")
                 put("room_name", ClinicSchedule.roomFor(doctorId))
+                put("use_insurance", if (useInsurance) 1 else 0)
+                put("xray_suggested", if (xraySuggested) 1 else 0)
             }
         )
         if (insertedId <= 0L) return null
@@ -847,7 +871,9 @@ class MedCareRepository(
             doctorId = doctorId,
             time = appointmentTime,
             status = status,
-            reason = reason
+            reason = reason,
+            useInsurance = useInsurance,
+            xraySuggested = xraySuggested
         )
     }
 
@@ -1035,11 +1061,18 @@ class MedCareRepository(
         if (complete && cleanDiagnosis.isEmpty()) return null
         if (cleanDiagnosis.length > 2000 || cleanNotes.length > 5000 || cleanSymptoms.length > 5000) return null
         if (useRemoteApi) {
-            return addEncounterNote(
-                requestingAccountId, patientId, cleanDiagnosis, cleanNotes, cleanSymptoms,
-                vitals?.toJson()?.toString().orEmpty(), if (complete) "COMPLETED" else "DRAFT",
-                encounterType ?: EncounterType.OUTPATIENT
-            )
+            val body = JSONObject().apply {
+                encounterId?.let { put("encounter_id", it) }
+                appointmentId?.let { put("appointment_id", it) }
+                put("diagnosis", cleanDiagnosis)
+                put("notes", cleanNotes)
+                put("symptoms", cleanSymptoms)
+                put("vital_signs", vitals?.toJson()?.toString().orEmpty())
+                put("status", if (complete) "COMPLETED" else "DRAFT")
+                put("encounter_type", (encounterType ?: EncounterType.OUTPATIENT).code)
+            }
+            val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/encounters", body) }
+            return (resp.optJSONObject("data") ?: resp).toEncounter()
         }
         if (getPatientForRequest(requestingAccountId, patientId) == null) return null
         if (!hasPermission(requestingAccountId, Permission.MANAGE_PRESCRIPTIONS)) return null
@@ -1107,11 +1140,16 @@ class MedCareRepository(
                 if (visit != null) {
                     db.update(
                         "appointments",
-                        ContentValues().apply { put("status", AppointmentStatus.COMPLETED) },
+                        ContentValues().apply {
+                            put("status", AppointmentStatus.COMPLETED)
+                            putNull("absent_until")
+                        },
                         "id = ? AND status IN ('DA_CHECK_IN', 'DANG_KHAM')",
                         arrayOf(visit.toString())
                     )
                 }
+                syncCharges(savedId)
+                if (!wasCompleted) finalizePrescriptions(savedId, patientId, requestingAccountId, nowIso)
                 notifyPatient(
                     patientId, requestingAccountId,
                     if (wasCompleted) "Phiếu khám được cập nhật" else "Đã có kết luận khám",
@@ -1124,6 +1162,115 @@ class MedCareRepository(
             db.endTransaction()
         }
         return getEncountersForPatient(patientId, requestingAccountId).firstOrNull { it.id == savedId }
+    }
+
+    /** Chốt đơn lúc hoàn tất khám: thuốc nào chưa có ngày thì lấy ngày giờ hoàn tất, rồi báo bệnh nhân cả đơn. */
+    private fun finalizePrescriptions(encounterId: Long, patientId: Long, accountId: Long, nowIso: String) {
+        val db = database.writableDatabase
+        val id = arrayOf(encounterId.toString())
+        db.execSQL(
+            """
+            UPDATE prescriptions SET prescribed_at = COALESCE(prescribed_at, ?), start_date = COALESCE(start_date, ?)
+            WHERE encounter_id = ?
+            """.trimIndent(),
+            arrayOf<Any>(nowIso, nowIso.take(10), encounterId)
+        )
+        val names = queryList("SELECT medicine FROM prescriptions WHERE encounter_id = ? ORDER BY id", id) { it.getString(0) }
+        if (names.isEmpty()) return
+        notifyPatient(
+            patientId, accountId, "Đơn thuốc ${ClinicSchedule.formatDateTime(nowIso.take(16))}",
+            "Gồm ${names.size} thuốc: ${names.joinToString(", ")}. Xem liều và số ngày uống ở mục Đơn thuốc.",
+            NotificationType.PRESCRIPTION
+        )
+    }
+
+    /**
+     * Tạo viện phí cho phiếu khám đã hoàn tất: tiền khám (nếu có lịch hẹn) và từng chỉ định chưa hủy.
+     * Mã khoản cố định theo phiếu và chỉ định nên gọi lại nhiều lần không bị nhân đôi.
+     */
+    private fun syncCharges(encounterId: Long) {
+        val db = database.writableDatabase
+        val visit = db.rawQuery(
+            """
+            SELECT e.patient_id, e.encounter_time, e.appointment_id, COALESCE(a.use_insurance, 0)
+            FROM encounters e LEFT JOIN appointments a ON a.id = e.appointment_id
+            WHERE e.id = ? AND e.status = 'COMPLETED'
+            """.trimIndent(),
+            arrayOf(encounterId.toString())
+        ).use { if (it.moveToFirst()) listOf(it.getString(0), it.getString(1), it.getString(2), it.getString(3)) else null }
+            ?: return
+        val patientId = requireNotNull(visit[0]).toLong()
+        val card = queryList(
+            "SELECT card_number, valid_from, valid_until, registered_facility FROM health_insurance WHERE patient_id = ?",
+            arrayOf(patientId.toString())
+        ) { HealthInsurance(it.getString(0), it.getString(1), it.getString(2), it.getString(3)) }.firstOrNull()
+        val day = ClinicSchedule.parse(visit[1]?.take(16))?.date ?: LocalDate.now()
+        val coverage = BillingRules.coverage(visit[3] == "1", card, day)
+        fun addCharge(code: String, description: String, amount: Int) {
+            val split = BillingRules.split(amount, coverage)
+            db.insertWithOnConflict(
+                "charges", null,
+                ContentValues().apply {
+                    put("charge_code", code)
+                    put("encounter_id", encounterId)
+                    put("patient_id", patientId)
+                    put("description", description)
+                    put("amount_minor", split.total)
+                    put("insurance_minor", split.insurance)
+                    put("status", BillingRules.UNPAID)
+                    put("created_at", currentIsoTimestamp())
+                },
+                android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE
+            )
+        }
+        if (visit[2] != null) addCharge("CH-E$encounterId", "Tiền khám", ClinicSchedule.EXAM_FEE_VND)
+        queryList(
+            "SELECT id, order_type, description FROM orders WHERE encounter_id = ? AND status != 'DA_HUY'",
+            arrayOf(encounterId.toString())
+        ) { Triple(it.getLong(0), it.getString(1), it.getString(2)) }
+            .forEach { (id, type, name) -> addCharge("CH-O$id", name, BillingRules.orderPrice(type, name)) }
+    }
+
+    fun getChargesForAdmin(requestingAccountId: Long): List<Charge> {
+        if (useRemoteApi) {
+            return runBlocking { apiClient!!.fetchJsonArray("/admin/charges") }.mapObjects { it.toCharge() }
+        }
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_CHARGES)) return emptyList()
+        return queryList(
+            """
+            SELECT c.id, c.charge_code, c.encounter_id, c.patient_id, c.description, c.amount_minor, c.status,
+                   c.insurance_minor, c.created_at, c.paid_at, p.full_name AS patient_name
+            FROM charges c JOIN patients p ON p.id = c.patient_id
+            ORDER BY COALESCE(c.created_at, '') DESC, c.id DESC
+            """.trimIndent(),
+            emptyArray()
+        ) { it.toCharge() }
+    }
+
+    /** Quầy thu ngân xác nhận đã thu; mỗi khoản chỉ ghi nhận một lần. */
+    fun markChargePaid(requestingAccountId: Long, chargeId: Long): Boolean {
+        if (useRemoteApi) {
+            runBlocking { apiClient!!.putJsonObject("/admin/charges/$chargeId/pay", JSONObject()) }
+            return true
+        }
+        if (!hasPermission(requestingAccountId, Permission.MANAGE_CHARGES)) return false
+        val charge = getChargesForAdmin(requestingAccountId).firstOrNull { it.id == chargeId } ?: return false
+        val updated = database.writableDatabase.update(
+            "charges",
+            ContentValues().apply {
+                put("status", BillingRules.PAID)
+                put("paid_at", currentIsoTimestamp())
+            },
+            "id = ? AND status = ?", arrayOf(chargeId.toString(), BillingRules.UNPAID)
+        )
+        if (updated != 1) return false
+        insertAuditLog(requestingAccountId, "CONFIRM_PAYMENT", "CHARGE", charge.code, "Xác nhận thu ${ClinicLabels.money(charge.patientMinor)}")
+        notifyPatient(
+            charge.patientId, requestingAccountId, "Đã thanh toán: ${charge.description}",
+            "Bạn trả ${ClinicLabels.money(charge.patientMinor)}, BHYT trả ${ClinicLabels.money(charge.insuranceMinor)}.",
+            NotificationType.CHARGE
+        )
+        return true
     }
 
     fun saveEncounterDraft(
@@ -1255,8 +1402,12 @@ class MedCareRepository(
         dosage: String,
         instructions: String,
         appointmentId: Long? = null,
-        acceptedWarning: String? = null
+        acceptedWarning: String? = null,
+        startDate: LocalDate = LocalDate.now(),
+        durationDays: Int? = PrescriptionSchedule.parseDays(dosage, instructions)
     ): Prescription? {
+        if (durationDays != null && durationDays !in 1..365) return null
+        val prescribedAt = currentIsoTimestamp()
         val cleanMedicine = medicine.trim()
         val cleanDosage = dosage.trim()
         val cleanInstructions = instructions.trim()
@@ -1266,6 +1417,9 @@ class MedCareRepository(
                 put("medicine", cleanMedicine)
                 put("dosage", cleanDosage)
                 put("instructions", cleanInstructions)
+                put("start_date", startDate.toString())
+                put("duration_days", durationDays ?: JSONObject.NULL)
+                appointmentId?.let { put("appointment_id", it) }
             }
             val resp = runBlocking { apiClient!!.postJsonObject("/patients/$patientId/prescriptions", body) }
             val data = resp.optJSONObject("data") ?: resp
@@ -1288,6 +1442,9 @@ class MedCareRepository(
                 put("medicine", medicine.trim())
                 put("dosage", dosage.trim())
                 put("instructions", instructions.trim())
+                put("prescribed_at", prescribedAt)
+                put("start_date", startDate.toString())
+                put("duration_days", durationDays)
             }
         )
         if (insertedId <= 0L) return null
@@ -1314,7 +1471,10 @@ class MedCareRepository(
             medicine = medicine.trim(),
             dosage = dosage.trim(),
             instructions = instructions.trim(),
-            doctorName = doctor.fullName
+            doctorName = doctor.fullName,
+            prescribedAt = prescribedAt,
+            startDate = startDate.toString(),
+            durationDays = durationDays
         )
     }
 
@@ -1324,8 +1484,11 @@ class MedCareRepository(
         patientId: Long,
         medicine: String,
         dosage: String,
-        instructions: String
+        instructions: String,
+        startDate: LocalDate? = null,
+        durationDays: Int? = PrescriptionSchedule.parseDays(dosage, instructions)
     ): Prescription? {
+        if (durationDays != null && durationDays !in 1..365) return null
         val cleanMedicine = medicine.trim()
         val cleanDosage = dosage.trim()
         val cleanInstructions = instructions.trim()
@@ -1336,6 +1499,8 @@ class MedCareRepository(
                 put("medicine", cleanMedicine)
                 put("dosage", cleanDosage)
                 put("instructions", cleanInstructions)
+                startDate?.let { put("start_date", it.toString()) }
+                put("duration_days", durationDays ?: JSONObject.NULL)
             }
             val resp = runBlocking { apiClient!!.putJsonObject("/prescriptions/$prescriptionId", body) }
             val data = resp.optJSONObject("data") ?: resp
@@ -1370,6 +1535,8 @@ class MedCareRepository(
             put("medicine", cleanMedicine)
             put("dosage", cleanDosage)
             put("instructions", cleanInstructions)
+            startDate?.let { put("start_date", it.toString()) }
+            put("duration_days", durationDays)
         }
         val updated = db.update("prescriptions", values, "id = ? AND patient_id = ? AND doctor_id = ?", arrayOf(prescriptionId.toString(), patientId.toString(), doctor.id.toString()))
         if (updated != 1) return null
@@ -1386,17 +1553,7 @@ class MedCareRepository(
                 .ifEmpty { "Xem lại đơn thuốc trước khi dùng." },
             NotificationType.PRESCRIPTION
         )
-        return Prescription(
-            id = prescriptionId,
-            code = existing[3],
-            encounterId = existing[0].toLong(),
-            patientId = patientId,
-            doctorId = doctor.id,
-            medicine = cleanMedicine,
-            dosage = cleanDosage,
-            instructions = cleanInstructions,
-            doctorName = doctor.fullName
-        )
+        return getPrescriptionsForPatient(patientId, requestingAccountId).firstOrNull { it.id == prescriptionId }
     }
 
     fun deletePrescription(
@@ -1991,7 +2148,12 @@ class MedCareRepository(
         reason = optNullableString("reason"),
         queueNumber = if (isNull("queue_number") || !has("queue_number")) null else optInt("queue_number"),
         roomName = optNullableString("room_name"),
-        checkedInAt = optNullableString("checked_in_at")
+        checkedInAt = optNullableString("checked_in_at"),
+        useInsurance = optBoolean("use_insurance", false),
+        xraySuggested = optBoolean("xray_suggested", false),
+        absentUntil = optLong("absent_until", 0L).takeIf { it > 0L },
+        queueOrder = optDouble("queue_order").takeUnless { it.isNaN() },
+        skipCount = optInt("skip_count", 0)
     )
 
     private fun JSONObject.toAppointmentDetails() = AppointmentDetails(
@@ -2033,7 +2195,10 @@ class MedCareRepository(
         medicine = optString("medicine", ""),
         dosage = optNullableString("dosage"),
         instructions = optNullableString("instructions"),
-        doctorName = optNullableString("doctor_name")
+        doctorName = optNullableString("doctor_name"),
+        prescribedAt = optNullableString("prescribed_at"),
+        startDate = optNullableString("start_date"),
+        durationDays = optInt("duration_days", 0).takeIf { it > 0 }
     )
 
     private fun JSONObject.toLabResult() = LabResult(
@@ -2045,7 +2210,8 @@ class MedCareRepository(
         unit = optNullableString("unit"),
         referenceRange = optNullableString("reference_range"),
         status = optString("status", ""),
-        time = optNullableString("result_time") ?: optNullableString("time")
+        time = optNullableString("result_time") ?: optNullableString("time"),
+        imageRef = optNullableString("image_ref")
     )
 
     private fun JSONObject.toLabOrderWithResult() = LabOrderWithResult(
@@ -2055,7 +2221,8 @@ class MedCareRepository(
         description = optString("description", ""),
         orderStatus = optString("order_status", optString("status", "")),
         doctorName = optString("doctor_name", ""),
-        result = optJSONObject("result")?.toLabResult()
+        result = optJSONObject("result")?.toLabResult(),
+        encounterId = optLong("encounter_id", 0L).takeIf { it > 0L }
     )
 
     private fun JSONObject.toCharge() = Charge(
@@ -2065,7 +2232,11 @@ class MedCareRepository(
         patientId = optLong("patient_id", 0L),
         description = optString("description", ""),
         amountMinor = optInt("amount_minor", 0),
-        status = optString("status", "CHUA_THANH_TOAN")
+        status = optString("status", "CHUA_THANH_TOAN"),
+        insuranceMinor = optInt("insurance_minor", 0),
+        createdAt = optNullableString("created_at"),
+        paidAt = optNullableString("paid_at"),
+        patientName = optNullableString("patient_name")
     )
 
     private fun JSONObject.toAccountSummary() = AccountSummary(
@@ -2191,7 +2362,10 @@ class MedCareRepository(
         medicine = getString(getColumnIndexOrThrow("medicine")),
         dosage = getNullableString("dosage"),
         instructions = getNullableString("instructions"),
-        doctorName = getNullableString("doctor_name")
+        doctorName = getNullableString("doctor_name"),
+        prescribedAt = getNullableString("prescribed_at"),
+        startDate = getNullableString("start_date"),
+        durationDays = getNullableLong("duration_days")?.toInt()
     )
 
     private fun Cursor.toLabResult() = LabResult(
@@ -2203,7 +2377,8 @@ class MedCareRepository(
         unit = getNullableString("unit"),
         referenceRange = getNullableString("reference_range"),
         status = getString(getColumnIndexOrThrow("status")),
-        time = getNullableString("result_time")
+        time = getNullableString("result_time"),
+        imageRef = getNullableString("image_ref")
     )
 
     private fun Cursor.toCharge() = Charge(
@@ -2213,7 +2388,11 @@ class MedCareRepository(
         patientId = getLong(getColumnIndexOrThrow("patient_id")),
         description = getString(getColumnIndexOrThrow("description")),
         amountMinor = getInt(getColumnIndexOrThrow("amount_minor")),
-        status = getString(getColumnIndexOrThrow("status"))
+        status = getString(getColumnIndexOrThrow("status")),
+        insuranceMinor = getInt(getColumnIndexOrThrow("insurance_minor")),
+        createdAt = getNullableString("created_at"),
+        paidAt = getNullableString("paid_at"),
+        patientName = getColumnIndex("patient_name").takeIf { it >= 0 }?.let(::getString)
     )
 
     private fun Cursor.toAccountSummary() = AccountSummary(
@@ -2812,6 +2991,7 @@ class MedCareRepository(
 
             val chgCv = ContentValues().apply { put("patient_id", primaryPatientId) }
             db.update("charges", chgCv, "patient_id = ?", arrayOf(dupIdStr))
+            db.update("doctor_reviews", chgCv, "patient_id = ?", arrayOf(dupIdStr))
 
             // Dòng "chưa rõ/không có dị ứng" của hồ sơ trùng không được che dị ứng đã xác nhận.
             val placeholder = "patient_id = ? AND status != ? AND IFNULL(source, '') != ?"
@@ -3673,6 +3853,12 @@ class MedCareRepository(
         return changeAppointmentStatus(requestingAccountId, appointmentId, newStatus)
     }
 
+    /** Ca khám chỉ được đóng khi đã có phiếu khám kèm chẩn đoán. */
+    internal fun hasConclusion(appointmentId: Long): Boolean = database.readableDatabase.rawQuery(
+        "SELECT 1 FROM encounters WHERE appointment_id = ? AND status = 'COMPLETED' AND TRIM(COALESCE(diagnosis, '')) != ''",
+        arrayOf(appointmentId.toString())
+    ).use { it.moveToFirst() }
+
     /** Một cửa đổi trạng thái lịch hẹn cho cả hai phía, để hàng đợi và thông báo luôn khớp. */
     internal fun changeAppointmentStatus(
         requestingAccountId: Long,
@@ -3704,14 +3890,16 @@ class MedCareRepository(
                 AppointmentStatus.canPatientCancel(currentStatus, row[3], LocalDate.now())
         } else {
             hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS) &&
-                getDoctorByAccountId(requestingAccountId).let { it == null || it.id == doctorId } &&
-                AppointmentStatus.canAdvance(currentStatus, newStatus)
+                getDoctorByAccountId(requestingAccountId)?.id == doctorId &&
+                AppointmentStatus.canAdvance(currentStatus, newStatus) &&
+                (newStatus != AppointmentStatus.COMPLETED || hasConclusion(appointmentId))
         }
         if (!allowed) return false
         val updated = db.update(
             "appointments",
             ContentValues().apply {
                 put("status", newStatus)
+                putNull("absent_until")
                 if (newStatus == AppointmentStatus.CANCELLED) {
                     putNull("queue_number")
                     putNull("checkin_qr_token")
@@ -3742,7 +3930,10 @@ class MedCareRepository(
                     "Đã hoàn thành lượt khám" to "Lượt khám $time với ${row[6]} đã kết thúc."
                 else -> null
             }?.let { (title, message) ->
-                notifyPatient(patientId, requestingAccountId, title, message, NotificationType.APPOINTMENT)
+                notifyPatient(
+                    patientId, requestingAccountId, title, message,
+                    if (newStatus == AppointmentStatus.CANCELLED) NotificationType.APPOINTMENT else NotificationType.QUEUE
+                )
             }
         }
         return true
@@ -3945,6 +4136,13 @@ class MedCareRepository(
         type: String = NotificationType.APPOINTMENT
     ) {
         if (!useRemoteApi) notifyPatient(patientId, senderAccountId, title, message, type)
+    }
+
+    internal fun notifyPatientFromSystem(patientId: Long, title: String, message: String) {
+        val account = database.readableDatabase.rawQuery(
+            "SELECT account_id FROM patients WHERE id = ?", arrayOf(patientId.toString())
+        ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null } ?: return
+        sendNotification(account, null, title, message, NotificationType.QUEUE)
     }
 
     internal fun audit(accountId: Long, action: String, entityType: String, entityId: String?, details: String) {

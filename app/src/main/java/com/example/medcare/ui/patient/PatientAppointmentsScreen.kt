@@ -58,6 +58,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberCoroutineScope
 import com.example.medcare.data.AppointmentStatus
 import com.example.medcare.data.BookingActionResult
+import com.example.medcare.data.DoctorReview
+import com.example.medcare.data.ReviewRepository
+import com.example.medcare.ui.components.ReviewCard
 import com.example.medcare.ui.components.ActionNotice
 import com.example.medcare.ui.components.AutoRefreshEffect
 import com.example.medcare.ui.components.MedCareFilterChip
@@ -99,7 +102,23 @@ fun PatientAppointmentsScreen(
         repository?.let { BookingCheckInRepository(context, appointmentRepository = it) }
     }
 
+    val reviewRepository = remember(context, repository) { repository?.let { ReviewRepository(context, it) } }
+    var reviewable by remember(accountId) { mutableStateOf<Set<Long>>(emptySet()) }
+    var myReviews by remember(accountId) { mutableStateOf<Map<Long, DoctorReview>>(emptyMap()) }
+    var reviewingBooking by remember(accountId) { mutableStateOf<PatientBookingItem?>(null) }
+
     AutoRefreshEffect(key = accountId, enabled = repository != null && accountId > 0L) { reloadKey++ }
+
+    LaunchedEffect(accountId, reloadKey) {
+        val reviews = reviewRepository ?: return@LaunchedEffect
+        // Không tải được phần đánh giá thì chỉ ẩn nút, lịch khám vẫn dùng bình thường.
+        withContext(Dispatchers.IO) {
+            runCatching { reviews.reviewableAppointmentIds(accountId) to reviews.getMine(accountId).associateBy { it.appointmentId } }
+        }.onSuccess { (ids, mine) ->
+            reviewable = ids
+            myReviews = mine
+        }
+    }
 
     fun runAction(action: BookingCheckInRepository.() -> BookingActionResult<*>) {
         val bookings = bookingRepository ?: return
@@ -384,6 +403,22 @@ fun PatientAppointmentsScreen(
         }
     }
 
+    reviewingBooking?.let { booking ->
+        reviewRepository?.let { reviews ->
+            ReviewDialog(
+                booking = booking,
+                accountId = accountId,
+                reviews = reviews,
+                onDismiss = { reviewingBooking = null },
+                onSubmitted = {
+                    notice = ActionNotice(it)
+                    reviewingBooking = null
+                    reloadKey++
+                }
+            )
+        }
+    }
+
     selectedBooking?.let { booking ->
         AlertDialog(
             onDismissRequest = {
@@ -415,6 +450,9 @@ fun PatientAppointmentsScreen(
                     if (booking.aheadCount > 0) {
                         DetailLine("Người đang chờ trước", booking.aheadCount.toString())
                     }
+                    myReviews[booking.appointmentId]?.let { review ->
+                        ReviewCard(review, title = "Đánh giá của bạn", vault = reviewRepository?.media, showStatus = true)
+                    }
                 }
             },
             confirmButton = {
@@ -434,6 +472,12 @@ fun PatientAppointmentsScreen(
                             }
                         }
                     ) { Text(if (isWorking) "Đang check-in..." else "Tôi đã tới, check-in") }
+                    booking.appointmentId in reviewable -> TextButton(
+                        onClick = {
+                            reviewingBooking = booking
+                            selectedBooking = null
+                        }
+                    ) { Text("Đánh giá bác sĩ") }
                 }
             },
             dismissButton = {

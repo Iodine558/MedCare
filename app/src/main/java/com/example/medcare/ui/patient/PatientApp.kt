@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -17,6 +18,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.medcare.data.AuthenticatedAccount
+import com.example.medcare.data.BookingCheckInRepository
+import com.example.medcare.data.FacilityDirectory
+import com.example.medcare.data.HospitalPlace
+import com.example.medcare.data.NotificationHelper
+import java.time.LocalDate
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.data.PatientNotificationInbox
 import com.example.medcare.data.PatientUpdate
@@ -44,11 +50,18 @@ fun PatientApp(
     onRetryConnection: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
-    var selectedDestination by remember(account.accountId) {
+    var selectedDestination by rememberSaveable(account.accountId) {
         mutableStateOf(PatientDestination.HOME)
     }
     var showHelpScreen by remember(account.accountId) {
         mutableStateOf(false)
+    }
+    var showHospitalMap by remember(account.accountId) { mutableStateOf(false) }
+    var mapPlace by remember(account.accountId) { mutableStateOf<HospitalPlace?>(null) }
+    var nearbySpecialty by remember(account.accountId) { mutableStateOf<String?>(null) }
+    val openMap: (HospitalPlace?) -> Unit = {
+        mapPlace = it
+        showHospitalMap = true
     }
     var openAiChatSignal by remember(account.accountId) {
         mutableStateOf(0)
@@ -88,6 +101,13 @@ fun PatientApp(
             val loaded = withContext(Dispatchers.IO) {
                 val patient = repository.getPatientByAccountId(account.accountId)
                     ?: return@withContext null
+                BookingCheckInRepository(context, appointmentRepository = repository)
+                    .getPatientBookings(patient.id, account.accountId).filter { it.date == LocalDate.now() }
+                    .forEach { booking ->
+                        val until = booking.absentUntil
+                        if (until != null) NotificationHelper.sendAbsenceCountdown(context, booking.appointmentId, booking.roomName, until)
+                        else NotificationHelper.cancelAbsenceCountdown(context, booking.appointmentId)
+                    }
                 patientMessageUpdates(repository.getNotificationsForAccount(account.accountId)) + patientUpdates(
                     repository.getAppointmentDetailsForPatient(patient.id, account.accountId),
                     repository.getLabOrdersWithResultsForPatient(patient.id, account.accountId)
@@ -130,14 +150,38 @@ fun PatientApp(
         notificationReload++
     }
 
-    BackHandler(enabled = showNotifications || showHelpScreen || selectedDestination != PatientDestination.HOME) {
-        if (showNotifications) {
+    BackHandler(
+        enabled = showHospitalMap || nearbySpecialty != null || showNotifications || showHelpScreen ||
+            selectedDestination != PatientDestination.HOME
+    ) {
+        if (showHospitalMap) {
+            showHospitalMap = false
+        } else if (nearbySpecialty != null) {
+            nearbySpecialty = null
+        } else if (showNotifications) {
             showNotifications = false
         } else if (showHelpScreen) {
             showHelpScreen = false
         } else {
             selectedDestination = PatientDestination.HOME
         }
+    }
+
+    if (showHospitalMap) {
+        HospitalMapScreen(initialPlace = mapPlace, onBack = { showHospitalMap = false })
+        return
+    }
+
+    nearbySpecialty?.let { specialty ->
+        NearbyFacilitiesScreen(
+            initialSpecialty = specialty,
+            onBack = { nearbySpecialty = null },
+            onBookAtMedCare = {
+                nearbySpecialty = null
+                selectedDestination = PatientDestination.BOOKING
+            }
+        )
+        return
     }
 
     if (showHelpScreen) {
@@ -192,6 +236,8 @@ fun PatientApp(
                 externalOpenSignal = openAiChatSignal,
                 isBubbleVisible = isAiBubbleVisible,
                 onDismissBubble = { isAiBubbleVisible = false },
+                onFindFacility = { nearbySpecialty = it },
+                onBook = { selectedDestination = PatientDestination.BOOKING },
                 modifier = Modifier
                     .fillMaxSize()
             )
@@ -208,6 +254,8 @@ fun PatientApp(
                 onNavigateToLabResults = { selectedDestination = PatientDestination.LAB_RESULTS },
                 onNotificationClick = openNotifications,
                 hasUnreadNotifications = hasUnreadNotifications,
+                onOpenHospitalMap = openMap,
+                onOpenNearby = { nearbySpecialty = FacilityDirectory.GENERAL },
                 onOpenTelehealthChat = {
                     isAiBubbleVisible = true
                     openAiChatSignal++

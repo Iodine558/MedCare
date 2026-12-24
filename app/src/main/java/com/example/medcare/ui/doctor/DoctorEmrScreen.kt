@@ -39,6 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import java.time.LocalDate
+import com.example.medcare.data.Appointment
+import com.example.medcare.data.AppointmentStatus
+import com.example.medcare.data.MediaVault
+import com.example.medcare.ui.components.ImagingPreview
+import com.example.medcare.ui.patient.MedicationCourse
+import com.example.medcare.ui.patient.PrescriptionHeader
+import com.example.medcare.ui.patient.byVisit
 import com.example.medcare.data.AllergyStatus
 import com.example.medcare.data.ApiException
 import com.example.medcare.data.ClinicLabels
@@ -63,7 +72,8 @@ private data class DoctorEmrData(
     val allergies: List<PatientAllergy>,
     val encounters: List<Encounter>,
     val labOrders: List<LabOrderWithResult>,
-    val prescriptions: List<Prescription>
+    val prescriptions: List<Prescription>,
+    val followUp: Appointment?
 )
 
 @Composable
@@ -82,9 +92,9 @@ fun DoctorEmrScreen(
     var reloadKey by remember(accountId, selectedPatientId) { mutableIntStateOf(0) }
     var showProfileEdit by remember(accountId, selectedPatientId) { mutableStateOf(false) }
     var showEncounterEdit by remember(accountId, selectedPatientId) { mutableStateOf(false) }
-    var diagnosisInput by remember(accountId, selectedPatientId) { mutableStateOf("") }
-    var symptomsInput by remember(accountId, selectedPatientId) { mutableStateOf("") }
-    var notesInput by remember(accountId, selectedPatientId) { mutableStateOf("") }
+    var isSaving by remember(accountId, selectedPatientId) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val vault = remember(repository) { MediaVault(context) { repository?.remoteClient } }
     var encounterError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
     var profileError by remember(accountId, selectedPatientId) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -118,7 +128,10 @@ fun DoctorEmrScreen(
                         allergies = repository.getPatientAllergies(patient.id, accountId),
                         encounters = repository.getEncountersForPatient(patient.id, accountId),
                         labOrders = repository.getLabOrdersWithResultsForPatient(patient.id, accountId),
-                        prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
+                        prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId),
+                        followUp = repository.getAppointmentDetailsForPatient(patient.id, accountId).map { it.appointment }
+                            .filter { it.status in AppointmentStatus.active && it.time.take(10) > LocalDate.now().toString() }
+                            .minByOrNull { it.time }
                     )
                 )
             }.getOrElse {
@@ -242,7 +255,7 @@ fun DoctorEmrScreen(
                             EmrEncounter(encounter)
                         }
                     }
-                    TextButton(onClick = { showEncounterEdit = true }) {
+                    TextButton(onClick = { encounterError = null; showEncounterEdit = true }) {
                         Text("+ Thêm ghi chú/đợt khám")
                     }
                 }
@@ -266,6 +279,8 @@ fun DoctorEmrScreen(
                                     "${result.value ?: "-"} ${result.unit ?: ""}" +
                                         (result.referenceRange?.let { " (tham chiếu $it)" } ?: "")
                                 )
+                                result.time?.let { EmrInfo("Trả kết quả lúc ${ClinicSchedule.formatDateTime(it)}") }
+                                result.imageRef?.let { ImagingPreview(it, order.description, vault) }
                             }
                         }
                     }
@@ -289,11 +304,9 @@ fun DoctorEmrScreen(
                     if (data.prescriptions.isEmpty()) {
                         EmrInfo("Chưa có đơn thuốc.")
                     } else {
-                        data.prescriptions.forEach { prescription ->
-                            EmrField(
-                                prescription.medicine,
-                                "${prescription.dosage ?: "-"}, ${prescription.instructions ?: "theo chỉ định"}"
-                            )
+                        data.prescriptions.byVisit().forEach { visit ->
+                            PrescriptionHeader(visit)
+                            visit.forEach { MedicationCourse(it) }
                         }
                     }
                 }
@@ -304,7 +317,7 @@ fun DoctorEmrScreen(
                         .firstOrNull { !it.notes.isNullOrBlank() }
                         ?.notes
                     EmrInfo(advice ?: "Chưa ghi lời dặn.")
-                    EmrField("Ngày hẹn tái khám", "Theo chỉ định trên đơn/lịch hẹn")
+                    EmrField("Lịch hẹn tới", data.followUp?.let { ClinicSchedule.formatDateTime(it.time) } ?: "Chưa hẹn")
                 }
             }
         }
@@ -313,116 +326,65 @@ fun DoctorEmrScreen(
     if (showProfileEdit) {
         val patient = (uiState as? UiState.Success)?.data?.patient
         if (patient != null) {
-            EmrProfileEditDialog(
-                patient = patient,
-                errorMessage = profileError,
-                onDismiss = { showProfileEdit = false },
-                onConfirm = { fullName, cccd, dob, gender, phone, address ->
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            try {
-                                repository?.updatePatient(
-                                    requestingAccountId = accountId,
-                                    patientId = patient.id,
-                                    fullName = fullName,
-                                    identityCard = cccd,
-                                    dateOfBirth = dob,
-                                    gender = gender,
-                                    phone = phone,
-                                    address = address
-                                ) ?: PatientOperationResult.Error("Kho dữ liệu chưa sẵn sàng")
-                            } catch (error: ApiException) {
-                                PatientOperationResult.Error(error.message ?: "Máy chủ chưa xử lý được yêu cầu.")
-                            }
-                        }
-                        when (result) {
-                            is PatientOperationResult.Success -> {
-                                showProfileEdit = false
-                                reloadKey++
-                            }
-                            is PatientOperationResult.Error -> profileError = result.message
+            PatientFormDialog(patient, isSaving, profileError, onDismiss = { showProfileEdit = false }) { form ->
+                isSaving = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        try {
+                            repository?.updatePatient(
+                                accountId, patient.id, form.name, form.identityCard, form.isoBirthDate, form.gender, form.phone, form.address
+                            ) ?: PatientOperationResult.Error("Kho dữ liệu chưa sẵn sàng")
+                        } catch (error: ApiException) {
+                            PatientOperationResult.Error(error.message ?: "Máy chủ chưa xử lý được yêu cầu.")
                         }
                     }
+                    isSaving = false
+                    when (result) {
+                        is PatientOperationResult.Success -> {
+                            showProfileEdit = false
+                            reloadKey++
+                        }
+                        is PatientOperationResult.Error -> profileError = result.message
+                    }
                 }
-            )
+            }
         }
     }
 
-    if (showEncounterEdit) {
-        val patientId = selectedPatientId
-        AlertDialog(
-            onDismissRequest = { showEncounterEdit = false },
-            title = { Text("Thêm ghi chú đợt khám") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = symptomsInput,
-                        onValueChange = { symptomsInput = it },
-                        label = { Text("Triệu chứng") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = diagnosisInput,
-                        onValueChange = { diagnosisInput = it },
-                        label = { Text("Chẩn đoán") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = notesInput,
-                        onValueChange = { notesInput = it },
-                        label = { Text("Ghi chú và lời dặn") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    encounterError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error)
+    if (showEncounterEdit && selectedPatientId != null) {
+        EncounterDialog(
+            patientName = (uiState as? UiState.Success)?.data?.patient?.fullName.orEmpty(),
+            existing = null,
+            visitReason = null,
+            isBusy = isSaving,
+            error = encounterError,
+            onSave = { symptoms, diagnosis, notes, type, complete ->
+                isSaving = true
+                encounterError = null
+                scope.launch {
+                    val failure = withContext(Dispatchers.IO) {
+                        try {
+                            // saveEncounter gửi luôn thông báo cho bệnh nhân.
+                            val saved = repository?.saveEncounter(
+                                accountId, selectedPatientId, null, null, symptoms, diagnosis, notes, null, complete, type
+                            )
+                            if (saved == null) "Không thể lưu đợt khám." else null
+                        } catch (error: ApiException) {
+                            error.message ?: "Không thể lưu đợt khám."
+                        }
+                    }
+                    isSaving = false
+                    encounterError = failure
+                    if (failure == null) {
+                        showEncounterEdit = false
+                        reloadKey++
                     }
                 }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = patientId != null && diagnosisInput.isNotBlank(),
-                    onClick = {
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) {
-                                // saveEncounter gửi luôn thông báo cho bệnh nhân.
-                                try {
-                                    repository?.saveEncounter(
-                                        requestingAccountId = accountId,
-                                        patientId = patientId!!,
-                                        encounterId = null,
-                                        appointmentId = null,
-                                        symptoms = symptomsInput,
-                                        diagnosis = diagnosisInput,
-                                        notes = notesInput,
-                                        vitals = null,
-                                        complete = true,
-                                        encounterType = EncounterType.OUTPATIENT
-                                    )
-                                } catch (_: ApiException) {
-                                    null
-                                }
-                            }
-                            if (saved != null) {
-                                showEncounterEdit = false
-                                diagnosisInput = ""
-                                symptomsInput = ""
-                                notesInput = ""
-                                encounterError = null
-                                reloadKey++
-                            } else {
-                                encounterError = "Không thể lưu đợt khám."
-                            }
-                        }
-                    }
-                ) { Text("Lưu") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEncounterEdit = false }) { Text("Hủy") }
-            }
+            onDismiss = { showEncounterEdit = false }
         )
     }
 }
-
 @Composable
 private fun EmrSection(title: String, content: @Composable () -> Unit) {
     MedCareCard {
@@ -484,49 +446,3 @@ private fun EmrInfo(text: String) {
     )
 }
 
-@Composable
-private fun EmrProfileEditDialog(
-    patient: Patient,
-    errorMessage: String?,
-    onDismiss: () -> Unit,
-    onConfirm: (
-        fullName: String,
-        cccd: String,
-        dob: String,
-        gender: String,
-        phone: String,
-        address: String
-    ) -> Unit
-) {
-    var fullName by remember(patient.id) { mutableStateOf(patient.fullName) }
-    var cccd by remember(patient.id) { mutableStateOf(patient.identityCard.orEmpty()) }
-    var dob by remember(patient.id) { mutableStateOf(patient.dateOfBirth.orEmpty()) }
-    var gender by remember(patient.id) { mutableStateOf(patient.gender.orEmpty()) }
-    var phone by remember(patient.id) { mutableStateOf(patient.phone.orEmpty()) }
-    var address by remember(patient.id) { mutableStateOf(patient.address.orEmpty()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Cập nhật hồ sơ bệnh nhân") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Họ tên") })
-                OutlinedTextField(value = cccd, onValueChange = { cccd = it }, label = { Text("CCCD/CMND") })
-                OutlinedTextField(value = dob, onValueChange = { dob = it }, label = { Text("Ngày sinh") })
-                OutlinedTextField(value = gender, onValueChange = { gender = it }, label = { Text("Giới tính") })
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Điện thoại") })
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Địa chỉ") })
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = fullName.isNotBlank(),
-                onClick = { onConfirm(fullName, cccd, dob, gender, phone, address) }
-            ) { Text("Lưu hồ sơ") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Hủy") }
-        }
-    )
-}

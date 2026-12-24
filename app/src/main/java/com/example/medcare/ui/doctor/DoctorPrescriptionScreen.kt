@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.medcare.data.*
+import java.time.LocalDate
 import com.example.medcare.ui.components.*
 import com.example.medcare.ui.state.UiState
 import com.example.medcare.ui.theme.MedCareTheme
@@ -221,6 +222,15 @@ fun DoctorPrescriptionScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                listOfNotNull(
+                                    rx.prescribedAt?.let { "Kê lúc ${ClinicSchedule.formatDateTime(it)}" },
+                                    rx.start?.let { "uống từ ${ClinicSchedule.formatDate(it.toString())}" },
+                                    rx.durationDays?.let { "$it ngày" }
+                                ).joinToString(", "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             if (!isMine) {
                                 Text(
                                     "Do ${rx.doctorName ?: "bác sĩ khác"} kê, chỉ xem",
@@ -297,17 +307,20 @@ fun DoctorPrescriptionScreen(
                         isBusy = isBusy,
                         error = dialogError,
                         onDismiss = { dialog = null },
-                        onSave = { dosage, instructions, acceptedWarning ->
+                        onSave = { dosage, instructions, start, days, acceptedWarning ->
                             val name = current.prescription?.medicine ?: current.medicine?.name.orEmpty()
                             save("Đã lưu $name. Bệnh nhân đã nhận thông báo.", "Không lưu được thuốc. Vui lòng thử lại.") {
                                 val existing = current.prescription
                                 if (store == null) false
                                 else if (existing == null) {
                                     store.createPrescription(
-                                        accountId, patient.id, name, dosage, instructions, acceptedWarning = acceptedWarning
+                                        accountId, patient.id, name, dosage, instructions, acceptedWarning = acceptedWarning,
+                                        startDate = start, durationDays = days
                                     ) != null
                                 } else {
-                                    store.updatePrescription(accountId, existing.id, patient.id, name, dosage, instructions) != null
+                                    store.updatePrescription(
+                                        accountId, existing.id, patient.id, name, dosage, instructions, startDate = start, durationDays = days
+                                    ) != null
                                 }
                             }
                         }
@@ -334,6 +347,9 @@ fun DoctorPrescriptionScreen(
     }
 }
 
+/** Ví dụ "1 viên x 2 lần/ngày x 5 ngày (tổng 10 viên)". */
+private val DOSAGE_FORMAT = Regex("""^([\d.,]+) (.+?) x ([1-4]) lần/ngày x \d+ ngày \(tổng""")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PrescriptionDialog(
@@ -344,15 +360,23 @@ private fun PrescriptionDialog(
     otherMedicines: List<String>,
     isBusy: Boolean,
     error: String?,
-    onSave: (dosage: String, instructions: String, acceptedWarning: String?) -> Unit,
+    onSave: (dosage: String, instructions: String, start: LocalDate, days: Int, acceptedWarning: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val name = prescription?.medicine ?: medicine?.name.orEmpty()
-    val unit = medicine?.unit?.lowercase() ?: "viên"
+    val unit = medicine?.unit?.lowercase() ?: prescription?.dosage?.let { DOSAGE_FORMAT.find(it) }?.groupValues?.get(2) ?: "viên"
     val dialogKey = "${prescription?.id}-${medicine?.id}"
-    var perDose by rememberSaveable(dialogKey) { mutableStateOf("1") }
-    var timesPerDay by rememberSaveable(dialogKey) { mutableIntStateOf(2) }
-    var days by rememberSaveable(dialogKey) { mutableStateOf("5") }
+    // Đơn tạo bằng biểu mẫu này đọc lại được thành từng ô; đơn viết tay thì sửa dạng chữ.
+    val saved = remember(dialogKey) { prescription?.dosage?.let { DOSAGE_FORMAT.find(it) }?.groupValues }
+    val isStructured = prescription == null || saved != null
+    var perDose by rememberSaveable(dialogKey) { mutableStateOf(saved?.get(1) ?: "1") }
+    var timesPerDay by rememberSaveable(dialogKey) { mutableIntStateOf(saved?.get(3)?.toInt() ?: 2) }
+    var days by rememberSaveable(dialogKey) { mutableStateOf((prescription?.durationDays ?: 5).toString()) }
+    var startText by rememberSaveable(dialogKey) {
+        mutableStateOf(ClinicSchedule.formatDate((prescription?.start ?: LocalDate.now()).toString()))
+    }
+    val start = ProfileValidation.toIsoDate(startText)?.let { ClinicSchedule.parse(it)?.date }
+    val startError = if (start == null || start.isBefore(prescription?.start ?: LocalDate.now())) "Từ hôm nay trở đi" else null
     var dosage by rememberSaveable(dialogKey) { mutableStateOf(prescription?.dosage.orEmpty()) }
     var instructions by rememberSaveable(dialogKey) {
         mutableStateOf(prescription?.instructions ?: medicine?.defaultUsage.orEmpty())
@@ -368,18 +392,18 @@ private fun PrescriptionDialog(
         val total = kotlin.math.ceil(doseNumber * timesPerDay * dayNumber).toInt()
         "${VitalSigns.number(doseNumber)} $unit x $timesPerDay lần/ngày x $dayNumber ngày (tổng $total $unit)"
     } else null
-    val finalDosage = if (prescription == null) generated.orEmpty() else dosage
+    val finalDosage = if (isStructured) generated.orEmpty() else dosage
 
     MedCareFormDialog(
         title = if (prescription == null) "Kê $name" else "Sửa $name",
         subtitle = patientName,
         confirmText = "Lưu vào đơn",
-        confirmEnabled = finalDosage.isNotBlank() && (alerts.isEmpty() || accepted),
+        confirmEnabled = finalDosage.isNotBlank() && dayNumber != null && startError == null && (alerts.isEmpty() || accepted),
         isBusy = isBusy,
         error = error,
         onDismiss = onDismiss,
         onConfirm = {
-            onSave(finalDosage, instructions, alerts.takeIf { it.isNotEmpty() }?.joinToString(" ") { it.message })
+            if (start != null && dayNumber != null) onSave(finalDosage, instructions, start, dayNumber, alerts.takeIf { it.isNotEmpty() }?.joinToString(" ") { it.message })
         }
     ) {
         alerts.forEach { alert ->
@@ -393,26 +417,46 @@ private fun PrescriptionDialog(
                 accentColor = if (critical) MaterialTheme.colorScheme.error else MaterialTheme.medCareColors.warning
             )
         }
-        if (prescription == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MedCareFormSection("Liều lượng") {
+            if (isStructured) {
                 MedCareFormField(
-                    "Mỗi lần ($unit)", perDose, { perDose = it }, Modifier.weight(1f), KeyboardType.Decimal, maxLength = 4,
+                    "Mỗi lần", perDose, { perDose = it }, keyboardType = KeyboardType.Decimal, maxLength = 4, suffix = unit,
                     errorText = if (doseNumber == null) "Chưa hợp lệ" else null
                 )
-                MedCareFormField(
-                    "Số ngày", days, { days = it }, Modifier.weight(1f), KeyboardType.Number, maxLength = 3,
-                    errorText = if (dayNumber == null) "Từ 1 đến 180" else null
+                Text("Số lần mỗi ngày", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (1..4).forEach { MedCareFilterChip("$it lần", timesPerDay == it, { timesPerDay = it }) }
+                }
+            } else {
+                MedCareFormField("Liều dùng", dosage, { dosage = it }, maxLength = 300, minLines = 2)
+            }
+        }
+        MedCareFormSection("Thời gian uống") {
+            MedCareDateField(
+                "Ngày bắt đầu", startText, { startText = it }, errorText = startError,
+                selectable = (prescription?.start ?: LocalDate.now()).let { minOf(it, LocalDate.now()) }..LocalDate.now().plusDays(90)
+            )
+            MedCareFormField(
+                "Số ngày", days, { days = it }, keyboardType = KeyboardType.Number, maxLength = 3, suffix = "ngày",
+                errorText = if (dayNumber == null) "Từ 1 đến 180" else null
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("3", "5", "7", "14", "30").forEach { MedCareFilterChip("$it ngày", days == it, { days = it }) }
+            }
+            if (start != null && dayNumber != null) {
+                Text(
+                    "Uống từ ${ClinicSchedule.formatDate(start.toString())} tới hết ${ClinicSchedule.formatDate(PrescriptionSchedule.endDate(start, dayNumber).toString())}",
+                    style = MaterialTheme.typography.bodyMedium
                 )
             }
-            Text("Số lần mỗi ngày", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (1..4).forEach { MedCareFilterChip("$it lần", timesPerDay == it, { timesPerDay = it }) }
-            }
-            generated?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
-        } else {
-            MedCareFormField("Liều dùng", dosage, { dosage = it }, maxLength = 300, minLines = 2)
         }
-        MedCareFormField("Cách dùng", instructions, { instructions = it }, minLines = 2)
+        if (isStructured) generated?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
+        MedCareFormSection("Cách dùng") {
+            MedCareFormField("Hướng dẫn cho bệnh nhân", instructions, { instructions = it }, minLines = 2)
+            MedCareQuickPicks(
+                listOf("Uống sau ăn", "Uống trước ăn 30 phút", "Uống trước khi ngủ", "Không uống rượu bia"), instructions, { instructions = it }
+            )
+        }
         if (alerts.isNotEmpty()) {
             Row(
                 modifier = Modifier

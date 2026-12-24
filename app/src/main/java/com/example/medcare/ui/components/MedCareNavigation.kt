@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -15,7 +16,9 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.HistoryEdu
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.ManageAccounts
@@ -90,6 +93,8 @@ enum class AdminDestination(
     override val icon: ImageVector
 ) : MedCareDestination {
     ACCOUNTS("admin/accounts", "Tài khoản", "Tài khoản", "Tab Quản trị tài khoản", Icons.Default.ManageAccounts),
+    REVENUE("admin/revenue", "Doanh thu", "Doanh thu", "Tab Báo cáo doanh thu", Icons.Default.BarChart),
+    REVIEWS("admin/reviews", "Đánh giá", "Đánh giá", "Tab Duyệt đánh giá", Icons.Default.RateReview),
     AUDIT_LOG("admin/audit", "Audit Log", "Nhật ký", "Tab Nhật ký kiểm toán", Icons.Default.HistoryEdu),
     SECURITY("admin/security", "Bảo mật", "Bảo mật", "Tab Trung tâm bảo mật", Icons.Default.Security),
     PROFILE("admin/profile", "Cá nhân", "Cá nhân", "Tab Hồ sơ quản trị viên", Icons.Default.Person)
@@ -186,6 +191,7 @@ fun <T : MedCareDestination> MedCareRoleScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .statusBarsPadding()
         ) {
             if (useRail) {

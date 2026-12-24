@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,6 +111,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import com.example.medcare.ui.components.createQrBitmap
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.NearMe
+import com.example.medcare.data.HospitalMap
+import com.example.medcare.data.HospitalPlace
+import com.example.medcare.data.MedicationPhase
+import com.example.medcare.data.QueueTimeline
 
 data class PatientHomeData(
     val patient: Patient,
@@ -116,7 +124,8 @@ data class PatientHomeData(
     val bookings: List<PatientBookingItem> = emptyList(),
     val medicationReminders: List<MedicationReminder> = emptyList(),
     val latestVitals: Vitals? = null,
-    val vitalsRecordedAt: String? = null
+    val vitalsRecordedAt: String? = null,
+    val queue: QueueTimeline? = null
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -129,6 +138,8 @@ fun PatientHomeScreen(
     onNavigateToBooking: () -> Unit = {},
     onNavigateToLabResults: () -> Unit = {},
     onOpenTelehealthChat: () -> Unit = {},
+    onOpenHospitalMap: (HospitalPlace?) -> Unit = {},
+    onOpenNearby: () -> Unit = {},
     onNotificationClick: () -> Unit = {},
     hasUnreadNotifications: Boolean = false
 ) {
@@ -248,13 +259,17 @@ fun PatientHomeScreen(
                     val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
                     val latestVitalsEncounter = repository.getEncountersForPatient(patient.id, accountId)
                         .firstOrNull { it.vitals != null }
+                    // Hết đợt uống thì ngừng nhắc, vì đơn đó không còn hiện để người dùng tự tắt.
+                    val finished = prescriptions.filter { it.phase() == MedicationPhase.FINISHED }.map { it.id }.toSet()
+                    MedicationReminderManager.getForAccount(context, accountId)
+                        .filter { it.prescriptionId in finished }
+                        .forEach { MedicationReminderManager.remove(context, it) }
                     val medicationReminders =
                         MedicationReminderManager.getForAccount(context, accountId)
-                    val bookings = BookingCheckInRepository(
-                        context,
-                        appointmentRepository = repository
-                    )
-                        .getPatientBookings(patient.id, accountId)
+                    val bookingRepository = BookingCheckInRepository(context, appointmentRepository = repository)
+                    val bookings = bookingRepository.getPatientBookings(patient.id, accountId)
+                    val queue = bookings.firstOrNull { it.isUpcoming && it.status in AppointmentStatus.inClinic }
+                        ?.let { bookingRepository.getQueueTimeline(accountId, it.appointmentId) }
                     UiState.Success(
                         PatientHomeData(
                             patient = patient,
@@ -263,7 +278,8 @@ fun PatientHomeScreen(
                             bookings = bookings,
                             medicationReminders = medicationReminders,
                             latestVitals = latestVitalsEncounter?.vitals,
-                            vitalsRecordedAt = latestVitalsEncounter?.time
+                            vitalsRecordedAt = latestVitalsEncounter?.time,
+                            queue = queue
                         )
                     )
                 }
@@ -638,6 +654,32 @@ fun PatientHomeScreen(
                                     }
                                 }
                             }
+                            homeData.queue?.let { queue ->
+                                queue.absentUntil?.let { until ->
+                                    AbsenceCountdown(until, activeBooking.roomName, isBusy = isCheckingIn) {
+                                        isCheckingIn = true
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                BookingCheckInRepository(context, appointmentRepository = repository)
+                                                    .confirmReturned(accountId, activeBooking.appointmentId)
+                                            }
+                                            isCheckingIn = false
+                                            bookingNotice = when (result) {
+                                                is BookingActionResult.Success -> ActionNotice(result.message)
+                                                is BookingActionResult.Error -> ActionNotice(result.message, isError = true)
+                                            }
+                                            reloadKey++
+                                        }
+                                    }
+                                }
+                                QueueTimelineView(queue)
+                            }
+                            MedCareTonalButton(
+                                text = "Chỉ đường tới phòng khám",
+                                icon = Icons.Default.LocationOn,
+                                onClick = { onOpenHospitalMap(HospitalMap.forSpecialty(activeBooking.specialty)) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             MedCareNotice(notice = bookingNotice, onDismiss = { bookingNotice = null })
                             if (activeBooking.qrPayload.isNotEmpty()) {
                                 MedCareTonalButton(
@@ -661,7 +703,7 @@ fun PatientHomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        maxItemsInEachRow = 4
+                        maxItemsInEachRow = 3
                     ) {
                         QuickUtilityItem(
                             icon = Icons.Default.Event,
@@ -695,9 +737,26 @@ fun PatientHomeScreen(
                             onClick = onOpenTelehealthChat,
                             modifier = Modifier.weight(1f)
                         )
+                        QuickUtilityItem(
+                            icon = Icons.Default.Map,
+                            label = "Sơ đồ bệnh viện",
+                            color = MaterialTheme.colorScheme.primary,
+                            bg = MaterialTheme.colorScheme.primaryContainer,
+                            onClick = { onOpenHospitalMap(activeBooking?.let { HospitalMap.forSpecialty(it.specialty) }) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickUtilityItem(
+                            icon = Icons.Default.NearMe,
+                            label = "Bệnh viện gần tôi",
+                            color = MaterialTheme.medCareColors.success,
+                            bg = MaterialTheme.medCareColors.successContainer,
+                            onClick = onOpenNearby,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
+                val currentMedicines = homeData.prescriptions.filter { it.phase() != MedicationPhase.FINISHED }
                 // Today's Medication Schedule from Repository
                 MedCareCard {
                     Column(
@@ -722,60 +781,31 @@ fun PatientHomeScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Đơn thuốc hiện tại",
+                                    text = "Thuốc hiện tại",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             MedCareStatusBadge(
-                                text = "${homeData.prescriptions.size} thuốc",
+                                text = "${currentMedicines.size} thuốc",
                                 containerColor = MaterialTheme.medCareColors.successContainer,
                                 contentColor = MaterialTheme.medCareColors.onSuccessContainer
                             )
                         }
 
-                        if (homeData.prescriptions.isEmpty()) {
+                        if (currentMedicines.isEmpty()) {
                             Text(
-                                text = "Chưa có đơn thuốc nào được kê cho hồ sơ này.",
+                                text = if (homeData.prescriptions.isEmpty()) "Chưa có đơn thuốc nào được kê cho hồ sơ này."
+                                else "Bạn đã uống xong các đơn trước. Mở Đơn thuốc để xem lại.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            homeData.prescriptions.forEach { rx ->
-                                Surface(
-                                    color = MaterialTheme.medCareColors.surfaceSubtle,
-                                    shape = MaterialTheme.shapes.medium,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = listOfNotNull(rx.medicine, rx.dosage).joinToString(", "),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = rx.instructions ?: "Theo hướng dẫn bác sĩ",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (!rx.doctorName.isNullOrBlank()) {
-                                                Text(
-                                                    text = "Kê bởi ${rx.doctorName}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            val reminderTimes =
+                            currentMedicines.byVisit().forEach { visit ->
+                                PrescriptionHeader(visit)
+                                visit.forEach { rx ->
+                                    MedicationCourse(rx) {
+                                        Column {                                            val reminderTimes =
                                                 reminderTimesByPrescription[rx.id].orEmpty()
                                             if (reminderTimes.isEmpty()) {
                                                 Text(
@@ -838,7 +868,6 @@ fun PatientHomeScreen(
                                     }
                                 }
                             }
-
                         }
                     }
                 }
@@ -997,27 +1026,10 @@ fun PatientHomeScreen(
                                     modifier = Modifier.verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    homeData.prescriptions.groupBy { it.encounterId }.values.forEach { items ->
-                                        Text(
-                                            text = items.first().doctorName?.let { "Kê bởi $it" } ?: "Đơn thuốc",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        items.forEach { rx ->
-                                            Column {
-                                                Text(
-                                                    listOfNotNull(rx.medicine, rx.dosage).joinToString(", "),
-                                                    style = MaterialTheme.typography.titleSmall
-                                                )
-                                                Text(
-                                                    rx.instructions ?: "Theo hướng dẫn của bác sĩ",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                    homeData.prescriptions.byVisit().forEach { items ->
+                                        PrescriptionHeader(items)
+                                        items.forEach { MedicationCourse(it) }
+                                    }                                }
                             }
                         },
                         confirmButton = {
@@ -1143,20 +1155,18 @@ fun QuickUtilityItem(
     val interactionSource = remember { MutableInteractionSource() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.widthIn(min = 68.dp)
+        modifier = modifier
+            .widthIn(min = 68.dp)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(interactionSource, LocalIndication.current, role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp)
     ) {
         Surface(
-            onClick = onClick,
-            interactionSource = interactionSource,
             color = bg,
             shape = MaterialTheme.shapes.large,
             modifier = Modifier
                 .pressScale(interactionSource, 0.9f)
                 .size(56.dp)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = label
-                }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(

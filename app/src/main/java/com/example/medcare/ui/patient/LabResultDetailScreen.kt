@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import com.example.medcare.data.ClinicSchedule
 import com.example.medcare.data.LabGuide
 import com.example.medcare.data.LabOrderWithResult
+import com.example.medcare.data.MediaVault
+import com.example.medcare.ui.components.ImagingPreview
 import com.example.medcare.ui.components.MedCareCard
 import com.example.medcare.ui.components.MedCareStatusBadge
 import com.example.medcare.ui.components.MedCareSubScreenTopBar
@@ -35,6 +37,7 @@ import com.example.medcare.ui.theme.medCareColors
 
 @Composable
 internal fun LabResultDetailScreen(
+    vault: MediaVault?,
     item: LabOrderWithResult,
     onBack: () -> Unit
 ) {
@@ -135,6 +138,7 @@ internal fun LabResultDetailScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             LabFlagText(item)
+                            result.imageRef?.let { ImagingPreview(it, item.description, vault) }
                             result.unit?.takeIf { it.isNotBlank() }?.let {
                                 DetailField(label = "Đơn vị", value = it)
                             }

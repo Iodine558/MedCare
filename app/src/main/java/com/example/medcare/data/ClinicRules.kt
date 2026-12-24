@@ -150,7 +150,7 @@ object AppointmentStatus {
     fun canAdvance(from: String?, to: String): Boolean = when (to) {
         CHECKED_IN -> from in beforeCheckIn
         IN_PROGRESS -> from == CHECKED_IN
-        COMPLETED -> from == IN_PROGRESS || from == CHECKED_IN
+        COMPLETED -> from == IN_PROGRESS
         CANCELLED -> from in active
         CONFIRMED -> from == BOOKED || from == WAITING
         else -> false
@@ -182,7 +182,9 @@ object ClinicLabels {
         else -> value
     }
 
-    fun money(amount: Int): String =
+    fun money(amount: Int): String = money(amount.toLong())
+
+    fun money(amount: Long): String =
         amount.toString().reversed().chunked(3).joinToString(".").reversed() + " đ"
 }
 
@@ -476,8 +478,22 @@ object SymptomGuide {
         "thần kinh" to listOf("đau đầu", "chóng mặt", "mất ngủ", "tê tay")
     )
 
-    private fun has(text: String, phrase: String) =
-        Regex("(?<!\\p{L})${Regex.escape(phrase.trim(' ', ','))}(?!\\p{L})").containsMatchIn(text)
+    /** Bỏ dấu tiếng Việt: "Đau ngực" thành "Dau nguc". */
+    private fun unaccent(text: String): String =
+        java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "").replace('đ', 'd').replace('Đ', 'D')
+
+    /** Người dùng gõ không dấu thì cụm từ cần tìm cũng phải bỏ dấu. */
+    internal fun sameAccent(text: String, phrase: String): String =
+        if (text.all { it.code < 128 }) unaccent(phrase) else phrase
+
+    private fun has(text: String, phrase: String): Boolean {
+        val pattern = "(?<!\\p{L})(?<!không )(?<!không bị )(?<!không có )${Regex.escape(phrase.trim(' ', ','))}(?!\\p{L})"
+        return Regex(sameAccent(text, pattern)).containsMatchIn(text)
+    }
+
+    /** Người dùng có nhắc tới triệu chứng này và không phủ định nó ngay trước đó. */
+    fun mentions(text: String, phrase: String): Boolean = has(text.lowercase(), phrase)
 
     fun emergencySign(symptoms: String): String? = symptoms.lowercase().let { text -> emergencySigns.firstOrNull { has(text, it) } }
 

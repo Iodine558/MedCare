@@ -79,6 +79,14 @@ real availability before patients can book; the server rejects appointments
 without a matching future slot or when capacity is exhausted. Appointment times
 are clinic-local times in `MEDCARE_CLINIC_TIME_ZONE`.
 
+## Care upgrade (reviews, queue, imaging, revenue)
+
+Before deploying this version, apply `database/care-upgrade-postgresql.sql`
+to the existing PostgreSQL database, or `database/care-upgrade-sqlserver.sql`
+for SQL Server. The script is additive and can be run again safely. Without it
+the API fails, because it reads the new columns. Uploaded review evidence and
+X-ray images are stored in `dbo.media_files`.
+
 ## Consultation-result push notifications
 
 Before enabling FCM, apply `database/notifications-postgresql.sql` to the

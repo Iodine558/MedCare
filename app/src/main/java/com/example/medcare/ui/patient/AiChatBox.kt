@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import com.example.medcare.data.AiChatRole
 import com.example.medcare.data.AiChatTurn
 import com.example.medcare.data.ApiException
+import com.example.medcare.data.HealthGuide
 import com.example.medcare.data.MedCareRepository
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.theme.MedCareTheme
@@ -105,17 +106,17 @@ data class ChatMessage(
 private val sampleMessages = listOf(
     ChatMessage(
         0,
-        "Xin chào! Tôi cung cấp thông tin sức khỏe tổng quát, không thay thế bác sĩ. Tin nhắn được gửi tới nhà cung cấp AI của MedCare; vui lòng không nhập thông tin định danh.",
+        "Xin chào! Bạn đang khó chịu ở đâu, từ khi nào? Tôi sẽ hỏi thêm rồi gợi ý nguyên nhân có thể và cách xử lý ban đầu. Tin nhắn được gửi tới nhà cung cấp AI của MedCare; vui lòng không nhập thông tin định danh.",
         false
     )
 )
 
 private const val LOCAL_GREETING =
-    "Xin chào! Đang dùng dữ liệu mẫu nên mình trả lời theo hướng dẫn có sẵn trong ứng dụng, không thay thế bác sĩ. Bạn có thể hỏi về đặt lịch, BHYT, kết quả hoặc thuốc."
+    "Xin chào! Bạn đang khó chịu ở đâu, từ khi nào? Mình sẽ hỏi thêm rồi gợi ý nguyên nhân có thể và cách xử lý ban đầu. Đang dùng dữ liệu mẫu nên mình trả lời theo hướng dẫn có sẵn trong ứng dụng."
 
 private val quickReplies = listOf(
+    "Tôi bị ho mấy ngày nay",
     "Tôi nên chuẩn bị gì trước khi khám?",
-    "Đặt lịch khám như thế nào?",
     "Khi nào cần đi khám?"
 )
 
@@ -134,7 +135,9 @@ fun AiChatBox(
     externalOpenSignal: Int = 0,
     repository: MedCareRepository? = null,
     isBubbleVisible: Boolean = true,
-    onDismissBubble: () -> Unit = {}
+    onDismissBubble: () -> Unit = {},
+    onFindFacility: (String) -> Unit = {},
+    onBook: () -> Unit = {}
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
@@ -308,7 +311,7 @@ fun AiChatBox(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background),
                         modifier = Modifier
                             .width(panelWidth)
-                            .height(440.dp)
+                            .height(560.dp)
                             .padding(bottom = 72.dp)
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -371,7 +374,7 @@ fun AiChatBox(
                                                 style = MaterialTheme.typography.titleSmall
                                             )
                                             Text(
-                                                text = if (!showOffline) "Hỏi đáp sức khỏe tổng quát" else "Mất kết nối mạng",
+                                                text = if (!showOffline) "Bác sĩ tư vấn ảo" else "Mất kết nối mạng",
                                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
                                                 style = MaterialTheme.typography.labelSmall
                                             )
@@ -406,6 +409,16 @@ fun AiChatBox(
                                     )
                                 }
                             }
+
+                            Text(
+                                text = "Chỉ để tham khảo, không thay chẩn đoán. Hãy đến bệnh viện để được khám trực tiếp.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.medCareColors.onWarningContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.medCareColors.warningContainer)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
 
                             LazyColumn(
                                 state = listState,
@@ -461,6 +474,28 @@ fun AiChatBox(
                                             )
                                         )
                                     }
+                                }
+                            }
+
+                            if (messages.size > 2) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SuggestionChip(
+                                        onClick = {
+                                            isExpanded = false
+                                            onFindFacility(HealthGuide.specialtyFor(messages.filter { it.isUser }.map { it.text }))
+                                        },
+                                        label = { Text("Bệnh viện gần tôi", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                    SuggestionChip(
+                                        onClick = {
+                                            isExpanded = false
+                                            onBook()
+                                        },
+                                        label = { Text("Đặt lịch khám", style = MaterialTheme.typography.labelSmall) }
+                                    )
                                 }
                             }
 

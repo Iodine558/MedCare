@@ -434,7 +434,7 @@ private fun PickAccountDialog(
     )
 }
 
-private data class PatientForm(
+internal data class PatientForm(
     val name: String,
     val identityCard: String,
     val isoBirthDate: String,
@@ -445,7 +445,7 @@ private data class PatientForm(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PatientFormDialog(
+internal fun PatientFormDialog(
     patient: Patient?,
     isBusy: Boolean,
     error: String?,
@@ -475,15 +475,19 @@ private fun PatientFormDialog(
             onSave(PatientForm(name, card.trim(), ProfileValidation.toIsoDate(birthDate).orEmpty(), gender, phone.trim(), address))
         }
     ) {
-        MedCareFormField("Họ và tên", name, { name = it }, maxLength = 100, errorText = nameError)
-        MedCareFormField("Số CCCD", card, { card = it }, keyboardType = KeyboardType.Number, maxLength = 12, errorText = cardError)
-        MedCareFormField("Ngày sinh", birthDate, { birthDate = it }, maxLength = 10, placeholder = "18/04/1995", errorText = dateError)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Nam", "Nữ", "Khác").forEach { MedCareFilterChip(it, gender == it, { gender = it }) }
+        MedCareFormSection("Thông tin cá nhân") {
+            MedCareFormField("Họ và tên (bắt buộc)", name, { name = it }, maxLength = 100, errorText = nameError.takeIf { name.isNotEmpty() })
+            MedCareDateField("Ngày sinh", birthDate, { birthDate = it }, errorText = dateError)
+            Text("Giới tính", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Nam", "Nữ", "Khác").forEach { MedCareFilterChip(it, gender == it, { gender = it }) }
+            }
+            MedCareFormField("Số CCCD", card, { card = it }, keyboardType = KeyboardType.Number, maxLength = 12, errorText = cardError)
         }
-        MedCareFormField("Số điện thoại", phone, { phone = it }, keyboardType = KeyboardType.Phone, maxLength = 15, errorText = phoneError)
-        MedCareFormField("Địa chỉ", address, { address = it }, maxLength = 300)
-    }
+        MedCareFormSection("Liên hệ") {
+            MedCareFormField("Số điện thoại", phone, { phone = it }, keyboardType = KeyboardType.Phone, maxLength = 15, errorText = phoneError)
+            MedCareFormField("Địa chỉ", address, { address = it }, maxLength = 300)
+        }    }
 }
 
 @Composable

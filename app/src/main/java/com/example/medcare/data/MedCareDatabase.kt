@@ -27,6 +27,7 @@ class MedCareDatabase private constructor(
         if (hasTable(db, "accounts")) createNotificationTables(db)
         ensureQueueColumns(db)
         ensureEncounterType(db)
+        ensureCareTables(db)
         if (listOf("roles", "accounts", "doctors", "appointments", "encounters", "results").all { hasTable(db, it) }) {
             db.beginTransaction()
             try {
@@ -51,6 +52,136 @@ class MedCareDatabase private constructor(
             if (!hasColumn(db, "appointments", definition.substringBefore(' '))) {
                 db.execSQL("ALTER TABLE appointments ADD COLUMN $definition")
             }
+        }
+    }
+
+    /** Bản 13: ngày kê đơn, BHYT theo lịch, vắng mặt trong hàng đợi, ảnh kết quả, tách viện phí và đánh giá bác sĩ. */
+    private fun ensureCareTables(db: SQLiteDatabase) {
+        val required = listOf("patients", "doctors", "appointments", "encounters", "prescriptions", "results", "charges")
+        if (!required.all { hasTable(db, it) }) return
+        listOf(
+            "appointments" to "use_insurance INTEGER NOT NULL DEFAULT 0",
+            "appointments" to "xray_suggested INTEGER NOT NULL DEFAULT 0",
+            "appointments" to "queue_order REAL",
+            "appointments" to "absent_until INTEGER",
+            "appointments" to "skip_count INTEGER NOT NULL DEFAULT 0",
+            "prescriptions" to "prescribed_at TEXT",
+            "prescriptions" to "start_date TEXT",
+            "prescriptions" to "duration_days INTEGER",
+            "results" to "image_ref TEXT",
+            "charges" to "insurance_minor INTEGER NOT NULL DEFAULT 0",
+            "charges" to "created_at TEXT",
+            "charges" to "paid_at TEXT"
+        ).forEach { (table, definition) ->
+            if (!hasColumn(db, table, definition.substringBefore(' '))) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN $definition")
+            }
+        }
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS doctor_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                appointment_id INTEGER NOT NULL UNIQUE,
+                patient_id INTEGER NOT NULL,
+                doctor_id INTEGER NOT NULL,
+                rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+                reasons TEXT,
+                comment TEXT,
+                is_complaint INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED')),
+                reject_reason TEXT,
+                created_at TEXT NOT NULL,
+                moderated_at TEXT,
+                CHECK(status != 'REJECTED' OR LENGTH(TRIM(COALESCE(reject_reason, ''))) > 0),
+                CHECK(rating > 2 OR LENGTH(TRIM(COALESCE(reasons, ''))) > 0),
+                FOREIGN KEY(appointment_id) REFERENCES appointments(id) ON DELETE CASCADE,
+                FOREIGN KEY(patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+                FOREIGN KEY(doctor_id) REFERENCES doctors(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS review_media (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                review_id INTEGER NOT NULL,
+                media_ref TEXT NOT NULL,
+                mime TEXT NOT NULL,
+                FOREIGN KEY(review_id) REFERENCES doctor_reviews(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reviews_doctor ON doctor_reviews(doctor_id, status)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reviews_status ON doctor_reviews(status)")
+        backfillCareData(db)
+    }
+
+    /** Điền ngày cho dữ liệu cũ theo thời điểm khám; dòng đã có ngày thì giữ nguyên. */
+    private fun backfillCareData(db: SQLiteDatabase) {
+        data class OldPrescription(val id: Long, val dosage: String?, val instructions: String?, val time: String)
+        val old = mutableListOf<OldPrescription>()
+        db.rawQuery(
+            """
+            SELECT p.id, p.dosage, p.instructions, e.encounter_time FROM prescriptions p
+            JOIN encounters e ON e.id = p.encounter_id WHERE p.prescribed_at IS NULL
+            """.trimIndent(), null
+        ).use { while (it.moveToNext()) old += OldPrescription(it.getLong(0), it.getString(1), it.getString(2), it.getString(3)) }
+        old.forEach {
+            db.update(
+                "prescriptions",
+                ContentValues().apply {
+                    put("prescribed_at", it.time)
+                    put("start_date", it.time.take(10))
+                    PrescriptionSchedule.parseDays(it.dosage, it.instructions)?.let { days -> put("duration_days", days) }
+                },
+                "id = ?", arrayOf(it.id.toString())
+            )
+        }
+        db.execSQL(
+            """
+            UPDATE charges SET created_at = (SELECT encounter_time FROM encounters WHERE encounters.id = charges.encounter_id)
+            WHERE created_at IS NULL AND encounter_id IS NOT NULL
+            """.trimIndent()
+        )
+        db.execSQL("UPDATE charges SET paid_at = created_at WHERE paid_at IS NULL AND status = 'DA_THANH_TOAN'")
+        db.execSQL(
+            """
+            UPDATE appointments SET checked_in_at = SUBSTR(appointment_time, 12, 5)
+            WHERE appointment_code IN ('APT-DEMO-001', 'APT-DEMO-002') AND status = 'HOAN_THANH' AND checked_in_at IS NULL
+            """.trimIndent()
+        )
+        db.execSQL("UPDATE results SET image_ref = 'demo:xray_chest' WHERE result_code = 'RES-DEMO-002' AND image_ref IS NULL")
+        seedDemoRevenue(db)
+    }
+
+    /** Viện phí mẫu 11 tháng trước để báo cáo có số liệu so sánh; gắn hồ sơ mẫu không có tài khoản. */
+    private fun seedDemoRevenue(db: SQLiteDatabase) {
+        val patientId = db.rawQuery(
+            """
+            SELECT id FROM patients WHERE medical_record_code = 'MR-DEMO-003'
+              AND EXISTS (SELECT 1 FROM charges WHERE charge_code = 'CH-DEMO-001')
+              AND NOT EXISTS (SELECT 1 FROM charges WHERE charge_code = 'CH-DEMO-101')
+            """.trimIndent(), null
+        ).use { if (it.moveToFirst()) it.getLong(0) else null } ?: return
+        val today = LocalDateTime.now().toLocalDate()
+        val amounts = listOf(350_000, 600_000, 450_000, 800_000, 300_000, 550_000)
+        repeat(22) { index ->
+            val day = today.minusMonths(1L + index / 2).withDayOfMonth(if (index % 2 == 0) 6 else 20)
+            val total = amounts[index % amounts.size]
+            val split = BillingRules.split(total, if (index % 2 == 0) 80 else 0)
+            db.insertOrThrow(
+                "charges", null,
+                ContentValues().apply {
+                    put("charge_code", "CH-DEMO-${101 + index}")
+                    put("patient_id", patientId)
+                    put("description", "Khám bệnh (dữ liệu mẫu)")
+                    put("amount_minor", split.total)
+                    put("insurance_minor", split.insurance)
+                    put("status", BillingRules.PAID)
+                    put("created_at", "${day}T09:00:00")
+                    put("paid_at", "${day}T10:00:00")
+                }
+            )
         }
     }
 
@@ -712,6 +843,8 @@ class MedCareDatabase private constructor(
             db.execSQL("DELETE FROM relative_profiles")
             db.execSQL("DELETE FROM health_insurance")
             db.execSQL("DELETE FROM encounter_history")
+            db.execSQL("DELETE FROM review_media")
+            db.execSQL("DELETE FROM doctor_reviews")
             db.execSQL("DELETE FROM charges")
             db.execSQL("DELETE FROM results")
             db.execSQL("DELETE FROM orders")
@@ -728,6 +861,7 @@ class MedCareDatabase private constructor(
             db.execSQL("DELETE FROM roles")
             db.execSQL("DELETE FROM sqlite_sequence")
             seedDatabase(db)
+            backfillCareData(db)
             db.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
@@ -1250,7 +1384,7 @@ class MedCareDatabase private constructor(
 
     companion object {
         const val DATABASE_NAME = "medcare.db"
-        const val DATABASE_VERSION = 12
+        const val DATABASE_VERSION = 13
 
         @Volatile
         private var instance: MedCareDatabase? = null

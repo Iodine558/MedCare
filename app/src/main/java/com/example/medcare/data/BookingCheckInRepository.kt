@@ -2,6 +2,8 @@ package com.example.medcare.data
 
 import android.content.ContentValues
 import android.content.Context
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -50,7 +52,11 @@ data class PatientBookingItem(
     val queueNumber: Int?,
     val aheadCount: Int,
     val roomName: String,
-    val qrPayload: String
+    val qrPayload: String,
+    val absentUntil: Long? = null,
+    val useInsurance: Boolean = false,
+    val xraySuggested: Boolean = false,
+    val hasCheckedIn: Boolean = false
 ) {
     val date: LocalDate? get() = ClinicSchedule.parse(dateIso)?.date
     val dateLabel: String get() = ClinicSchedule.formatDate(dateIso)
@@ -75,9 +81,38 @@ data class QueueEntry(
     val timeRange: String,
     val status: String, // "CHO_CHECK_IN", "DANG_CHO_KHAM", "DANG_KHAM", "HOAN_THANH"
     val checkedInAt: String?,
-    val reason: String? = null
+    val reason: String? = null,
+    val callOrder: Double? = null,
+    val absentUntil: Long? = null,
+    val skipCount: Int = 0,
+    val useInsurance: Boolean = false,
+    val xraySuggested: Boolean = false
 ) {
     val isToday: Boolean get() = dateIso == LocalDate.now().toString()
+    val order: Double get() = callOrder ?: queueNumber?.toDouble() ?: Double.MAX_VALUE
+}
+
+/** Một lượt trong bảng hàng đợi của bệnh nhân; không kèm tên người khác. */
+data class QueueSpot(
+    val number: Int,
+    val status: String, // DA_CHECK_IN, DANG_KHAM, HOAN_THANH
+    val isMine: Boolean,
+    val isAbsent: Boolean
+)
+
+data class QueueTimeline(
+    val roomName: String,
+    val spots: List<QueueSpot>,
+    val absentUntil: Long?
+) {
+    val mine: QueueSpot? get() = spots.firstOrNull { it.isMine }
+    val inExam: QueueSpot? get() = spots.firstOrNull { it.status == AppointmentStatus.IN_PROGRESS }
+    private val waiting get() = spots.filter { it.status == AppointmentStatus.CHECKED_IN }
+    private val myIndex get() = waiting.indexOfFirst { it.isMine }
+    val aheadCount: Int get() = if (myIndex < 0) 0 else myIndex
+    val afterCount: Int get() = if (myIndex < 0) waiting.size else waiting.size - myIndex - 1
+    val waitMinutes: Int
+        get() = (aheadCount + if (inExam?.isMine == false) 1 else 0) * ClinicSchedule.AVERAGE_EXAM_MINUTES
 }
 
 sealed class BookingActionResult<out T> {
@@ -181,7 +216,9 @@ class BookingCheckInRepository(
         dateIso: String,
         timeRange: String,
         symptoms: String,
-        now: LocalDateTime = LocalDateTime.now()
+        now: LocalDateTime = LocalDateTime.now(),
+        useInsurance: Boolean = false,
+        xraySuggested: Boolean = false
     ): BookingActionResult<PatientBookingItem> = guardNetwork("Không thể đặt lịch.") {
         if (!canViewPatientRecord(requestingAccountId, patientId)) {
             return@guardNetwork BookingActionResult.Error("Không có quyền đặt lịch trên hồ sơ bệnh nhân này.")
@@ -194,14 +231,17 @@ class BookingCheckInRepository(
         val reason = symptoms.trim().ifEmpty { "Khám theo lịch hẹn trực tuyến" }.take(500)
         val storageTime = ClinicSchedule.toStorageTime(dateIso, timeRange)
         val appointment = if (isRemote) {
-            repository.createAppointment(requestingAccountId, doctorId, storageTime, reason, AppointmentStatus.CONFIRMED)
+            repository.createAppointment(
+                requestingAccountId, doctorId, storageTime, reason, AppointmentStatus.CONFIRMED, useInsurance, xraySuggested
+            )
         } else {
             val db = database.writableDatabase
             db.beginTransaction()
             try {
                 bookingConflict(patientId, doctorId, moment)?.let { return@guardNetwork BookingActionResult.Error(it) }
                 repository.createAppointment(
-                    requestingAccountId, doctorId, storageTime, reason, AppointmentStatus.CONFIRMED
+                    requestingAccountId, doctorId, storageTime, reason, AppointmentStatus.CONFIRMED,
+                    useInsurance, xraySuggested
                 ).also { if (it != null) db.setTransactionSuccessful() }
             } finally {
                 db.endTransaction()
@@ -293,15 +333,21 @@ class BookingCheckInRepository(
                         roomName = appointment.roomName ?: ClinicSchedule.DEFAULT_ROOM,
                         qrPayload = if (AppointmentStatus.canPatientCancel(appointment.status, appointment.time, LocalDate.now())) {
                             "$QR_CODE_PREFIX${appointment.code}"
-                        } else ""
+                        } else "",
+                        absentUntil = appointment.absentUntil,
+                        useInsurance = appointment.useInsurance,
+                        xraySuggested = appointment.xraySuggested,
+                        hasCheckedIn = appointment.checkedInAt != null
                     )
                 }
         }
+        settleAbsences()
         val list = mutableListOf<PatientBookingItem>()
         database.readableDatabase.rawQuery(
             """
             SELECT a.id, a.appointment_code, a.appointment_time, a.status, a.reason, a.queue_number,
-                   COALESCE(a.room_name, ?) AS room_name, a.doctor_id, d.full_name, COALESCE(d.specialty, 'Đa khoa')
+                   COALESCE(a.room_name, ?) AS room_name, a.doctor_id, d.full_name, COALESCE(d.specialty, 'Đa khoa'),
+                   a.absent_until, a.use_insurance, a.xray_suggested, a.checked_in_at, a.queue_order
             FROM appointments a
             JOIN doctors d ON d.id = a.doctor_id
             WHERE a.patient_id = ? ${if (includeCancelled) "" else "AND a.status != 'DA_HUY'"}
@@ -328,12 +374,18 @@ class BookingCheckInRepository(
                     status = status,
                     queueNumber = queueNumber,
                     aheadCount = if (queueNumber != null && status == AppointmentStatus.CHECKED_IN) {
-                        countAheadInQueue(queueNumber, dateIso, doctorId)
+                        countAheadInQueue(
+                            if (c.isNull(14)) queueNumber.toDouble() else c.getDouble(14), dateIso, doctorId
+                        )
                     } else 0,
                     roomName = c.getString(6),
                     qrPayload = if (AppointmentStatus.canPatientCancel(status, rawTime, LocalDate.now())) {
                         buildQrPayload(c.getLong(0), moment)
-                    } else ""
+                    } else "",
+                    absentUntil = if (c.isNull(10)) null else c.getLong(10),
+                    useInsurance = c.getInt(11) == 1,
+                    xraySuggested = c.getInt(12) == 1,
+                    hasCheckedIn = !c.isNull(13)
                 )
             }
         }
@@ -404,7 +456,15 @@ class BookingCheckInRepository(
             !existing.canCheckIn ->
                 return BookingActionResult.Error("Chưa tới ngày khám. Bạn check-in được từ đầu ngày ${existing.dateLabel}.")
         }
-        if (isRemote) {
+        val client = repository.remoteClient
+        if (client != null && existing.qrPayload.isNotEmpty() && isPatientSession(patientId, requestingAccountId)) {
+            // Máy chủ chỉ cho bệnh nhân check-in bằng mã dùng một lần, không cho tự đổi trạng thái lịch.
+            runBlocking {
+                val issued = client.postJsonObject("/appointments/$appointmentId/checkin-qr", JSONObject())
+                val payload = (issued.optJSONObject("data") ?: issued).getString("qr_payload")
+                client.postJsonObject("/appointments/check-in", JSONObject().put("qr_payload", payload))
+            }
+        } else if (isRemote) {
             if (!repository.updateAppointmentStatus(requestingAccountId, appointmentId, AppointmentStatus.CHECKED_IN)) {
                 return BookingActionResult.Error("Không thể check-in. Vui lòng thử lại.")
             }
@@ -448,6 +508,10 @@ class BookingCheckInRepository(
 
     fun cancelByPatient(appointmentId: Long, requestingAccountId: Long): BookingActionResult<Unit> =
         guardNetwork("Không thể hủy lịch.") {
+            repository.remoteClient?.let { client ->
+                runBlocking { client.putJsonObject("/appointments/$appointmentId/cancel", JSONObject()) }
+                return@guardNetwork BookingActionResult.Success(Unit, "Đã hủy lịch khám và trả lại khung giờ.")
+            }
             if (repository.updateAppointmentStatus(requestingAccountId, appointmentId, AppointmentStatus.CANCELLED)) {
                 BookingActionResult.Success(Unit, "Đã hủy lịch khám và trả lại khung giờ.")
             } else {
@@ -459,6 +523,7 @@ class BookingCheckInRepository(
     fun getClinicQueueForStaff(requestingAccountId: Long): List<QueueEntry> {
         if (!hasStaffAccess(requestingAccountId)) return emptyList()
         val today = LocalDate.now()
+        settleAbsences()
         val entries = if (isRemote) {
             val patients = repository.getPatientOverviewsForDoctor(requestingAccountId).associate { it.patient.id to it.patient }
             repository.getAppointmentsForDoctor(requestingAccountId).map { details ->
@@ -477,7 +542,12 @@ class BookingCheckInRepository(
                     timeRange = moment?.timeRange ?: "Chưa có giờ",
                     status = queueStatus(appointment.status),
                     checkedInAt = appointment.checkedInAt,
-                    reason = appointment.reason
+                    reason = appointment.reason,
+                    callOrder = appointment.queueOrder,
+                    absentUntil = appointment.absentUntil,
+                    skipCount = appointment.skipCount,
+                    useInsurance = appointment.useInsurance,
+                    xraySuggested = appointment.xraySuggested
                 )
             }
         } else {
@@ -496,7 +566,7 @@ class BookingCheckInRepository(
             .sortedWith(
                 compareBy<QueueEntry> { it.dateIso > today.toString() }
                     .thenBy { STATUS_ORDER.indexOf(it.status) }
-                    .thenBy { it.queueNumber ?: Int.MAX_VALUE }
+                    .thenBy { it.order }
                     .thenBy { it.dateIso }
                     .thenBy { it.timeRange }
             )
@@ -508,7 +578,8 @@ class BookingCheckInRepository(
             """
             SELECT a.id, a.patient_id, a.appointment_code, a.queue_number, a.appointment_time, a.status,
                    a.checked_in_at, COALESCE(a.room_name, '${ClinicSchedule.DEFAULT_ROOM}'), p.full_name,
-                   p.medical_record_code, COALESCE(d.specialty, 'Đa khoa'), a.reason
+                   p.medical_record_code, COALESCE(d.specialty, 'Đa khoa'), a.reason,
+                   a.queue_order, a.absent_until, a.skip_count, a.use_insurance, a.xray_suggested
             FROM appointments a
             JOIN patients p ON p.id = a.patient_id
             JOIN doctors d ON d.id = a.doctor_id
@@ -531,7 +602,12 @@ class BookingCheckInRepository(
                     timeRange = moment?.timeRange ?: "Chưa có giờ",
                     status = queueStatus(c.getString(5)),
                     checkedInAt = c.getString(6),
-                    reason = c.getString(11)
+                    reason = c.getString(11),
+                    callOrder = if (c.isNull(12)) null else c.getDouble(12),
+                    absentUntil = if (c.isNull(13)) null else c.getLong(13),
+                    skipCount = c.getInt(14),
+                    useInsurance = c.getInt(15) == 1,
+                    xraySuggested = c.getInt(16) == 1
                 )
             }
         }
@@ -551,6 +627,9 @@ class BookingCheckInRepository(
                 is BookingActionResult.Error -> result
             }
         }
+        if (!isRemote && nextStatus == AppointmentStatus.COMPLETED && !repository.hasConclusion(appointmentId)) {
+            return@guardNetwork BookingActionResult.Error("Chưa có chẩn đoán. Mở phiếu khám, nhập chẩn đoán rồi bấm Hoàn tất khám.")
+        }
         if (!repository.updateAppointmentStatus(requestingAccountId, appointmentId, nextStatus)) {
             return@guardNetwork BookingActionResult.Error("Lượt khám vừa đổi trạng thái. Vui lòng tải lại hàng đợi.")
         }
@@ -563,13 +642,171 @@ class BookingCheckInRepository(
         BookingActionResult.Success(Unit, message)
     }
 
-    /** Gọi người đã check-in có số nhỏ nhất. */
+    /**
+     * Bấm Vắng mặt: đưa lượt về hàng chờ và cho [QueueRules.ABSENT_MINUTES] phút để quay lại.
+     * Hết giờ mà chưa quay lại thì tự lùi, xem [settleAbsences].
+     */
+    fun markAbsent(
+        requestingAccountId: Long,
+        appointmentId: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): BookingActionResult<Unit> = guardNetwork("Không thể báo vắng mặt.") {
+        val entry = ownQueueEntry(requestingAccountId, appointmentId)
+            ?: return@guardNetwork BookingActionResult.Error("Không tìm thấy lượt khám trong hàng đợi của bạn.")
+        if (entry.status != "DANG_CHO_KHAM" && entry.status != AppointmentStatus.IN_PROGRESS) {
+            return@guardNetwork BookingActionResult.Error("Chỉ báo vắng mặt được với bệnh nhân đã check-in.")
+        }
+        if (entry.absentUntil != null) return@guardNetwork BookingActionResult.Error("Lượt này đang chờ bệnh nhân quay lại.")
+        repository.remoteClient?.let { client ->
+            runBlocking { client.putJsonObject("/appointments/$appointmentId/absent", JSONObject()) }
+            return@guardNetwork BookingActionResult.Success(Unit, absentMessage(entry.patientName))
+        }
+        val updated = database.writableDatabase.update(
+            "appointments",
+            ContentValues().apply {
+                put("status", AppointmentStatus.CHECKED_IN)
+                put("absent_until", nowMillis + QueueRules.ABSENT_MINUTES * 60_000L)
+            },
+            "id = ? AND status IN ('DA_CHECK_IN', 'DANG_KHAM') AND absent_until IS NULL",
+            arrayOf(appointmentId.toString())
+        )
+        if (updated != 1) return@guardNetwork BookingActionResult.Error("Lượt khám vừa đổi trạng thái. Vui lòng tải lại hàng đợi.")
+        repository.audit(requestingAccountId, "MARK_ABSENT", "APPOINTMENT", entry.appointmentCode, "Báo vắng mặt số ${entry.queueNumber}")
+        repository.notifyPatientAbout(
+            entry.patientId, requestingAccountId, "Bác sĩ đã gọi số ${entry.queueNumber}",
+            "Hãy quay lại ${entry.roomName} trong ${QueueRules.ABSENT_MINUTES} phút. Quá giờ, lượt của bạn sẽ lùi ${QueueRules.PUSH_BACK_STEPS} số.",
+            NotificationType.QUEUE
+        )
+        BookingActionResult.Success(Unit, absentMessage(entry.patientName))
+    }
+
+    private fun absentMessage(name: String) =
+        "Đã báo $name quay lại trong ${QueueRules.ABSENT_MINUTES} phút. Bạn có thể gọi người tiếp theo."
+
+    /** Bác sĩ gọi lại người vắng mặt vào khám ngay. */
+    fun recall(requestingAccountId: Long, appointmentId: Long): BookingActionResult<Unit> =
+        advanceQueueStatus(requestingAccountId, appointmentId, AppointmentStatus.IN_PROGRESS)
+
+    /** Bệnh nhân bấm "Tôi đã quay lại": giữ nguyên chỗ và báo bác sĩ. */
+    fun confirmReturned(requestingAccountId: Long, appointmentId: Long): BookingActionResult<Unit> =
+        guardNetwork("Không thể báo đã quay lại.") {
+            repository.remoteClient?.let { client ->
+                runBlocking { client.putJsonObject("/appointments/$appointmentId/returned", JSONObject()) }
+                return@guardNetwork BookingActionResult.Success(Unit, "Đã báo bác sĩ là bạn đang ở phòng chờ.")
+            }
+            settleAbsences()
+            val patient = repository.getPatientByAccountId(requestingAccountId)
+                ?: return@guardNetwork BookingActionResult.Error("Không tìm thấy hồ sơ bệnh nhân.")
+            val updated = database.writableDatabase.update(
+                "appointments", ContentValues().apply { putNull("absent_until") },
+                "id = ? AND patient_id = ? AND status = 'DA_CHECK_IN' AND absent_until IS NOT NULL",
+                arrayOf(appointmentId.toString(), patient.id.toString())
+            )
+            if (updated != 1) return@guardNetwork BookingActionResult.Error("Đã quá giờ quay lại, lượt của bạn vừa được lùi xuống.")
+            repository.notifyDoctorAbout(
+                appointmentId, requestingAccountId, "Bệnh nhân đã quay lại", "${patient.fullName} đang ở phòng chờ, có thể gọi vào khám."
+            )
+            BookingActionResult.Success(Unit, "Đã báo bác sĩ là bạn đang ở phòng chờ.")
+        }
+
+    /** Lượt vắng quá giờ thì lùi [QueueRules.PUSH_BACK_STEPS] người. Chạy mỗi lần đọc hàng đợi nên không cần tiến trình nền. */
+    internal fun settleAbsences(nowMillis: Long = System.currentTimeMillis()) {
+        if (isRemote) return // Máy chủ tự xử lý khi trả hàng đợi.
+        val db = database.writableDatabase
+        data class Expired(val id: Long, val patientId: Long, val doctorId: Long, val day: String, val number: Int)
+        val expired = mutableListOf<Expired>()
+        db.rawQuery(
+            """
+            SELECT id, patient_id, doctor_id, SUBSTR(appointment_time, 1, 10), queue_number FROM appointments
+            WHERE absent_until IS NOT NULL AND absent_until <= ? AND status = 'DA_CHECK_IN' ORDER BY absent_until
+            """.trimIndent(), arrayOf(nowMillis.toString())
+        ).use { while (it.moveToNext()) expired += Expired(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), it.getInt(4)) }
+        expired.forEach { item ->
+            db.beginTransaction()
+            try {
+                val waiting = mutableListOf<QueueSlot>()
+                db.rawQuery(
+                    """
+                    SELECT id, queue_number, COALESCE(queue_order, queue_number) FROM appointments
+                    WHERE doctor_id = ? AND appointment_time LIKE ? AND status = 'DA_CHECK_IN' AND queue_number IS NOT NULL
+                    """.trimIndent(), arrayOf(item.doctorId.toString(), "${item.day}%")
+                ).use { while (it.moveToNext()) waiting += QueueSlot(it.getLong(0), it.getInt(1), it.getDouble(2)) }
+                val order = QueueRules.pushBack(waiting, item.id)
+                val updated = db.update(
+                    "appointments",
+                    ContentValues().apply {
+                        putNull("absent_until")
+                        order?.let {
+                            put("queue_order", it)
+                        }
+                    },
+                    "id = ? AND absent_until IS NOT NULL", arrayOf(item.id.toString())
+                )
+                if (updated == 1) {
+                    if (order != null) db.execSQL("UPDATE appointments SET skip_count = skip_count + 1 WHERE id = ?", arrayOf(item.id))
+                    repository.notifyPatientFromSystem(
+                        item.patientId, "Lượt khám số ${item.number}",
+                        if (order != null) "Đã quá giờ quay lại nên lượt của bạn được lùi xuống. Số trên phiếu không đổi."
+                        else "Đã quá giờ quay lại. Phía sau không còn ai nên bạn vẫn giữ lượt, hãy tới phòng khám ngay."
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    /** Hàng đợi trong ngày của bác sĩ, nhìn từ phía bệnh nhân giữ lịch [appointmentId]. */
+    fun getQueueTimeline(requestingAccountId: Long, appointmentId: Long): QueueTimeline? {
+        repository.remoteClient?.let { client ->
+            val data = runBlocking { client.fetchJsonObject("/appointments/$appointmentId/queue") }
+                .let { it.optJSONObject("data") ?: it }
+            val items = data.getJSONArray("spots")
+            return QueueTimeline(
+                roomName = data.optString("room_name", ClinicSchedule.DEFAULT_ROOM),
+                spots = (0 until items.length()).map { index ->
+                    items.getJSONObject(index).let {
+                        QueueSpot(it.getInt("number"), it.getString("status"), it.getBoolean("is_mine"), it.getBoolean("is_absent"))
+                    }
+                },
+                absentUntil = data.optLong("absent_until", 0L).takeIf { it > 0L }
+            )
+        }
+        val patientId = repository.getPatientByAccountId(requestingAccountId)?.id ?: return null
+        val mine = getPatientBookings(patientId, requestingAccountId).firstOrNull { it.appointmentId == appointmentId } ?: return null
+        val spots = mutableListOf<QueueSpot>()
+        database.readableDatabase.rawQuery(
+            """
+            SELECT id, queue_number, status, absent_until FROM appointments
+            WHERE doctor_id = ? AND appointment_time LIKE ? AND queue_number IS NOT NULL
+              AND status IN ('DA_CHECK_IN', 'DANG_KHAM', 'HOAN_THANH')
+            ORDER BY CASE status WHEN 'HOAN_THANH' THEN 0 WHEN 'DANG_KHAM' THEN 1 ELSE 2 END,
+                     COALESCE(queue_order, queue_number), queue_number
+            """.trimIndent(), arrayOf(mine.doctorId.toString(), "${mine.dateIso}%")
+        ).use {
+            while (it.moveToNext()) {
+                spots += QueueSpot(it.getInt(1), it.getString(2), it.getLong(0) == appointmentId, !it.isNull(3))
+            }
+        }
+        return QueueTimeline(mine.roomName, spots, mine.absentUntil)
+    }
+
+    private fun ownQueueEntry(requestingAccountId: Long, appointmentId: Long): QueueEntry? {
+        if (!isRemote && !repository.hasPermission(requestingAccountId, Permission.MANAGE_APPOINTMENTS)) return null
+        return getClinicQueueForStaff(requestingAccountId).firstOrNull { it.appointmentId == appointmentId }
+    }
+
+    private fun isPatientSession(patientId: Long, accountId: Long): Boolean =
+        runCatching { repository.getPatientByAccountId(accountId)?.id == patientId }.getOrDefault(false)
+
+    /** Gọi người đã check-in kế tiếp, bỏ qua người đang vắng mặt. */
     fun callNextPatient(requestingAccountId: Long): BookingActionResult<QueueEntry> =
         guardNetwork("Không thể gọi bệnh nhân.") {
             val next = getClinicQueueForStaff(requestingAccountId)
-                .filter { it.status == "DANG_CHO_KHAM" }
-                .minWithOrNull(compareBy<QueueEntry> { it.dateIso }.thenBy { it.queueNumber ?: Int.MAX_VALUE })
-                ?: return@guardNetwork BookingActionResult.Error("Không còn bệnh nhân nào đang chờ.")
+                .filter { it.status == "DANG_CHO_KHAM" && it.absentUntil == null }
+                .minWithOrNull(compareBy<QueueEntry> { it.dateIso }.thenBy { it.order })
+                ?: return@guardNetwork BookingActionResult.Error("Không còn bệnh nhân nào đang có mặt chờ khám.")
             when (val result = advanceQueueStatus(requestingAccountId, next.appointmentId, AppointmentStatus.IN_PROGRESS)) {
                 is BookingActionResult.Success -> BookingActionResult.Success(next, result.message)
                 is BookingActionResult.Error -> result
@@ -653,13 +890,14 @@ class BookingCheckInRepository(
             arrayOf("$dateIso%", doctorId.toString())
         ).use { if (it.moveToFirst()) it.getInt(0) + 1 else 101 }
 
-    private fun countAheadInQueue(myQueueNumber: Int, dateIso: String, doctorId: Long): Int =
+    private fun countAheadInQueue(myOrder: Double, dateIso: String, doctorId: Long): Int =
         database.readableDatabase.rawQuery(
             """
             SELECT COUNT(*) FROM appointments
-            WHERE status IN ('DA_CHECK_IN', 'DANG_KHAM') AND queue_number < ? AND appointment_time LIKE ? AND doctor_id = ?
+            WHERE (status = 'DANG_KHAM' OR status = 'DA_CHECK_IN' AND COALESCE(queue_order, queue_number) < CAST(? AS REAL))
+              AND appointment_time LIKE ? AND doctor_id = ?
             """.trimIndent(),
-            arrayOf(myQueueNumber.toString(), "$dateIso%", doctorId.toString())
+            arrayOf(myOrder.toString(), "$dateIso%", doctorId.toString())
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     /** Token cũ còn hạn thì dùng lại để mã QR trên màn hình không đổi mỗi lần tải. */

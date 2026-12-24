@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.medcare.data.AuthenticatedAccount
@@ -23,7 +24,7 @@ fun AdminApp(
     onRetryConnection: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
-    var selectedDestination by remember(account.accountId) {
+    var selectedDestination by rememberSaveable(account.accountId) {
         mutableStateOf(AdminDestination.ACCOUNTS)
     }
 
@@ -32,7 +33,8 @@ fun AdminApp(
     }
 
     MedCareRoleScaffold(
-        destinations = AdminDestination.entries,
+        // Bảo mật mở từ trang Cá nhân để thanh dưới còn đủ chỗ cho năm mục chính.
+        destinations = AdminDestination.entries - AdminDestination.SECURITY,
         selectedDestination = selectedDestination,
         onSelectDestination = { selectedDestination = it },
         isOnline = isOnline,
@@ -45,6 +47,18 @@ fun AdminApp(
                 onNotificationClick = openAuditLog,
                 accountId = account.accountId,
                 repository = repository,
+                onProfileClick = navigateToProfile
+            )
+            AdminDestination.REVENUE -> AdminRevenueScreen(
+                accountId = account.accountId,
+                repository = repository,
+                onNotificationClick = openAuditLog,
+                onProfileClick = navigateToProfile
+            )
+            AdminDestination.REVIEWS -> AdminReviewsScreen(
+                accountId = account.accountId,
+                repository = repository,
+                onNotificationClick = openAuditLog,
                 onProfileClick = navigateToProfile
             )
             AdminDestination.AUDIT_LOG -> AdminAuditLogScreen(

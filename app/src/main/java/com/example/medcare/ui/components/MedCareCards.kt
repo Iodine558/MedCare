@@ -168,6 +168,7 @@ fun MedCareFilterChip(
         interactionSource = interactionSource,
         color = containerColor,
         shape = MaterialTheme.shapes.extraLarge,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = if (selected) 2.dp else 0.dp,
         modifier = modifier.pressScale(interactionSource, 0.95f).defaultMinSize(minHeight = 40.dp)
     ) {

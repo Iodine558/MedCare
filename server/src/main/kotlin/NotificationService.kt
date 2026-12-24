@@ -85,6 +85,44 @@ class NotificationService(
         ).use { it.setLong(1, notificationId); it.executeUpdate() }
     }
 
+    @Volatile
+    private var messaging: FirebaseMessaging? = null
+
+    /** Gọi bệnh nhân quay lại. Tin hết hạn cùng đồng hồ nên không cần gửi lại nếu lỗi. */
+    fun sendQueueAbsence(appointmentId: Long, absentUntil: Long, roomName: String) {
+        val sender = messaging ?: return
+        worker.execute {
+            try {
+                val targets = database.query { connection ->
+                    connection.select(
+                        """
+                        SELECT d.token, d.account_id FROM dbo.notification_devices d
+                        JOIN dbo.patients p ON p.account_id = d.account_id
+                        JOIN dbo.appointments a ON a.patient_id = p.id WHERE a.id = ?
+                        """.trimIndent(), appointmentId
+                    ) { it.getString(1) to it.getLong(2) }
+                }
+                targets.forEach { (token, accountId) ->
+                    sender.send(
+                        Message.builder().setToken(token)
+                            .setAndroidConfig(
+                                AndroidConfig.builder().setPriority(AndroidConfig.Priority.HIGH)
+                                    .setTtl((absentUntil - System.currentTimeMillis()).coerceAtLeast(0)).build()
+                            )
+                            .putData("type", "queue_absent")
+                            .putData("account_id", accountId.toString())
+                            .putData("event_id", appointmentId.toString())
+                            .putData("absent_until", absentUntil.toString())
+                            .putData("room_name", roomName)
+                            .build()
+                    )
+                }
+            } catch (error: Exception) {
+                log.warn("Queue absence push failed", error)
+            }
+        }
+    }
+
     fun start() {
         if (!enabled) {
             log.info("FCM delivery is disabled")
@@ -95,6 +133,7 @@ class NotificationService(
             .build()
         val app = FirebaseApp.initializeApp(options, "medcare-notifications")
         val messaging = FirebaseMessaging.getInstance(app)
+        this.messaging = messaging
         worker.scheduleWithFixedDelay({
             try {
                 for (i in 0 until 100) {
