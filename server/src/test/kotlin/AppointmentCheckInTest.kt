@@ -38,6 +38,7 @@ class AppointmentCheckInTest {
                             id BIGINT PRIMARY KEY, appointment_code TEXT, patient_id BIGINT, doctor_id BIGINT,
                             appointment_time TIMESTAMP, status TEXT, reason TEXT, queue_number INT, room_name TEXT,
                             checked_in_at TIMESTAMP, checkin_qr_token TEXT, checkin_qr_expires_at TIMESTAMP,
+                            use_insurance SMALLINT DEFAULT 0, xray_suggested SMALLINT DEFAULT 0,
                             absent_until BIGINT, queue_order DOUBLE PRECISION, skip_count INT DEFAULT 0
                         );
                         CREATE TABLE dbo.audit_logs(

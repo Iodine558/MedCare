@@ -804,21 +804,33 @@ GO
 -- Nâng cấp: giờ kê đơn, hàng đợi vắng mặt, đánh giá có bằng chứng, ảnh phim và doanh thu BHYT.
 -- Chạy lại nhiều lần không lỗi. Phải chạy trước khi đưa bản máy chủ mới lên.
 IF COL_LENGTH('dbo.appointments', 'use_insurance') IS NULL
-    ALTER TABLE dbo.appointments ADD
-        use_insurance SMALLINT NOT NULL CONSTRAINT DF_appointments_use_insurance DEFAULT 0,
-        xray_suggested SMALLINT NOT NULL CONSTRAINT DF_appointments_xray_suggested DEFAULT 0,
-        absent_until BIGINT NULL,
-        queue_order FLOAT NULL,
-        skip_count INT NOT NULL CONSTRAINT DF_appointments_skip_count DEFAULT 0;
+    ALTER TABLE dbo.appointments ADD use_insurance SMALLINT NOT NULL
+        CONSTRAINT DF_appointments_use_insurance DEFAULT 0;
+IF COL_LENGTH('dbo.appointments', 'xray_suggested') IS NULL
+    ALTER TABLE dbo.appointments ADD xray_suggested SMALLINT NOT NULL
+        CONSTRAINT DF_appointments_xray_suggested DEFAULT 0;
+IF COL_LENGTH('dbo.appointments', 'absent_until') IS NULL
+    ALTER TABLE dbo.appointments ADD absent_until BIGINT NULL;
+IF COL_LENGTH('dbo.appointments', 'queue_order') IS NULL
+    ALTER TABLE dbo.appointments ADD queue_order FLOAT NULL;
+IF COL_LENGTH('dbo.appointments', 'skip_count') IS NULL
+    ALTER TABLE dbo.appointments ADD skip_count INT NOT NULL
+        CONSTRAINT DF_appointments_skip_count DEFAULT 0;
 IF COL_LENGTH('dbo.prescriptions', 'prescribed_at') IS NULL
-    ALTER TABLE dbo.prescriptions ADD prescribed_at DATETIME2(0) NULL, start_date DATE NULL, duration_days INT NULL;
+    ALTER TABLE dbo.prescriptions ADD prescribed_at DATETIME2(0) NULL;
+IF COL_LENGTH('dbo.prescriptions', 'start_date') IS NULL
+    ALTER TABLE dbo.prescriptions ADD start_date DATE NULL;
+IF COL_LENGTH('dbo.prescriptions', 'duration_days') IS NULL
+    ALTER TABLE dbo.prescriptions ADD duration_days INT NULL;
 IF COL_LENGTH('dbo.results', 'image_ref') IS NULL
     ALTER TABLE dbo.results ADD image_ref NVARCHAR(100) NULL;
 IF COL_LENGTH('dbo.charges', 'insurance_minor') IS NULL
-    ALTER TABLE dbo.charges ADD
-        insurance_minor INT NOT NULL CONSTRAINT DF_charges_insurance_minor DEFAULT 0,
-        created_at DATETIME2(0) NULL,
-        paid_at DATETIME2(0) NULL;
+    ALTER TABLE dbo.charges ADD insurance_minor INT NOT NULL
+        CONSTRAINT DF_charges_insurance_minor DEFAULT 0;
+IF COL_LENGTH('dbo.charges', 'created_at') IS NULL
+    ALTER TABLE dbo.charges ADD created_at DATETIME2(0) NULL;
+IF COL_LENGTH('dbo.charges', 'paid_at') IS NULL
+    ALTER TABLE dbo.charges ADD paid_at DATETIME2(0) NULL;
 GO
 
 IF OBJECT_ID(N'dbo.media_files', N'U') IS NULL

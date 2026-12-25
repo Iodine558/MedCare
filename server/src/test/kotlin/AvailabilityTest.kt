@@ -44,7 +44,8 @@ class AvailabilityTest {
                             appointment_time TIMESTAMP, status TEXT, reason TEXT, queue_number INT,
                             room_name TEXT, checked_in_at TIMESTAMP,
                             checkin_qr_token TEXT, checkin_qr_expires_at TIMESTAMP,
-                            use_insurance SMALLINT DEFAULT 0, xray_suggested SMALLINT DEFAULT 0
+                            use_insurance SMALLINT DEFAULT 0, xray_suggested SMALLINT DEFAULT 0,
+                            absent_until BIGINT, queue_order DOUBLE PRECISION, skip_count INT DEFAULT 0
                         );
                         INSERT INTO dbo.patients VALUES (10, 1, 'Patient One'), (20, 2, 'Patient Two');
                         INSERT INTO dbo.doctors VALUES (30, 3), (40, 4);

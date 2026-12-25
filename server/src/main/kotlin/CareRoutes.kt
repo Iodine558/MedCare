@@ -328,7 +328,7 @@ internal fun Route.careRoutes(database: Database, notifications: NotificationSer
             c.settleAbsences()
             val mine = c.select(
                 """
-                SELECT a.* FROM dbo.appointments a JOIN dbo.patients p ON p.id = a.patient_id
+                SELECT $APPOINTMENT_COLUMNS_A FROM dbo.appointments a JOIN dbo.patients p ON p.id = a.patient_id
                 WHERE a.id = ? AND p.account_id = ?
                 """.trimIndent(), id, call.accountId()
             ) { it.appointment() }.firstOrNull() ?: fail(HttpStatusCode.NotFound, "Không tìm thấy lịch khám.")

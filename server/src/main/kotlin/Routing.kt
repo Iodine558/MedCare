@@ -491,6 +491,15 @@ private fun ResultSet.doctor(): DoctorDto = DoctorDto(
     specialty = optionalString("specialty")
 )
 
+internal const val APPOINTMENT_COLUMNS =
+    "id, appointment_code, patient_id, doctor_id, appointment_time, status, reason, queue_number, room_name, " +
+        "checked_in_at, checkin_qr_token, checkin_qr_expires_at, use_insurance, xray_suggested, absent_until, queue_order, skip_count"
+
+internal const val APPOINTMENT_COLUMNS_A =
+    "a.id, a.appointment_code, a.patient_id, a.doctor_id, a.appointment_time, a.status, a.reason, a.queue_number, " +
+        "a.room_name, a.checked_in_at, a.checkin_qr_token, a.checkin_qr_expires_at, a.use_insurance, " +
+        "a.xray_suggested, a.absent_until, a.queue_order, a.skip_count"
+
 internal fun ResultSet.appointment(): AppointmentDto = AppointmentDto(
     id = getLong("id"),
     code = getString("appointment_code"),
@@ -1612,7 +1621,7 @@ fun Application.configureRouting(
                         s.setInt(8, if (request.xraySuggested) 1 else 0)
                     }
                     notifications.recordDoctorBooking(connection, id, request.doctorId)
-                    connection.prepareStatement("SELECT * FROM dbo.appointments WHERE id=?").use { s ->
+                    connection.prepareStatement("SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE id=?").use { s ->
                         s.setLong(1, id); s.executeQuery().use { r -> r.next(); r.appointment() }
                     }
                 }
@@ -1705,7 +1714,7 @@ fun Application.configureRouting(
                         statement.executeUpdate() == 1
                     }
                     if (!updated) return@transaction null
-                    connection.prepareStatement("SELECT * FROM dbo.appointments WHERE id = ?").use { statement ->
+                    connection.prepareStatement("SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE id = ?").use { statement ->
                         statement.setLong(1, appointmentId)
                         statement.executeQuery().use { result -> result.next(); result.appointment() }
                     }
@@ -1738,7 +1747,7 @@ fun Application.configureRouting(
                         statement.executeUpdate() == 1
                     }
                     if (!updated) return@transaction null
-                    connection.prepareStatement("SELECT * FROM dbo.appointments WHERE id = ?").use { statement ->
+                    connection.prepareStatement("SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE id = ?").use { statement ->
                         statement.setLong(1, appointmentId)
                         statement.executeQuery().use { result -> result.next(); result.appointment() }
                     }
@@ -1810,7 +1819,7 @@ fun Application.configureRouting(
                     }
                     connection.audit(call.accountId(), "APPOINTMENT_$status", "APPOINTMENT", appointmentId, "Từ $existingStatus sang $status")
                     connection.prepareStatement(
-                        "SELECT * FROM dbo.appointments WHERE id = ?"
+                        "SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE id = ?"
                     ).use { statement ->
                         statement.setLong(1, appointmentId)
                         statement.executeQuery().use { result ->
@@ -1833,7 +1842,7 @@ fun Application.configureRouting(
                     connection.settleAbsences()
                     connection.prepareStatement(
                         """
-                        SELECT a.*, p.full_name AS patient_name, d.full_name AS doctor_name, d.specialty AS doctor_specialty
+                        SELECT $APPOINTMENT_COLUMNS_A, p.full_name AS patient_name, d.full_name AS doctor_name, d.specialty AS doctor_specialty
                         FROM dbo.appointments a JOIN dbo.patients p ON p.id=a.patient_id
                         JOIN dbo.doctors d ON d.id=a.doctor_id
                         ${if (doctorId == null) "" else "WHERE a.doctor_id = ?"} ORDER BY a.appointment_time DESC
@@ -2199,7 +2208,7 @@ private fun account(database: Database, id: Long): AccountDto = database.query {
 
 /** Lấy số cho lịch của hôm nay; giữ số cũ nếu đã có. Gọi sau khi khóa hàng đợi. */
 private fun Connection.queueNumberForToday(appointmentId: Long): Int {
-    val visit = select("SELECT * FROM dbo.appointments WHERE id = ?", appointmentId) { it.appointment() }.first()
+    val visit = select("SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE id = ?", appointmentId) { it.appointment() }.first()
     val day = LocalDateTime.parse(visit.time).toLocalDate()
     if (day != clinicNow().toLocalDate()) fail(HttpStatusCode.Conflict, "Chỉ check-in được trong ngày khám.")
     return visit.queueNumber ?: nextQueueNumber(visit.doctorId, day)
@@ -2222,8 +2231,8 @@ internal fun doctorIdForAccount(connection: Connection, accountId: Long): Long? 
     }
 
 private fun appointments(database: Database, patientId: Long, doctorId: Long?): List<AppointmentDto> = database.query { c ->
-    val sql = if (doctorId == null) "SELECT * FROM dbo.appointments WHERE patient_id=? ORDER BY appointment_time DESC"
-    else "SELECT * FROM dbo.appointments WHERE doctor_id=? ORDER BY appointment_time DESC"
+    val sql = if (doctorId == null) "SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE patient_id=? ORDER BY appointment_time DESC"
+    else "SELECT $APPOINTMENT_COLUMNS FROM dbo.appointments WHERE doctor_id=? ORDER BY appointment_time DESC"
     c.prepareStatement(sql).use { s ->
         s.setLong(1, doctorId ?: patientId); s.executeQuery().use { r -> buildList { while (r.next()) add(r.appointment()) } }
     }
@@ -2233,7 +2242,7 @@ private fun patientAppointments(database: Database, patientId: Long): List<Appoi
     c.settleAbsences()
     c.prepareStatement(
         """
-        SELECT a.*, p.full_name AS patient_name, d.full_name AS doctor_name, d.specialty AS doctor_specialty
+        SELECT $APPOINTMENT_COLUMNS_A, p.full_name AS patient_name, d.full_name AS doctor_name, d.specialty AS doctor_specialty
         FROM dbo.appointments a
         JOIN dbo.patients p ON p.id=a.patient_id
         JOIN dbo.doctors d ON d.id=a.doctor_id
