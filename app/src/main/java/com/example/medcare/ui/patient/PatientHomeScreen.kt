@@ -5,6 +5,7 @@ import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
@@ -247,7 +248,12 @@ fun PatientHomeScreen(
         }
         val loaded: UiState<PatientHomeData> = withContext(Dispatchers.IO) {
             runCatching {
-                val patient = repository.getPatientByAccountId(accountId)
+                val patient = try {
+                    repository.getPatientByAccountId(accountId)
+                } catch (error: Exception) {
+                    Log.e("PatientHome", "Unable to load patient account=$accountId", error)
+                    throw error
+                }
                 if (patient == null) {
                     UiState.Empty(
                         title = "Chưa có hồ sơ bệnh nhân",
@@ -255,21 +261,41 @@ fun PatientHomeScreen(
                         actionLabel = "Tải lại"
                     )
                 } else {
-
-                    val prescriptions = repository.getPrescriptionsForPatient(patient.id, accountId)
-                    val latestVitalsEncounter = repository.getEncountersForPatient(patient.id, accountId)
-                        .firstOrNull { it.vitals != null }
+                    val prescriptions = runCatching {
+                        repository.getPrescriptionsForPatient(patient.id, accountId)
+                    }.onFailure {
+                        Log.e("PatientHome", "Unable to load prescriptions patient=${patient.id}", it)
+                    }.getOrDefault(emptyList())
+                    val latestVitalsEncounter = runCatching {
+                        repository.getEncountersForPatient(patient.id, accountId)
+                            .firstOrNull { it.vitals != null }
+                    }.onFailure {
+                        Log.e("PatientHome", "Unable to load encounters patient=${patient.id}", it)
+                    }.getOrNull()
                     // Hết đợt uống thì ngừng nhắc, vì đơn đó không còn hiện để người dùng tự tắt.
                     val finished = prescriptions.filter { it.phase() == MedicationPhase.FINISHED }.map { it.id }.toSet()
-                    MedicationReminderManager.getForAccount(context, accountId)
-                        .filter { it.prescriptionId in finished }
-                        .forEach { MedicationReminderManager.remove(context, it) }
-                    val medicationReminders =
+                    val medicationReminders = runCatching {
                         MedicationReminderManager.getForAccount(context, accountId)
+                            .filter { it.prescriptionId in finished }
+                            .also { remindersToRemove ->
+                                remindersToRemove.forEach { MedicationReminderManager.remove(context, it) }
+                            }
+                        MedicationReminderManager.getForAccount(context, accountId)
+                    }.onFailure {
+                        Log.e("PatientHome", "Unable to load medication reminders account=$accountId", it)
+                    }.getOrDefault(emptyList())
                     val bookingRepository = BookingCheckInRepository(context, appointmentRepository = repository)
-                    val bookings = bookingRepository.getPatientBookings(patient.id, accountId)
+                    val bookings = runCatching {
+                        bookingRepository.getPatientBookings(patient.id, accountId)
+                    }.onFailure {
+                        Log.e("PatientHome", "Unable to load bookings patient=${patient.id}", it)
+                    }.getOrDefault(emptyList())
                     val queue = bookings.firstOrNull { it.isUpcoming && it.status in AppointmentStatus.inClinic }
-                        ?.let { bookingRepository.getQueueTimeline(accountId, it.appointmentId) }
+                        ?.let {
+                            runCatching {
+                                bookingRepository.getQueueTimeline(accountId, it.appointmentId)
+                            }.getOrNull()
+                        }
                     UiState.Success(
                         PatientHomeData(
                             patient = patient,
@@ -284,9 +310,11 @@ fun PatientHomeScreen(
                     )
                 }
             }.getOrElse {
+                val errorDetail = it.javaClass.simpleName
+                Log.e("PatientHome", "Unable to build patient home account=$accountId: $errorDetail", it)
                 UiState.Error(
                     title = "Không thể tải trang chủ",
-                    message = "Đã xảy ra lỗi khi đọc dữ liệu hồ sơ bệnh nhân.",
+                    message = "Đã xảy ra lỗi khi đọc dữ liệu hồ sơ bệnh nhân ($errorDetail).",
                     isOffline = !isOnline
                 )
             }

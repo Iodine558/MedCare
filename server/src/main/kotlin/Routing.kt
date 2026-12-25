@@ -2270,7 +2270,7 @@ private fun results(database: Database, patientId: Long): List<LabResultDto> = d
 }
 
 private fun labOrders(database: Database, patientId: Long): List<LabOrderDto> = database.query { c ->
-    c.prepareStatement(
+    val fullSql =
         """
         SELECT o.id AS order_id, o.order_code, o.order_type, o.description, o.status AS order_status,
                d.full_name AS doctor_name, r.id AS result_id, r.result_code, r.patient_id AS result_patient_id,
@@ -2279,8 +2279,19 @@ private fun labOrders(database: Database, patientId: Long): List<LabOrderDto> = 
         LEFT JOIN dbo.results r ON r.order_id=o.id
         WHERE o.patient_id=? ORDER BY o.id DESC
         """.trimIndent()
-    ).use { s ->
-        s.setLong(1, patientId); s.executeQuery().use { r ->
+    val coreSql =
+        """
+        SELECT o.id AS order_id, o.order_code, o.order_type, o.description, o.status AS order_status,
+               d.full_name AS doctor_name, r.id AS result_id, r.result_code, r.patient_id AS result_patient_id,
+               r.result_value, r.unit, r.reference_range, r.status AS result_status, r.result_time
+        FROM dbo.orders o JOIN dbo.doctors d ON d.id=o.doctor_id
+        LEFT JOIN dbo.results r ON r.order_id=o.id
+        WHERE o.patient_id=? ORDER BY o.id DESC
+        """.trimIndent()
+    val readRows: (String) -> List<LabOrderDto> = { sql ->
+        c.prepareStatement(sql).use { s ->
+            s.setLong(1, patientId)
+            s.executeQuery().use { r ->
             buildList {
                 while (r.next()) {
                     val result = r.getLong("result_id").let {
@@ -2288,14 +2299,22 @@ private fun labOrders(database: Database, patientId: Long): List<LabOrderDto> = 
                             it, r.getString("result_code"), r.getLong("order_id"),
                             r.getLong("result_patient_id"), r.optionalString("result_value"),
                             r.optionalString("unit"), r.optionalString("reference_range"),
-                            r.getString("result_status"), r.isoDateTime("result_time"), r.optionalString("image_ref")
+                            r.getString("result_status"), r.isoDateTime("result_time"),
+                            r.optionalString("image_ref")
                         )
                     }
                     add(LabOrderDto(r.getLong("order_id"), r.getString("order_code"), r.getString("order_type"),
-                        r.getString("description"), r.getString("order_status"), r.getString("doctor_name"), result, r.optionalLong("encounter_id")))
+                        r.getString("description"), r.getString("order_status"), r.getString("doctor_name"), result,
+                        if (sql == fullSql) r.optionalLong("encounter_id") else null))
                 }
             }
+            }
         }
+    }
+    try {
+        readRows(fullSql)
+    } catch (_: java.sql.SQLException) {
+        readRows(coreSql)
     }
 }
 

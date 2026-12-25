@@ -1,5 +1,6 @@
 package com.example.medcare.ui.patient
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -167,6 +168,7 @@ fun PatientAppointmentsScreen(
                     )
                 }
             }.getOrElse {
+                Log.e("PatientAppointments", "Unable to load appointments account=$accountId", it)
                 UiState.Error(
                     title = "Không thể tải lịch khám",
                     message = "Đã xảy ra lỗi khi đọc danh sách lịch khám."

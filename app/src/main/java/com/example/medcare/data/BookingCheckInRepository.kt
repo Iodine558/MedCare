@@ -759,7 +759,8 @@ class BookingCheckInRepository(
 
     /** Hàng đợi trong ngày của bác sĩ, nhìn từ phía bệnh nhân giữ lịch [appointmentId]. */
     fun getQueueTimeline(requestingAccountId: Long, appointmentId: Long): QueueTimeline? {
-        repository.remoteClient?.let { client ->
+        if (isRemote) {
+            val client = repository.remoteClient ?: return null
             val data = runBlocking { client.fetchJsonObject("/appointments/$appointmentId/queue") }
                 .let { it.optJSONObject("data") ?: it }
             val items = data.getJSONArray("spots")
