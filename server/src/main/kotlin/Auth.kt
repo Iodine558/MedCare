@@ -63,8 +63,8 @@ fun Application.configureAuth(database: Database) {
                 val fullName = request.fullName.trim()
                 val identifier = request.identifier.trim()
                 val phone = request.phone.filter(Char::isDigit)
-                if (fullName.length !in 2..100) {
-                    call.respond(HttpStatusCode.BadRequest, ApiError("Họ và tên phải có từ 2 đến 100 ký tự."))
+                ProfileCheck.requiredNameError(fullName)?.let {
+                    call.respond(HttpStatusCode.BadRequest, ApiError(it))
                     return@post
                 }
                 if (!identifier.matches(Regex("""\d{9,12}"""))) {

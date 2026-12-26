@@ -156,8 +156,8 @@ class MedCareRepository(
         val normalizedName = fullName.trim()
         val normalizedIdentifier = identifier.trim()
         val normalizedPhone = phone.filter(Char::isDigit)
-        if (normalizedName.length !in 2..100) {
-            return PatientRegistrationResult.Failure("Họ và tên phải có từ 2 đến 100 ký tự.")
+        ProfileValidation.requiredNameError(normalizedName)?.let {
+            return PatientRegistrationResult.Failure(it)
         }
         if (normalizedIdentifier.length !in 9..12 || normalizedIdentifier.any { !it.isDigit() }) {
             return PatientRegistrationResult.Failure("Số CCCD/CMND phải gồm 9 đến 12 chữ số.")
@@ -1661,15 +1661,15 @@ class MedCareRepository(
         val profileCode = request.profileCode?.trim().orEmpty()
         val specialty = request.specialty?.trim().orEmpty()
 
-        if (username.isBlank() || identifier.isBlank() || password.isBlank() || displayName.isBlank()) {
-            return AccountProvisionResult.Error("Vui lòng nhập đầy đủ họ tên, tên đăng nhập, mã định danh và mật khẩu.")
-        }
-        if (password.length < 8) {
-            return AccountProvisionResult.Error("Mật khẩu phải có ít nhất 8 ký tự.")
-        }
-        if (request.role == UserRole.DOCTOR && (profileCode.isBlank() || specialty.isBlank())) {
-            return AccountProvisionResult.Error("Tài khoản bác sĩ cần có mã hành nghề và chuyên khoa.")
-        }
+        ProfileValidation.validateAccountProvision(
+            displayName = displayName,
+            username = username,
+            identifier = identifier,
+            password = password,
+            roleCode = request.role.code,
+            profileCode = profileCode,
+            specialty = specialty
+        )?.let { return AccountProvisionResult.Error(it) }
 
         if (useRemoteApi) {
             return runCatching {
@@ -2596,23 +2596,29 @@ class MedCareRepository(
         }
 
         val trimmedName = fullName.trim()
-        if (trimmedName.isEmpty()) {
-            return PatientOperationResult.Error("Họ và tên bệnh nhân không được để trống")
-        }
         val trimmedCard = identityCard?.trim()?.ifEmpty { null }
+        val trimmedDob = dateOfBirth?.trim()?.ifEmpty { null }
+        val trimmedGender = gender?.trim()?.ifEmpty { null }
         val trimmedPhone = phone?.trim()?.ifEmpty { null }
-        if (trimmedPhone != null && (trimmedPhone.length < 8 || !trimmedPhone.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
-            return PatientOperationResult.Error("Số điện thoại không hợp lệ")
-        }
+        val trimmedAddress = address?.trim()?.ifEmpty { null }
+        ProfileValidation.validatePatientProfile(
+            fullName = trimmedName,
+            identityCard = trimmedCard,
+            dateOfBirth = trimmedDob,
+            gender = trimmedGender,
+            phone = trimmedPhone,
+            address = trimmedAddress
+        )?.let { return PatientOperationResult.Error(it) }
+        val normalizedDob = trimmedDob?.let { ProfileValidation.toIsoDate(it) }
 
         if (useRemoteApi) {
             val body = JSONObject().apply {
                 put("full_name", trimmedName)
                 put("identity_card", trimmedCard)
-                put("date_of_birth", dateOfBirth?.trim()?.ifEmpty { null })
-                put("gender", gender?.trim()?.ifEmpty { null })
+                put("date_of_birth", normalizedDob)
+                put("gender", trimmedGender)
                 put("phone", trimmedPhone)
-                put("address", address?.trim()?.ifEmpty { null })
+                put("address", trimmedAddress)
             }
             return try {
                 val response = runBlocking {
@@ -2671,10 +2677,10 @@ class MedCareRepository(
             put("medical_record_code", medicalRecordCode)
             put("full_name", trimmedName)
             trimmedCard?.let { put("identity_card", it) }
-            dateOfBirth?.trim()?.ifEmpty { null }?.let { put("date_of_birth", it) }
-            gender?.trim()?.ifEmpty { null }?.let { put("gender", it) }
+            normalizedDob?.let { put("date_of_birth", it) }
+            trimmedGender?.let { put("gender", it) }
             trimmedPhone?.let { put("phone", it) }
-            address?.trim()?.ifEmpty { null }?.let { put("address", it) }
+            trimmedAddress?.let { put("address", it) }
         }
         val patientId = db.insert("patients", null, values)
         if (patientId == -1L) {
@@ -2688,10 +2694,10 @@ class MedCareRepository(
                 medicalRecordCode = medicalRecordCode,
                 fullName = trimmedName,
                 identityCard = trimmedCard,
-                dateOfBirth = dateOfBirth?.trim()?.ifEmpty { null },
-                gender = gender?.trim()?.ifEmpty { null },
+                dateOfBirth = normalizedDob,
+                gender = trimmedGender,
                 phone = trimmedPhone,
-                address = address?.trim()?.ifEmpty { null }
+                address = trimmedAddress
             )
         )
     }
@@ -2714,16 +2720,23 @@ class MedCareRepository(
         }
 
         val trimmedName = fullName.trim()
-        if (trimmedName.isEmpty()) {
-            return PatientOperationResult.Error("Họ và tên bệnh nhân không được để trống")
-        }
-
+        val trimmedCode = medicalRecordCode?.trim()?.ifEmpty { null }
         val trimmedCard = identityCard?.trim()?.ifEmpty { null }
+        val trimmedDob = dateOfBirth?.trim()?.ifEmpty { null }
+        val trimmedGender = gender?.trim()?.ifEmpty { null }
         val trimmedPhone = phone?.trim()?.ifEmpty { null }
+        val trimmedAddress = address?.trim()?.ifEmpty { null }
 
-        if (trimmedPhone != null && (trimmedPhone.length < 8 || !trimmedPhone.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
-            return PatientOperationResult.Error("Số điện thoại không hợp lệ")
-        }
+        ProfileValidation.validatePatientProfile(
+            fullName = trimmedName,
+            identityCard = trimmedCard,
+            dateOfBirth = trimmedDob,
+            gender = trimmedGender,
+            phone = trimmedPhone,
+            medicalRecordCode = trimmedCode,
+            address = trimmedAddress
+        )?.let { return PatientOperationResult.Error(it) }
+        val normalizedDob = trimmedDob?.let { ProfileValidation.toIsoDate(it) }
 
         val db = database.writableDatabase
 
@@ -2738,7 +2751,7 @@ class MedCareRepository(
             }
         }
 
-        val finalCode = medicalRecordCode?.trim()?.ifEmpty { null } ?: run {
+        val finalCode = trimmedCode ?: run {
             newRecordCode("BN")
         }
 
@@ -2755,10 +2768,10 @@ class MedCareRepository(
             put("medical_record_code", finalCode)
             put("full_name", trimmedName)
             trimmedCard?.let { put("identity_card", it) }
-            dateOfBirth?.trim()?.ifEmpty { null }?.let { put("date_of_birth", it) }
-            gender?.trim()?.ifEmpty { null }?.let { put("gender", it) }
+            normalizedDob?.let { put("date_of_birth", it) }
+            trimmedGender?.let { put("gender", it) }
             trimmedPhone?.let { put("phone", it) }
-            address?.trim()?.ifEmpty { null }?.let { put("address", it) }
+            trimmedAddress?.let { put("address", it) }
         }
 
         val newId = db.insert("patients", null, cv)
@@ -2772,10 +2785,10 @@ class MedCareRepository(
             medicalRecordCode = finalCode,
             fullName = trimmedName,
             identityCard = trimmedCard,
-            dateOfBirth = dateOfBirth?.trim()?.ifEmpty { null },
-            gender = gender?.trim()?.ifEmpty { null },
+            dateOfBirth = normalizedDob,
+            gender = trimmedGender,
             phone = trimmedPhone,
-            address = address?.trim()?.ifEmpty { null }
+            address = trimmedAddress
         )
 
         return PatientOperationResult.Success(newPatient)
@@ -2800,25 +2813,30 @@ class MedCareRepository(
             ?: return PatientOperationResult.Error("Không tìm thấy hồ sơ bệnh nhân cần cập nhật")
 
         val trimmedName = fullName.trim()
-        if (trimmedName.isEmpty()) {
-            return PatientOperationResult.Error("Họ và tên bệnh nhân không được để trống")
-        }
-
         val trimmedCard = identityCard?.trim()?.ifEmpty { null }
+        val trimmedDob = dateOfBirth?.trim()?.ifEmpty { null }
+        val trimmedGender = gender?.trim()?.ifEmpty { null }
         val trimmedPhone = phone?.trim()?.ifEmpty { null }
+        val trimmedAddress = address?.trim()?.ifEmpty { null }
 
-        if (trimmedPhone != null && (trimmedPhone.length < 8 || !trimmedPhone.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
-            return PatientOperationResult.Error("Số điện thoại không hợp lệ")
-        }
+        ProfileValidation.validatePatientProfile(
+            fullName = trimmedName,
+            identityCard = trimmedCard,
+            dateOfBirth = trimmedDob,
+            gender = trimmedGender,
+            phone = trimmedPhone,
+            address = trimmedAddress
+        )?.let { return PatientOperationResult.Error(it) }
+        val normalizedDob = trimmedDob?.let { ProfileValidation.toIsoDate(it) }
 
         if (useRemoteApi) {
             val body = JSONObject().apply {
                 put("full_name", trimmedName)
                 put("identity_card", trimmedCard ?: JSONObject.NULL)
-                put("date_of_birth", dateOfBirth?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
-                put("gender", gender?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+                put("date_of_birth", normalizedDob ?: JSONObject.NULL)
+                put("gender", trimmedGender ?: JSONObject.NULL)
                 put("phone", trimmedPhone ?: JSONObject.NULL)
-                put("address", address?.trim()?.ifEmpty { null } ?: JSONObject.NULL)
+                put("address", trimmedAddress ?: JSONObject.NULL)
             }
             val response = runBlocking {
                 apiClient!!.putJsonObject("/patients/$patientId", body)
@@ -2847,10 +2865,10 @@ class MedCareRepository(
         val cv = ContentValues().apply {
             put("full_name", trimmedName)
             put("identity_card", trimmedCard)
-            put("date_of_birth", dateOfBirth?.trim()?.ifEmpty { null })
-            put("gender", gender?.trim()?.ifEmpty { null })
+            put("date_of_birth", normalizedDob)
+            put("gender", trimmedGender)
             put("phone", trimmedPhone)
-            put("address", address?.trim()?.ifEmpty { null })
+            put("address", trimmedAddress)
         }
 
         val rows = db.update("patients", cv, "id = ?", arrayOf(patientId.toString()))
@@ -2861,10 +2879,10 @@ class MedCareRepository(
         val updated = existing.copy(
             fullName = trimmedName,
             identityCard = trimmedCard,
-            dateOfBirth = dateOfBirth?.trim()?.ifEmpty { null },
-            gender = gender?.trim()?.ifEmpty { null },
+            dateOfBirth = normalizedDob,
+            gender = trimmedGender,
             phone = trimmedPhone,
-            address = address?.trim()?.ifEmpty { null }
+            address = trimmedAddress
         )
 
         return PatientOperationResult.Success(updated)

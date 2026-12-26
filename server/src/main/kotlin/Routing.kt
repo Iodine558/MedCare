@@ -907,6 +907,22 @@ fun Application.configureRouting(
                     val id = call.parameters["patientId"]!!.toLong()
                     if (!call.requirePatientAccess(database, id)) return@put
                     val request = call.receive<PatientUpdateRequest>()
+                    val fullName = request.fullName.trim()
+                    val identityCard = request.identityCard?.trim()?.ifEmpty { null }
+                    val dob = request.dateOfBirth?.trim()?.ifEmpty { null }
+                    val gender = request.gender?.trim()?.ifEmpty { null }
+                    val phone = request.phone?.trim()?.ifEmpty { null }
+                    val address = request.address?.trim()?.ifEmpty { null }
+                    val error = ProfileCheck.requiredNameError(fullName, "Họ và tên bệnh nhân")
+                        ?: ProfileCheck.identityCardError(identityCard)
+                        ?: ProfileCheck.dateOfBirthError(dob)
+                        ?: ProfileCheck.genderError(gender)
+                        ?: ProfileCheck.phoneError(phone)
+                        ?: address?.takeIf { it.length > 300 }?.let { "Địa chỉ không được vượt quá 300 ký tự." }
+                    if (error != null) {
+                        call.respond(HttpStatusCode.BadRequest, ApiError(error))
+                        return@put
+                    }
                     database.query { connection ->
                         connection.prepareStatement(
                             """
@@ -915,12 +931,12 @@ fun Application.configureRouting(
                             WHERE id=?
                             """.trimIndent()
                         ).use { s ->
-                            s.setString(1, request.fullName.trim())
-                            s.setString(2, request.identityCard)
-                            s.setDate(3, request.dateOfBirth?.let(java.sql.Date::valueOf))
-                            s.setString(4, request.gender)
-                            s.setString(5, request.phone)
-                            s.setString(6, request.address)
+                            s.setString(1, fullName)
+                            s.setString(2, identityCard)
+                            s.setDate(3, dob?.let(java.sql.Date::valueOf))
+                            s.setString(4, gender)
+                            s.setString(5, phone)
+                            s.setString(6, address)
                             s.setLong(7, id)
                             s.executeUpdate()
                         }
@@ -1906,8 +1922,19 @@ fun Application.configureRouting(
                 }
                 val request = call.receive<PatientUpdateRequest>()
                 val fullName = request.fullName.trim()
-                if (fullName.isBlank()) {
-                    call.respond(HttpStatusCode.BadRequest, ApiError("Họ và tên bệnh nhân không được để trống."))
+                val identityCard = request.identityCard?.trim()?.ifEmpty { null }
+                val dateOfBirthValue = request.dateOfBirth?.trim()?.takeIf { it.isNotEmpty() }
+                val gender = request.gender?.trim()?.ifEmpty { null }
+                val phone = request.phone?.trim()?.ifEmpty { null }
+                val address = request.address?.trim()?.ifEmpty { null }
+                val validationError = ProfileCheck.requiredNameError(fullName, "Họ và tên bệnh nhân")
+                    ?: ProfileCheck.identityCardError(identityCard)
+                    ?: ProfileCheck.dateOfBirthError(dateOfBirthValue)
+                    ?: ProfileCheck.genderError(gender)
+                    ?: ProfileCheck.phoneError(phone)
+                    ?: address?.takeIf { it.length > 300 }?.let { "Địa chỉ không được vượt quá 300 ký tự." }
+                if (validationError != null) {
+                    call.respond(HttpStatusCode.BadRequest, ApiError(validationError))
                     return@post
                 }
                 val accountIsPatient = database.query { connection ->
@@ -1945,7 +1972,6 @@ fun Application.configureRouting(
                     return@post
                 }
 
-                val identityCard = request.identityCard?.trim()?.ifEmpty { null }
                 if (identityCard != null) {
                     val identityCardExists = database.query { connection ->
                         connection.prepareStatement(
@@ -1961,19 +1987,7 @@ fun Application.configureRouting(
                     }
                 }
 
-                val dateOfBirthValue = request.dateOfBirth?.trim()?.takeIf { it.isNotEmpty() }
-                val dateOfBirth = try {
-                    dateOfBirthValue?.let(LocalDate::parse)
-                } catch (_: DateTimeParseException) {
-                    call.respond(HttpStatusCode.BadRequest, ApiError("Ngày sinh phải theo định dạng YYYY-MM-DD."))
-                    return@post
-                }
-
-                val phone = request.phone?.trim()?.ifEmpty { null }
-                if (phone != null && (phone.length < 8 || phone.any { !it.isDigit() && it !in "+ -" })) {
-                    call.respond(HttpStatusCode.BadRequest, ApiError("Số điện thoại không hợp lệ."))
-                    return@post
-                }
+                val dateOfBirth = dateOfBirthValue?.let(LocalDate::parse)
 
                 val (patient, created) = database.transaction { connection ->
                     val linkedPatient = connection.prepareStatement(
@@ -2082,21 +2096,25 @@ fun Application.configureRouting(
                     val request = call.receive<AccountRequest>()
                     val username = request.username.trim()
                     val identifier = request.identifier.trim()
+                    val displayName = request.displayName.trim()
                     val roleCode = request.role.trim().uppercase()
-                    if (username.isBlank() || identifier.isBlank() || request.displayName.isBlank()) {
-                        call.respond(HttpStatusCode.BadRequest, ApiError("Vui lòng nhập đầy đủ họ tên, tên đăng nhập và mã định danh."))
-                        return@post
-                    }
-                    if (request.password.length < 8) {
-                        call.respond(HttpStatusCode.BadRequest, ApiError("Mật khẩu phải có ít nhất 8 ký tự."))
-                        return@post
-                    }
+                    val profileCode = request.profileCode?.trim().orEmpty()
+                    val specialty = request.specialty?.trim().orEmpty()
                     if (roleCode !in setOf("PATIENT", "DOCTOR", "ADMIN")) {
                         call.respond(HttpStatusCode.BadRequest, ApiError("Vai trò tài khoản không hợp lệ."))
                         return@post
                     }
-                    if (roleCode == "DOCTOR" && (request.profileCode.isNullOrBlank() || request.specialty.isNullOrBlank())) {
-                        call.respond(HttpStatusCode.BadRequest, ApiError("Tài khoản bác sĩ cần có mã hành nghề và chuyên khoa."))
+                    val accountError = ProfileCheck.requiredNameError(displayName)
+                        ?: ProfileCheck.usernameError(username)
+                        ?: ProfileCheck.identifierError(identifier)
+                        ?: if (request.password.length !in 8..128) "Mật khẩu phải có từ 8 đến 128 ký tự." else null
+                        ?: ProfileCheck.recordCodeError(profileCode, if (roleCode == "DOCTOR") "Mã hành nghề" else "Mã hồ sơ")
+                        ?: if (roleCode == "DOCTOR") {
+                            if (profileCode.isEmpty()) "Mã hành nghề không được để trống."
+                            else ProfileCheck.specialtyError(specialty)
+                        } else null
+                    if (accountError != null) {
+                        call.respond(HttpStatusCode.BadRequest, ApiError(accountError))
                         return@post
                     }
                     val duplicate = database.query { connection ->

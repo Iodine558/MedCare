@@ -164,6 +164,74 @@ class ClinicRulesTest {
     }
 
     @Test
+    fun accountProvisionAndPatientProfileValidationRejectInvalidRequiredFields() {
+        assertNull(
+            ProfileValidation.validateAccountProvision(
+                displayName = "Nguyễn Minh An",
+                username = "minh.an",
+                identifier = "BN-001",
+                password = "Password123",
+                roleCode = "PATIENT"
+            )
+        )
+        assertNotNull(
+            ProfileValidation.validateAccountProvision(
+                displayName = "",
+                username = "minh.an",
+                identifier = "BN-001",
+                password = "Password123",
+                roleCode = "PATIENT"
+            )
+        )
+        assertNotNull(
+            ProfileValidation.validateAccountProvision(
+                displayName = "Bệnh nhân 1",
+                username = "minh.an",
+                identifier = "BN-001",
+                password = "Password123",
+                roleCode = "PATIENT"
+            )
+        )
+        assertNotNull(
+            ProfileValidation.validateAccountProvision(
+                displayName = "Nguyễn Minh An",
+                username = "minh an",
+                identifier = "BN-001",
+                password = "Password123",
+                roleCode = "PATIENT"
+            )
+        )
+        assertNotNull(
+            ProfileValidation.validateAccountProvision(
+                displayName = "BS. Lê Thu Hà",
+                username = "bs.thuha",
+                identifier = "BS-001",
+                password = "Password123",
+                roleCode = "DOCTOR",
+                profileCode = "",
+                specialty = "Nội khoa"
+            )
+        )
+
+        assertNull(
+            ProfileValidation.validatePatientProfile(
+                fullName = "Trần Gia Bảo",
+                identityCard = "079192005678",
+                dateOfBirth = "1988-09-22",
+                gender = "Nam",
+                phone = "0900000002",
+                today = today
+            )
+        )
+        assertNotNull(ProfileValidation.validatePatientProfile(fullName = "   ", today = today))
+        assertNotNull(ProfileValidation.validatePatientProfile(fullName = "BN 01", today = today))
+        assertNotNull(ProfileValidation.validatePatientProfile(fullName = "Trần Gia Bảo", identityCard = "123", today = today))
+        assertNotNull(ProfileValidation.validatePatientProfile(fullName = "Trần Gia Bảo", phone = "123", today = today))
+        assertNotNull(ProfileValidation.validatePatientProfile(fullName = "Trần Gia Bảo", dateOfBirth = "2030-01-01", today = today))
+        assertNotNull(ProfileValidation.validatePatientProfile(fullName = "Trần Gia Bảo", gender = "Unknown", today = today))
+    }
+
+    @Test
     fun recordCodesDoNotCollideAndMoneyIsReadable() {
         assertEquals(500, List(500) { newRecordCode("APT") }.toSet().size)
         assertEquals("350.000 đ", ClinicLabels.money(350000))

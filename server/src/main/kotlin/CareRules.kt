@@ -126,3 +126,72 @@ object MediaCheck {
 
 /** Lỗi nghiệp vụ trả thẳng cho ứng dụng; ném trong giao dịch sẽ hoàn tác toàn bộ. */
 class ApiFailure(val status: io.ktor.http.HttpStatusCode, override val message: String) : RuntimeException(message)
+
+object ProfileCheck {
+    fun requiredNameError(value: String, label: String = "Họ và tên"): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return "$label không được để trống."
+        if (text.length > 100) return "$label không được vượt quá 100 ký tự."
+        return if (text.none(Char::isDigit) && text.count(Char::isLetter) >= 2) null
+        else "$label chỉ gồm chữ, ít nhất 2 chữ cái."
+    }
+
+    fun usernameError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return "Tên đăng nhập không được để trống."
+        return if (Regex("""^[A-Za-z0-9._-]{3,50}$""").matches(text)) null
+        else "Tên đăng nhập gồm 3–50 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang, không khoảng trắng."
+    }
+
+    fun identifierError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return "Mã định danh không được để trống."
+        return if (Regex("""^[A-Za-z0-9._-]{3,40}$""").matches(text)) null
+        else "Mã định danh gồm 3–40 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang, không khoảng trắng."
+    }
+
+    fun recordCodeError(value: String, label: String = "Mã hồ sơ"): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        return if (Regex("""^[A-Za-z0-9._-]{2,40}$""").matches(text)) null
+        else "$label gồm 2–40 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang, không khoảng trắng."
+    }
+
+    fun specialtyError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return "Chuyên khoa không được để trống."
+        if (text.length > 80) return "Chuyên khoa không được vượt quá 80 ký tự."
+        return if (text.count(Char::isLetter) >= 2) null
+        else "Chuyên khoa phải có ít nhất 2 chữ cái."
+    }
+
+    fun identityCardError(value: String?): String? {
+        val text = value?.trim().orEmpty()
+        return if (text.isEmpty() || Regex("""^(\d{9}|\d{12})$""").matches(text)) null
+        else "CCCD gồm 12 chữ số (CMND cũ gồm 9 chữ số)."
+    }
+
+    fun phoneError(value: String?): String? {
+        val text = value?.trim().orEmpty().replace(" ", "").replace("-", "")
+        if (text.isEmpty()) return null
+        return if (Regex("""^(0\d{9}|\+84\d{9})$""").matches(text)) null
+        else "Số điện thoại gồm 10 số bắt đầu bằng 0, hoặc dạng +84."
+    }
+
+    fun genderError(value: String?): String? {
+        val text = value?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        return if (text in setOf("Nam", "Nữ", "Khác")) null
+        else "Giới tính chỉ nhận Nam, Nữ hoặc Khác."
+    }
+
+    fun dateOfBirthError(value: String?, today: LocalDate = LocalDate.now()): String? {
+        val text = value?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val date = runCatching { LocalDate.parse(text) }.getOrNull()
+            ?: return "Ngày sinh phải theo định dạng YYYY-MM-DD."
+        if (date.isAfter(today)) return "Ngày sinh không thể ở tương lai."
+        if (date.year < 1900) return "Ngày sinh không hợp lệ."
+        return null
+    }
+}

@@ -102,6 +102,14 @@ class AdminAccountProvisioningTest {
                 assertEquals(HttpStatusCode.Conflict, create(accountBody("new.patient", "BN-901", "PATIENT")).status)
                 assertEquals(HttpStatusCode.BadRequest, create(accountBody("short.pw", "BN-902", "PATIENT", password = "123")).status)
                 assertEquals(HttpStatusCode.BadRequest, create(accountBody("no.spec", "BS-902", "DOCTOR")).status)
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    create("""{"username":"bad.name","identifier":"BN-903","password":"Password123","role":"PATIENT","display_name":"Benh nhan 123"}""").status
+                )
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    create("""{"username":"bad user","identifier":"BN-904","password":"Password123","role":"PATIENT","display_name":"Nguyen Van B"}""").status
+                )
 
                 val list = client.get("/admin/accounts") { header("Authorization", "Bearer $adminToken") }
                 assertEquals(HttpStatusCode.OK, list.status)

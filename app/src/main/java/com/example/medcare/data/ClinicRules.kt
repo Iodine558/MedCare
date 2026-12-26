@@ -417,8 +417,113 @@ object ProfileValidation {
     fun nameError(value: String): String? {
         val text = value.trim()
         if (text.isEmpty()) return null
+        if (text.length > 100) return "Họ và tên không được vượt quá 100 ký tự."
         return if (text.none(Char::isDigit) && text.count(Char::isLetter) >= 2) null
         else "Họ và tên chỉ gồm chữ, ít nhất 2 chữ cái."
+    }
+
+    fun requiredNameError(value: String, label: String = "Họ và tên"): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return "$label không được để trống."
+        if (text.length > 100) return "$label không được vượt quá 100 ký tự."
+        return if (text.none(Char::isDigit) && text.count(Char::isLetter) >= 2) null
+        else "$label chỉ gồm chữ, ít nhất 2 chữ cái."
+    }
+
+    fun usernameError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        return if (Regex("""^[A-Za-z0-9._-]{3,50}$""").matches(text)) null
+        else "Tên đăng nhập gồm 3–50 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang, không khoảng trắng."
+    }
+
+    fun identifierError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        return if (Regex("""^[A-Za-z0-9._-]{3,40}$""").matches(text)) null
+        else "Mã định danh gồm 3–40 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang, không khoảng trắng."
+    }
+
+    fun recordCodeError(value: String, label: String = "Mã hồ sơ"): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        return if (Regex("""^[A-Za-z0-9._-]{2,40}$""").matches(text)) null
+        else "$label gồm 2–40 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang, không khoảng trắng."
+    }
+
+    fun specialtyError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        if (text.length > 80) return "Chuyên khoa không được vượt quá 80 ký tự."
+        return if (text.count(Char::isLetter) >= 2) null
+        else "Chuyên khoa phải có ít nhất 2 chữ cái."
+    }
+
+    fun passwordError(value: String): String? {
+        if (value.isEmpty()) return null
+        if (value.length < 8) return "Mật khẩu phải có ít nhất 8 ký tự."
+        if (value.length > 128) return "Mật khẩu không được vượt quá 128 ký tự."
+        return null
+    }
+
+    fun genderError(value: String): String? {
+        val text = value.trim()
+        if (text.isEmpty()) return null
+        return if (text in setOf("Nam", "Nữ", "Khác")) null
+        else "Giới tính chỉ nhận Nam, Nữ hoặc Khác."
+    }
+
+    fun validateAccountProvision(
+        displayName: String,
+        username: String,
+        identifier: String,
+        password: String,
+        roleCode: String,
+        profileCode: String? = null,
+        specialty: String? = null
+    ): String? {
+        requiredNameError(displayName)?.let { return it }
+        val cleanUsername = username.trim()
+        if (cleanUsername.isEmpty()) return "Tên đăng nhập không được để trống."
+        usernameError(cleanUsername)?.let { return it }
+        val cleanIdentifier = identifier.trim()
+        if (cleanIdentifier.isEmpty()) return "Mã định danh không được để trống."
+        identifierError(cleanIdentifier)?.let { return it }
+        if (password.isEmpty()) return "Mật khẩu không được để trống."
+        passwordError(password)?.let { return it }
+
+        val cleanProfileCode = profileCode?.trim().orEmpty()
+        val codeLabel = if (roleCode == "DOCTOR") "Mã hành nghề" else "Mã hồ sơ"
+        if (cleanProfileCode.isNotEmpty()) {
+            recordCodeError(cleanProfileCode, codeLabel)?.let { return it }
+        }
+        if (roleCode == "DOCTOR") {
+            if (cleanProfileCode.isEmpty()) return "Mã hành nghề không được để trống."
+            val cleanSpecialty = specialty?.trim().orEmpty()
+            if (cleanSpecialty.isEmpty()) return "Chuyên khoa không được để trống."
+            specialtyError(cleanSpecialty)?.let { return it }
+        }
+        return null
+    }
+
+    fun validatePatientProfile(
+        fullName: String,
+        identityCard: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null,
+        phone: String? = null,
+        medicalRecordCode: String? = null,
+        address: String? = null,
+        today: LocalDate = LocalDate.now()
+    ): String? {
+        requiredNameError(fullName, "Họ và tên bệnh nhân")?.let { return it }
+        medicalRecordCode?.let { recordCodeError(it, "Mã hồ sơ")?.let { err -> return err } }
+        identityCard?.let { identityCardError(it)?.let { err -> return err } }
+        dateOfBirth?.let { dateError(it, "Ngày sinh", allowFuture = false, today = today)?.let { err -> return err } }
+        gender?.let { genderError(it)?.let { err -> return err } }
+        phone?.let { phoneError(it)?.let { err -> return err } }
+        address?.trim()?.takeIf { it.length > 300 }?.let { return "Địa chỉ không được vượt quá 300 ký tự." }
+        return null
     }
 
     fun phoneError(value: String): String? {
