@@ -2021,6 +2021,34 @@ fun Application.configureRouting(
                     LinkedPatientResponse(patient, created)
                 )
             }
+            get("/doctors/patients/search") {
+                if (!call.requireRole("DOCTOR", "ADMIN")) return@get
+                val query = call.request.queryParameters["q"]?.trim().orEmpty()
+                val patients = database.query { connection ->
+                    val sql = if (query.isBlank()) {
+                        "SELECT * FROM dbo.patients ORDER BY full_name ASC"
+                    } else {
+                        """
+                        SELECT * FROM dbo.patients
+                        WHERE LOWER(COALESCE(medical_record_code, '')) LIKE LOWER(?)
+                           OR LOWER(COALESCE(full_name, '')) LIKE LOWER(?)
+                           OR LOWER(COALESCE(identity_card, '')) LIKE LOWER(?)
+                           OR LOWER(COALESCE(phone, '')) LIKE LOWER(?)
+                        ORDER BY full_name ASC
+                        """.trimIndent()
+                    }
+                    connection.prepareStatement(sql).use { statement ->
+                        if (query.isNotBlank()) {
+                            val pattern = "%$query%"
+                            repeat(4) { statement.setString(it + 1, pattern) }
+                        }
+                        statement.executeQuery().use { rows ->
+                            buildList { while (rows.next()) add(rows.patient()) }
+                        }
+                    }
+                }
+                call.respond(mapOf("items" to patients))
+            }
             get("/doctors/patients/overviews") {
                 if (!call.requireRole("DOCTOR", "ADMIN")) return@get
                 val patients = database.query { connection ->
