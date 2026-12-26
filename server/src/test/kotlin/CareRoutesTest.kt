@@ -52,6 +52,8 @@ class CareRoutesTest {
             val doctorAccount = account("doctor.demo")
             val adminAccount = account("admin.demo")
             val patientId = one("SELECT id FROM dbo.patients WHERE account_id = $patientAccount")!!.toLong()
+            val patientRecordCode = one("SELECT medical_record_code FROM dbo.patients WHERE id = $patientId")!!
+            val patientName = one("SELECT full_name FROM dbo.patients WHERE id = $patientId")!!
             val otherId = one("SELECT id FROM dbo.patients WHERE account_id = $otherAccount")!!.toLong()
             val doctorId = one("SELECT id FROM dbo.doctors WHERE account_id = $doctorAccount")!!.toLong()
             sql(
@@ -131,6 +133,19 @@ class CareRoutesTest {
                 fun JsonObject.data() = getValue("data").jsonObject
                 fun JsonObject.items(): JsonArray = getValue("items").jsonArray
                 fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
+
+                val byRecordCode = expect(
+                    HttpStatusCode.OK,
+                    call("GET", "/doctors/patients/search?q=$patientRecordCode", doctor)
+                ).items()
+                assertTrue(byRecordCode.any { it.jsonObject.text("medical_record_code") == patientRecordCode })
+                val encodedName = java.net.URLEncoder.encode(patientName, "UTF-8")
+                val byName = expect(
+                    HttpStatusCode.OK,
+                    call("GET", "/doctors/patients/search?q=$encodedName", doctor)
+                ).items()
+                assertTrue(byName.any { it.jsonObject.text("full_name") == patientName })
+                expect(HttpStatusCode.Forbidden, call("GET", "/doctors/patients/search?q=$patientRecordCode", patient))
 
                 // Tiếp đón: số tăng theo bác sĩ trong ngày, chỉ nhận lịch hôm nay, quản trị không được khám thay.
                 expect(HttpStatusCode.OK, call("PUT", "/appointments/$first/status", admin, """{"status":"DA_CHECK_IN"}"""))

@@ -14,6 +14,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 class MedCareRepository(
     private val database: MedCareDatabase,
@@ -2463,25 +2464,26 @@ class MedCareRepository(
 
         val trimmedQuery = query.trim()
         if (useRemoteApi) {
+            if (encounterType == null) {
+                val encodedQuery = URLEncoder.encode(trimmedQuery, StandardCharsets.UTF_8.name())
+                return runBlocking {
+                    apiClient!!.fetchJsonArray("/doctors/patients/search?q=$encodedQuery")
+                }.mapObjects { it.toPatient() }
+            }
             val overviews = getPatientOverviewsForDoctor(requestingAccountId)
             return overviews
-                .map { it.patient }
-                .filter { patient ->
+                .filter { overview ->
+                    val patient = overview.patient
                     val matchesQuery = trimmedQuery.isBlank() ||
                         patient.medicalRecordCode.contains(trimmedQuery, ignoreCase = true) ||
                         patient.identityCard.orEmpty().contains(trimmedQuery, ignoreCase = true) ||
                         patient.fullName.contains(trimmedQuery, ignoreCase = true) ||
                         patient.phone.orEmpty().contains(trimmedQuery, ignoreCase = true)
-                    val matchesEncounterType = encounterType == null ||
-                        overviews.any { overview ->
-                            overview.patient.id == patient.id &&
-                                (
-                                    overview.latestEncounter?.encounterType == encounterType ||
-                                        encounterType == EncounterType.OUTPATIENT
-                                )
-                        }
+                    val matchesEncounterType = overview.latestEncounter?.encounterType == encounterType ||
+                        encounterType == EncounterType.OUTPATIENT
                     matchesQuery && matchesEncounterType
                 }
+                .map { it.patient }
         }
         val db = database.readableDatabase
         val conditions = mutableListOf<String>()
