@@ -52,6 +52,7 @@ import com.example.medcare.data.AccountSummary
 import com.example.medcare.data.AccountProvisionRequest
 import com.example.medcare.data.AccountProvisionResult
 import com.example.medcare.data.MedCareRepository
+import com.example.medcare.data.ProfileValidation
 import com.example.medcare.data.UserRole
 import com.example.medcare.ui.components.MedCareAlertBanner
 import com.example.medcare.ui.components.MedCareCard
@@ -462,41 +463,106 @@ private fun ProvisionAccountDialog(
     var profileCode by remember { mutableStateOf("") }
     var specialty by remember { mutableStateOf("") }
     var role by remember { mutableStateOf(UserRole.PATIENT) }
+    val nameError = ProfileValidation.nameError(displayName)
+    val usernameError = ProfileValidation.usernameError(username)
+    val identifierError = ProfileValidation.identifierError(identifier)
+    val passwordError = ProfileValidation.passwordError(password)
+    val profileCodeError = ProfileValidation.recordCodeError(
+        profileCode,
+        if (role == UserRole.DOCTOR) "Mã hành nghề" else "Mã hồ sơ"
+    )
+    val specialtyError = if (role == UserRole.DOCTOR) ProfileValidation.specialtyError(specialty) else null
+    val validationError = ProfileValidation.validateAccountProvision(
+        displayName = displayName,
+        username = username,
+        identifier = identifier,
+        password = password,
+        roleCode = role.code,
+        profileCode = profileCode,
+        specialty = specialty
+    )
 
     MedCareFormDialog(
         title = "Cấp tài khoản mới",
         confirmText = "Cấp tài khoản",
-        confirmEnabled = displayName.isNotBlank() && username.isNotBlank() && identifier.isNotBlank() &&
-            password.length >= 8 && (role != UserRole.DOCTOR || (profileCode.isNotBlank() && specialty.isNotBlank())),
+        confirmEnabled = validationError == null,
         isBusy = isBusy,
         error = error,
         onDismiss = onDismiss,
         onConfirm = {
-            onSubmit(AccountProvisionRequest(username, identifier, password, role, displayName, profileCode, specialty))
+            onSubmit(
+                AccountProvisionRequest(
+                    username = username.trim(),
+                    identifier = identifier.trim(),
+                    password = password,
+                    role = role,
+                    displayName = displayName.trim(),
+                    profileCode = profileCode.trim(),
+                    specialty = specialty.trim()
+                )
+            )
         }
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UserRole.entries.forEach { option -> MedCareFilterChip(option.label, role == option, { role = option }) }
         }
-        MedCareFormField("Họ và tên", displayName, { displayName = it }, maxLength = 100)
-        MedCareFormField("Tên đăng nhập", username, { username = it.trim() }, maxLength = 50)
-        MedCareFormField("Mã định danh", identifier, { identifier = it.trim() }, maxLength = 40, placeholder = "BN-001, BS-001, QT-001")
+        MedCareFormField(
+            label = "Họ và tên (bắt buộc)",
+            value = displayName,
+            onValueChange = { displayName = it },
+            maxLength = 100,
+            errorText = nameError
+        )
+        MedCareFormField(
+            label = "Tên đăng nhập (bắt buộc)",
+            value = username,
+            onValueChange = { username = it.trim() },
+            maxLength = 50,
+            errorText = usernameError
+        )
+        MedCareFormField(
+            label = "Mã định danh (bắt buộc)",
+            value = identifier,
+            onValueChange = { identifier = it.trim() },
+            maxLength = 40,
+            placeholder = "BN-001, BS-001, QT-001",
+            errorText = identifierError
+        )
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("Mật khẩu tạm thời") },
-            supportingText = { Text("Tối thiểu 8 ký tự") },
+            label = { Text("Mật khẩu tạm thời (bắt buộc)") },
+            supportingText = { Text(passwordError ?: "Tối thiểu 8 ký tự") },
+            isError = passwordError != null,
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth()
         )
         if (role == UserRole.PATIENT) {
-            MedCareFormField("Mã hồ sơ (để trống để tự sinh)", profileCode, { profileCode = it.trim() }, maxLength = 40)
+            MedCareFormField(
+                label = "Mã hồ sơ (để trống để tự sinh)",
+                value = profileCode,
+                onValueChange = { profileCode = it.trim() },
+                maxLength = 40,
+                errorText = profileCodeError
+            )
         }
         if (role == UserRole.DOCTOR) {
-            MedCareFormField("Mã hành nghề", profileCode, { profileCode = it.trim() }, maxLength = 40)
-            MedCareFormField("Chuyên khoa", specialty, { specialty = it }, maxLength = 80)
+            MedCareFormField(
+                label = "Mã hành nghề (bắt buộc)",
+                value = profileCode,
+                onValueChange = { profileCode = it.trim() },
+                maxLength = 40,
+                errorText = profileCodeError
+            )
+            MedCareFormField(
+                label = "Chuyên khoa (bắt buộc)",
+                value = specialty,
+                onValueChange = { specialty = it },
+                maxLength = 80,
+                errorText = specialtyError
+            )
         }
     }
 }

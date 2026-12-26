@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.medcare.data.ProfileValidation
 import com.example.medcare.ui.components.MedCareOfflineBanner
 import com.example.medcare.ui.components.MedCarePrimaryButton
 
@@ -138,10 +139,13 @@ internal fun PatientRegistrationScreen(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val nameError = ProfileValidation.nameError(fullName)
             OutlinedTextField(
                 value = fullName,
                 onValueChange = { fullName = it.take(100) },
                 label = { Text("Họ và tên") },
+                supportingText = nameError?.let { { Text(it) } },
+                isError = nameError != null,
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                 singleLine = true,
                 enabled = !isRegistering,
@@ -254,9 +258,10 @@ internal fun PatientRegistrationScreen(
             enabled = !isRegistering,
             onClick = {
                 val cleanName = fullName.trim()
+                val nameValidationError = ProfileValidation.requiredNameError(cleanName)
                 when {
-                    cleanName.length !in 2..100 ->
-                        errorMessage = "Vui lòng nhập họ tên từ 2 đến 100 ký tự."
+                    nameValidationError != null ->
+                        errorMessage = nameValidationError
                     identifier.length !in 9..12 ->
                         errorMessage = "Số CCCD/CMND phải gồm từ 9 đến 12 chữ số."
                     phone.length !in 9..12 ->
