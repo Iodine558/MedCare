@@ -114,6 +114,21 @@ class ClinicRulesTest {
     }
 
     @Test
+    fun doctorOnlySeesSupportedNextStatuses() {
+        listOf("DA_DAT", "DA_XAC_NHAN", "CHO_KHAM", "CHO_CHECK_IN").forEach {
+            assertEquals(it, listOf("DA_CHECK_IN", "DA_HUY"), AppointmentStatus.nextStatuses(it))
+        }
+        listOf("DA_CHECK_IN", "DANG_CHO_KHAM").forEach {
+            assertEquals(it, listOf("DANG_KHAM", "DA_HUY"), AppointmentStatus.nextStatuses(it))
+        }
+        assertEquals(listOf("HOAN_THANH", "DA_HUY"), AppointmentStatus.nextStatuses("DANG_KHAM"))
+        // Lượt đã kết thúc hoặc trạng thái lạ thì không đổi được nữa.
+        listOf("HOAN_THANH", "DA_HUY", "KHONG_CO").forEach {
+            assertTrue(it, AppointmentStatus.nextStatuses(it).isEmpty())
+        }
+    }
+
+    @Test
     fun penicillinAllergyWarnsAcrossTheDrugGroup() {
         val allergies = listOf(Allergy(1, 1, "Penicillin", "Phát ban", "Nang"))
         assertEquals(SafetyLevel.CRITICAL, MedicationSafety.allergyAlerts("Penicillin V 500mg", "Penicillin", allergies).single().level)

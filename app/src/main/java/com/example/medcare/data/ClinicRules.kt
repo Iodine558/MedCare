@@ -155,6 +155,16 @@ object AppointmentStatus {
         CONFIRMED -> from == BOOKED || from == WAITING
         else -> false
     }
+
+    /** Các trạng thái bác sĩ được chọn tiếp theo; nhận cả mã gốc lẫn mã hiển thị của hàng đợi. */
+    fun nextStatuses(current: String): List<String> {
+        val from = when (current) {
+            "CHO_CHECK_IN" -> CONFIRMED
+            "DANG_CHO_KHAM" -> CHECKED_IN
+            else -> current
+        }
+        return listOf(CHECKED_IN, IN_PROGRESS, COMPLETED, CANCELLED).filter { canAdvance(from, it) }
+    }
 }
 
 object ClinicLabels {
