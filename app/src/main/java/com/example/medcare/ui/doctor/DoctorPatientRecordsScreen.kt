@@ -53,6 +53,7 @@ private sealed interface RecordDialog {
     data class Edit(val patient: Patient) : RecordDialog
     data class Delete(val patient: Patient) : RecordDialog
     data class Merge(val group: DuplicatePatientGroup) : RecordDialog
+    data class ChangeStatus(val visit: QueueEntry) : RecordDialog
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -271,6 +272,7 @@ fun DoctorPatientRecordsScreen(
                         onOpen = { onOpenPatientExam(patient.id) },
                         onEdit = { open(RecordDialog.Edit(patient)) },
                         onDelete = { open(RecordDialog.Delete(patient)) },
+                        onChangeStatus = { visit -> open(RecordDialog.ChangeStatus(visit)) },
                         modifier = Modifier.animateItem()
                     )
                 }
@@ -351,6 +353,17 @@ fun DoctorPatientRecordsScreen(
                 (mergePatientRecords(accountId, primary.id, duplicate.id) as? MergePatientResult.Error)?.message
             }
         }
+        is RecordDialog.ChangeStatus -> VisitStatusDialog(
+            current.visit, isBusy, dialogError, { dialog = null },
+            onOpenRecord = {
+                dialog = null
+                onOpenPatientExam(current.visit.patientId)
+            }
+        ) { status ->
+            run("Đã chuyển lượt khám của ${current.visit.patientName} sang ${AppointmentStatus.label(status)}.") {
+                (bookings?.advanceQueueStatus(accountId, current.visit.appointmentId, status) as? BookingActionResult.Error)?.message
+            }
+        }
         null -> Unit
     }
 }
@@ -364,6 +377,7 @@ private fun PatientCard(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onChangeStatus: (QueueEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     MedCareCard(onClick = onOpen, modifier = modifier) {
@@ -391,6 +405,9 @@ private fun PatientCard(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onOpen) { Text("Mở bệnh án") }
+                visit?.takeIf { AppointmentStatus.nextStatuses(it.status).isNotEmpty() }?.let {
+                    TextButton(onClick = { onChangeStatus(it) }) { Text("Đổi trạng thái") }
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Sửa hồ sơ ${patient.fullName}") }
                 IconButton(onClick = onDelete) {

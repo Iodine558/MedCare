@@ -131,6 +131,30 @@ class PatientDoctorSyncTest {
         bookings.getClinicQueueForStaff(doctorAccount).single { it.appointmentId == appointmentId }.status
 
     @Test
+    fun doctorUpdatesVisitStatusStepByStep() {
+        val id = book().appointmentId
+        fun change(status: String) = bookings.advanceQueueStatus(doctorAccount, id, status)
+
+        // Chưa check-in thì không được nhảy cóc sang đang khám.
+        assertTrue(change(AppointmentStatus.IN_PROGRESS) is BookingActionResult.Error)
+        assertEquals("CHO_CHECK_IN", queueStatus(id))
+
+        success(change(AppointmentStatus.CHECKED_IN))
+        assertEquals(AppointmentStatus.CHECKED_IN, patientStatus(id))
+        success(change(AppointmentStatus.IN_PROGRESS))
+        assertEquals(AppointmentStatus.IN_PROGRESS, patientStatus(id))
+
+        // Chưa có chẩn đoán thì chưa được hoàn thành.
+        assertTrue(change(AppointmentStatus.COMPLETED) is BookingActionResult.Error)
+        assertEquals(AppointmentStatus.IN_PROGRESS, patientStatus(id))
+
+        success(change(AppointmentStatus.CANCELLED))
+        assertEquals(AppointmentStatus.CANCELLED, patientStatus(id))
+        assertTrue("Lịch khám đã bị hủy" in titles(patientAccount))
+        assertTrue(change(AppointmentStatus.CHECKED_IN) is BookingActionResult.Error)
+    }
+
+    @Test
     fun cancellingFreesTheSlotAndTellsTheDoctor() {
         val date = ClinicSchedule.bookableDays(earlyMorning).first { it.isAfter(today) }
         val booking = book(date)
